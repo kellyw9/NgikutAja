@@ -523,9 +523,10 @@ class _DayEditor extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         child: child,
       ),
-      onReorder: (oldIndex, newIndex) {
+      // onReorderItem sudah menyesuaikan newIndex (posisi setelah item
+      // dilepas), jadi tidak perlu `if (newIndex > oldIndex) newIndex -= 1`.
+      onReorderItem: (oldIndex, newIndex) {
         if (!enabled) return;
-        if (newIndex > oldIndex) newIndex -= 1;
         if (newIndex == oldIndex) return;
         vm.reorderStop(stops[oldIndex].id, newIndex);
       },

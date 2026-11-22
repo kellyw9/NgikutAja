@@ -631,7 +631,7 @@ class ScheduleNoteBox extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  [...note.lines, if (footer != null) footer!].join(' '),
+                  [...note.lines, ?footer].join(' '),
                   style: TextStyle(color: fg),
                 ),
                 if (onSeeSuggestions != null)

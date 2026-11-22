@@ -248,7 +248,7 @@ class NgTapField extends StatelessWidget {
                   style: const TextStyle(fontSize: 15, color: NgColors.teal),
                 ),
               ),
-              if (trailing != null) trailing!,
+              ?trailing,
             ],
           ),
         ),
@@ -373,7 +373,7 @@ class PhotoStrip extends StatelessWidget {
 
   /// Helper untuk daftar [TripPhotoModel].
   static List<(String, String)> fromPhotos(List<TripPhotoModel> photos) => [
-    for (final p in photos) (p.id, '${p.photoUrl}'),
+    for (final p in photos) (p.id, p.photoUrl),
   ];
 
   Future<void> _confirmRemove(BuildContext context, String id) async {
