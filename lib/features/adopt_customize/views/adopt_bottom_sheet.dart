@@ -21,8 +21,8 @@ import '../viewmodels/adopt_view_model.dart';
 /// Alur (desain): form -> dialog "Adopt itinerary ini?" -> "Menyalin
 /// itinerary…" -> "Trip berhasil ditambahkan" atau "Adopt belum berhasil".
 ///
-/// Butuh Provider<AuthBridge>, Provider<TripRepository>, dan
-/// Provider<PaymentChecker> di atas widget tree.
+/// Butuh `Provider<AuthBridge>`, `Provider<TripRepository>`, dan
+/// `Provider<PaymentChecker>` di atas widget tree.
 class AdoptBottomSheet extends StatelessWidget {
   const AdoptBottomSheet({
     super.key,
