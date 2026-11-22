@@ -1,0 +1,139 @@
+import 'package:flutter/material.dart';
+
+import '../../widgets/ui.dart';
+
+/// 9.2 Edit Profil (+ dialog perubahan belum disimpan).
+class EditProfilePage extends StatefulWidget {
+  const EditProfilePage({super.key});
+
+  @override
+  State<EditProfilePage> createState() => _EditProfilePageState();
+}
+
+class _EditProfilePageState extends State<EditProfilePage> {
+  late final me = AppScope.read(context).me;
+  late final name = TextEditingController(text: me.name);
+  late final user = TextEditingController(text: me.handle.replaceFirst('@', ''));
+  late final bio = TextEditingController(text: me.bio);
+  late String? photo = me.photo;
+
+  bool get dirty => name.text.trim() != me.name || '@${user.text.trim()}' != me.handle || bio.text.trim() != me.bio || photo != me.photo;
+
+  String? get userErr {
+    final u = user.text.trim();
+    if (u.length < 3) return 'Minimal 3 karakter';
+    if (!RegExp(r'^[a-z0-9_.]+$').hasMatch(u)) return 'Pakai huruf kecil, angka, titik, atau garis bawah';
+    if (!AppScope.read(context).usernameAvailable(u)) return 'Username sudah dipakai';
+    return null;
+  }
+
+  void _save() {
+    if (name.text.trim().isEmpty || userErr != null) {
+      setState(() {});
+      return;
+    }
+    me.photo = photo;
+    AppScope.read(context).updateProfile(name: name.text, username: user.text, bio: bio.text);
+    Navigator.pop(context);
+    showNgSnack(context, 'Profil tersimpan.', kind: SnackKind.success);
+  }
+
+  @override
+  void dispose() {
+    name.dispose();
+    user.dispose();
+    bio.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uErr = userErr;
+    return PopScope(
+      canPop: !dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final r = await showNgDialog(
+          context,
+          title: 'Buang perubahan?',
+          body: 'Perubahan profil yang baru kamu buat belum disimpan.',
+          actions: const [
+            DialogAction('Lanjut edit', kind: BtnKind.primary, value: false),
+            DialogAction('Buang perubahan', kind: BtnKind.dangerText, value: true),
+          ],
+        );
+        if (r == true && context.mounted) {
+          name.text = me.name;
+          user.text = me.handle.replaceFirst('@', '');
+          bio.text = me.bio;
+          photo = me.photo;
+          Navigator.pop(context);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.ground,
+        appBar: NgAppBar(
+          title: 'Edit profil',
+          back: 'close',
+          onBack: () => Navigator.maybePop(context),
+          actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: dirty ? _save : null)],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
+          children: [
+            Gap(
+              16,
+              children: [
+                Row(
+                  children: [
+                    Avatar(me.name, size: 64, tint: me.tint, photo: photo),
+                    const SizedBox(width: 14),
+                    NgButton(
+                      'Ganti foto profil',
+                      kind: BtnKind.secondary,
+                      size: BtnSize.md,
+                      icon: 'photo_camera',
+                      onPressed: () async {
+                        final p = await pickPhotoSheet(context, title: 'Foto profil', canRemove: photo != null);
+                        if (p != null) setState(() => photo = p.isEmpty ? null : p);
+                      },
+                    ),
+                  ],
+                ),
+                NgField(
+                  label: 'Nama lengkap',
+                  controller: name,
+                  onChanged: (_) => setState(() {}),
+                  error: name.text.trim().isEmpty ? 'Nama wajib diisi' : null,
+                ),
+                NgField(
+                  label: 'Username',
+                  controller: user,
+                  icon: 'alternate_email',
+                  onChanged: (_) => setState(() {}),
+                  trailing: uErr == null ? const AppIcon('check_circle', size: 20, color: AppColors.positive, filled: true) : null,
+                  helper: uErr == null ? 'Username tersedia.' : null,
+                  error: uErr,
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    NgField(label: 'Bio', controller: bio, area: true, maxLength: 150, onChanged: (_) => setState(() {})),
+                    const SizedBox(height: 4),
+                    Text('${bio.text.length}/150', style: AppText.small.muted, textAlign: TextAlign.right),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
+            child: NgButton('Simpan perubahan', expand: true, onPressed: dirty ? _save : null),
+          ),
+        ),
+      ),
+    );
+  }
+}
