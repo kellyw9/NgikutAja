@@ -1,0 +1,407 @@
+import '../core/format.dart';
+
+enum Category {
+  makan('Makan', 'restaurant'),
+  budaya('Budaya', 'museum'),
+  alam('Alam', 'landscape'),
+  sosial('Sosial', 'groups'),
+  lainnya('Lainnya', 'category');
+
+  const Category(this.label, this.icon);
+  final String label;
+  final String icon;
+}
+
+class Creator {
+  Creator({
+    required this.id,
+    required this.name,
+    required this.handle,
+    required this.tint,
+    required this.bio,
+    required this.followers,
+    required this.following,
+    this.photo,
+  });
+
+  final String id;
+  String name;
+  String handle;
+  final int tint;
+  String bio;
+  int followers;
+  int following;
+
+  /// Foto profil (kunci foto). Null = avatar inisial.
+  String? photo;
+}
+
+class Stop {
+  Stop({
+    required this.start,
+    required this.end,
+    required this.name,
+    required this.cat,
+    this.cost = 0,
+    this.photo,
+    this.note,
+    this.desc,
+    this.address,
+  });
+
+  String start;
+  String end;
+  String name;
+  Category cat;
+  int cost;
+  String? photo;
+  String? note;
+  String? desc;
+  String? address;
+
+  int get startMin => toMinutes(start);
+  int get endMin => toMinutes(end);
+  int get duration => (endMin - startMin).clamp(0, 24 * 60);
+
+  Stop copy() => Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address);
+}
+
+List<List<Stop>> copyPlan(List<List<Stop>> plan) => [
+  for (final d in plan) [for (final s in d) s.copy()],
+];
+
+class Itinerary {
+  Itinerary({
+    required this.id,
+    required this.title,
+    required this.city,
+    required this.region,
+    required this.days,
+    required this.cover,
+    required this.creator,
+    this.price = 0,
+    this.adopted = 0,
+    this.likes = 0,
+    this.rating,
+    this.reviews,
+    this.tags = const [],
+    this.desc = '',
+    List<String>? dayTitles,
+    List<List<Stop>>? plan,
+    this.lodging = 0,
+    this.estimateSeed,
+    this.placesSeed,
+    DateTime? publishedAt,
+    this.isDraft = false,
+  }) : dayTitles = dayTitles ?? [],
+       plan = plan ?? [],
+       publishedAt = publishedAt ?? DateTime(2026, 1, 1);
+
+  final String id;
+  String title;
+  String city;
+  String region;
+  int days;
+  String? cover;
+  Creator creator;
+  int price;
+  int adopted;
+  int likes;
+  double? rating;
+  int? reviews;
+  List<String> tags;
+  String desc;
+  List<String> dayTitles;
+  List<List<Stop>> plan;
+
+  /// Biaya penginapan yang ikut dihitung ke estimasi.
+  int lodging;
+
+  /// Estimasi dan jumlah tempat dari data contoh untuk itinerary yang jadwalnya tidak lengkap.
+  int? estimateSeed;
+  int? placesSeed;
+  DateTime publishedAt;
+  bool isDraft;
+
+  bool get isPaid => price > 0;
+  bool get hasFullPlan => plan.length == days && plan.every((d) => d.isNotEmpty);
+
+  int dayCost(int d) => d < plan.length ? plan[d].fold(0, (a, s) => a + s.cost) : 0;
+  int get stopCount => plan.fold(0, (a, d) => a + d.length);
+
+  /// Estimasi per orang = jumlah biaya semua aktivitas (+ penginapan).
+  int? get estimate {
+    if (hasFullPlan) return plan.fold<int>(0, (a, d) => a + d.fold(0, (b, s) => b + s.cost)) + lodging;
+    return estimateSeed;
+  }
+
+  int get places => hasFullPlan ? stopCount : (placesSeed ?? stopCount);
+
+  String dayTitle(int d) => d < dayTitles.length && dayTitles[d].isNotEmpty ? dayTitles[d] : 'Hari ${d + 1}';
+}
+
+enum TripStatus {
+  draft('Draft'),
+  diadopsi('Diadopsi'),
+  berjalan('Berjalan'),
+  selesai('Selesai');
+
+  const TripStatus(this.label);
+  final String label;
+}
+
+enum MemberRole {
+  owner('Pemilik'),
+  editor('Bisa edit'),
+  viewer('Hanya lihat');
+
+  const MemberRole(this.label);
+  final String label;
+}
+
+class Member {
+  Member({required this.name, required this.handle, required this.role, required this.tint, this.joined});
+  final String name;
+  final String handle;
+  MemberRole role;
+  final int tint;
+  final String? joined;
+
+  String get first => name.split(' ').first;
+}
+
+enum ExpenseCat {
+  makan('Makan', 'restaurant'),
+  transportasi('Transportasi', 'directions_car'),
+  tiket('Tiket', 'local_activity'),
+  lainnya('Lainnya', 'category');
+
+  const ExpenseCat(this.label, this.icon);
+  final String label;
+  final String icon;
+}
+
+class Expense {
+  Expense({
+    required this.id,
+    required this.name,
+    required this.cat,
+    required this.amount,
+    required this.by,
+    required this.day,
+    required this.time,
+    this.receipt,
+  });
+  final String id;
+  String name;
+  ExpenseCat cat;
+  int amount;
+  String by; // nama depan anggota
+  int day; // indeks hari (0 = Hari 1)
+  String time;
+  String? receipt;
+}
+
+class PackItem {
+  PackItem(this.name, [this.done = false]);
+  String name;
+  bool done;
+}
+
+class PackGroup {
+  PackGroup(this.name, this.items);
+  final String name;
+  final List<PackItem> items;
+}
+
+class TripPhoto {
+  TripPhoto({required this.src, required this.day, required this.caption, required this.time, this.publicVisible = false});
+  final String src;
+  final int day;
+  final String caption;
+  final String time;
+  final bool publicVisible;
+}
+
+class JournalEntry {
+  JournalEntry({required this.title, required this.text, this.photos = const []});
+  String title;
+  String text;
+  List<String> photos;
+}
+
+class Trip {
+  Trip({
+    required this.id,
+    required this.title,
+    required this.city,
+    required this.region,
+    required this.start,
+    required this.cover,
+    required this.plan,
+    this.from,
+    this.desc = '',
+    List<String>? dayTitles,
+    List<Member>? members,
+    List<Expense>? expenses,
+    List<PackGroup>? packing,
+    Map<String, String>? checkins,
+    List<TripPhoto>? photos,
+    Map<int, JournalEntry>? journal,
+    this.story = '',
+    this.offline = false,
+    this.offlineSize = 0,
+    this.syncedAt,
+    this.remindDayBefore = true,
+    this.remindEach = true,
+    this.remindOffset = 30,
+    this.seedPlaces,
+    this.seedVisited,
+    this.seedSpending,
+    this.recapNote,
+  }) : dayTitles = dayTitles ?? [],
+       members = members ?? [],
+       expenses = expenses ?? [],
+       packing = packing ?? [],
+       checkins = checkins ?? {},
+       photos = photos ?? [],
+       journal = journal ?? {};
+
+  final String id;
+  String title;
+  String city;
+  String region;
+  DateTime? start;
+  String? cover;
+  List<List<Stop>> plan;
+  Itinerary? from;
+  String desc;
+  List<String> dayTitles;
+  List<Member> members;
+  List<Expense> expenses;
+  List<PackGroup> packing;
+
+  /// Kunci "hari-indeks" -> jam check-in, misalnya "0-1": "09.42".
+  Map<String, String> checkins;
+  List<TripPhoto> photos;
+  Map<int, JournalEntry> journal;
+  String story;
+  bool offline;
+  int offlineSize;
+  String? syncedAt;
+  bool remindDayBefore;
+  bool remindEach;
+  int remindOffset;
+  final Set<String> settled = {};
+
+  // Ringkasan dari data contoh untuk trip lama yang jadwal lengkapnya tidak tersimpan.
+  int? seedPlaces;
+  int? seedVisited;
+  int? seedSpending;
+
+  /// Kutipan catatan untuk recap: (nomor hari, isi).
+  (int, String)? recapNote;
+
+  int get days => plan.length;
+  DateTime? get end => start?.add(Duration(days: days - 1));
+  String? get dates => start == null ? null : dateRange(start!, end!);
+  DateTime? dayDate(int d) => start?.add(Duration(days: d));
+
+  TripStatus statusOn(DateTime today) {
+    if (start == null) return TripStatus.draft;
+    final t = DateTime(today.year, today.month, today.day);
+    if (t.isBefore(start!)) return TripStatus.diadopsi;
+    if (t.isAfter(end!)) return TripStatus.selesai;
+    return TripStatus.berjalan;
+  }
+
+  int places() => seedPlaces ?? plan.fold(0, (a, d) => a + d.length);
+  int visited() => seedVisited ?? checkins.length;
+  int spending() => seedSpending ?? expenses.fold(0, (a, e) => a + e.amount);
+  int get expenseTotal => expenses.fold(0, (a, e) => a + e.amount);
+  bool isChecked(int day, int i) => checkins.containsKey('$day-$i');
+  int dayCost(int d) => plan[d].fold(0, (a, s) => a + s.cost);
+
+  String dayTitle(int d) => d < dayTitles.length && dayTitles[d].isNotEmpty ? dayTitles[d] : 'Hari ${d + 1}';
+}
+
+class Review {
+  Review({required this.name, required this.tint, required this.stars, required this.date, required this.text});
+  final String name;
+  final int tint;
+  final int stars;
+  final String date;
+  final String text;
+}
+
+class Comment {
+  Comment({required this.name, required this.tint, required this.time, required this.text, this.creator = false, this.replyTo});
+  final String name;
+  final int tint;
+  final String time;
+  final String text;
+  final bool creator;
+  final String? replyTo;
+}
+
+enum TxStatus {
+  berhasil('Berhasil'),
+  gagal('Gagal'),
+  pending('Pending');
+
+  const TxStatus(this.label);
+  final String label;
+}
+
+class Transaction {
+  Transaction({required this.id, required this.item, required this.date, required this.method, required this.amount, required this.status});
+  final String id;
+  final Itinerary item;
+  final DateTime date;
+  final String method;
+  final int amount;
+  TxStatus status;
+}
+
+enum NotifKind { reminder, invite, payment, departure, like, comment }
+
+class AppNotification {
+  AppNotification({
+    required this.id,
+    required this.kind,
+    required this.icon,
+    required this.lead,
+    required this.text,
+    required this.time,
+    required this.today,
+    this.unread = false,
+    this.inviteState,
+  });
+  final String id;
+  final NotifKind kind;
+  final String icon;
+  final String lead; // bagian tebal di awal
+  final String text;
+  final String time;
+  final bool today;
+  bool unread;
+  String? inviteState; // null = belum dijawab, 'Diterima', 'Ditolak'
+}
+
+class LocalTip {
+  LocalTip({required this.icon, required this.title, required this.text, required this.body, this.photo, this.author, this.updated});
+  final String icon;
+  final String title;
+  final String text;
+  final List<String> body;
+  final String? photo;
+  final Creator? author;
+  final String? updated;
+}
+
+class Person {
+  Person(this.name, this.handle, this.tint);
+  final String name;
+  final String handle;
+  final int tint;
+}
