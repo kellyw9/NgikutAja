@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
-import '../shell/home_shell.dart';
+// import '../shell/home_shell.dart';
+import '../../navigation/auth_wrapper.dart';
 
 /// 1.2 Onboarding: pengenalan, alur lima langkah, pilih minat.
 class OnboardingPage extends StatefulWidget {
@@ -32,7 +33,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   void _finish() {
     AppScope.read(context).finishOnboarding(picked.isEmpty ? {'Alam', 'Kuliner', 'Budaya'} : picked);
-    resetTo(context, const HomeShell());
+    resetTo(context, const AuthWrapper());
   }
 
   void _next() {

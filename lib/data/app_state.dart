@@ -108,6 +108,14 @@ class AppState extends ChangeNotifier {
 
   void logout() => _setLoggedIn(false);
 
+  /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
+  void signInExternal({String? name, String? handle, String? bio}) {
+    if (name != null && name.trim().isNotEmpty) me.name = name.trim();
+    if (handle != null && handle.isNotEmpty) me.handle = handle;
+    if (bio != null) me.bio = bio;
+    _setLoggedIn(true);
+  }
+
   void _setLoggedIn(bool v) {
     loggedIn = v;
     _prefs?.setBool('loggedIn', v);

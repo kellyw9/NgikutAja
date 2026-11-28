@@ -5,7 +5,7 @@ import 'core/colors.dart';
 import 'core/text.dart';
 import 'data/app_state.dart';
 import 'features/auth/reset_password_page.dart';
-import 'features/auth/splash_page.dart';
+import 'navigation/auth_wrapper.dart';
 
 class NgikutAjaApp extends StatelessWidget {
   const NgikutAjaApp({super.key, required this.state});
@@ -22,7 +22,7 @@ class NgikutAjaApp extends StatelessWidget {
         locale: const Locale('id'),
         supportedLocales: const [Locale('id'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: const SplashPage(),
+        home: const AuthWrapper(),
         onGenerateRoute: (settings) {
           // Tautan dari email reset password: /reset-password?email=...
           final uri = Uri.parse(settings.name ?? '/');
