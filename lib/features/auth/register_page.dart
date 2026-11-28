@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
+import '../service/auth_service.dart';
+import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import '../shell/home_shell.dart';
 import 'login_page.dart';
@@ -41,11 +43,21 @@ class _RegisterPageState extends State<RegisterPage> {
   bool get valid =>
       name.text.trim().isNotEmpty && validateEmail(email.text) == null && emailErr == null && pass.text.length >= 8 && confirm.text == pass.text;
 
-  Future<void> _submit() async {
+    Future<void> _submit() async {
     setState(() => tried = true);
     if (!valid) return;
     setState(() => loading = true);
-    await AppScope.read(context).register(name.text, email.text, pass.text);
+    try {
+      final user = await AuthService().registerWithEmail(name.text, email.text, pass.text);
+      if (user != null && mounted) {
+        await syncAccount(AppScope.read(context), user, name: name.text);
+      }
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      setState(() => loading = false);
+      showNgSnack(context, authErrorMessage(e.code), kind: SnackKind.error);
+      return;
+    }
     if (!mounted) return;
     if (widget.popOnSuccess) {
       Navigator.pop(context);
@@ -54,7 +66,7 @@ class _RegisterPageState extends State<RegisterPage> {
       resetTo(context, const HomeShell());
     }
   }
-
+  
   @override
   void dispose() {
     for (final c in [name, email, pass, confirm]) {
