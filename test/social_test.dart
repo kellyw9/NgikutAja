@@ -40,3 +40,4 @@ void main() {
       expect(app.liked, contains('medan'));
       app.toggleLike(it);
       expect(it.likes, 486);
+      expect(calls, [true, false]);
