@@ -175,3 +175,4 @@ class SocialService {
         _db
             .collection(remote ? 'itineraries' : 'sampleStats')
             .snapshots()
+            .listen(
