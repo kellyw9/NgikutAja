@@ -68,3 +68,4 @@ void main() {
       expect(app.reviewAccess(app.itinerary('samosirmotor')).allowed, isFalse); // milik sendiri
       app.loggedIn = false;
       expect(app.reviewAccess(app.itinerary('jogja')).reason, contains('Masuk'));
+    });
