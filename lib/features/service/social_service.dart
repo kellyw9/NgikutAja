@@ -94,3 +94,4 @@ class SocialService {
     }
     if (_openWatchers.containsKey(it.id)) return;
     if (_openWatchers.length >= _maxOpen) {
+      final oldest = _openWatchers.keys.first;
