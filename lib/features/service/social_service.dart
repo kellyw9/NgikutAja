@@ -44,3 +44,4 @@ class SocialService {
   /// Sambungkan aksi di aplikasi ke Firestore.
   void connect(AppState app) {
     stopAll();
+    app.onLikeChanged = (it, on) => _run(setLike(it.id, on, remote: app.isRemote(it)));
