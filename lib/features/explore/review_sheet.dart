@@ -76,3 +76,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
               final t = text.text.trim();
               set(() {
                 starErr = stars == 0 ? 'Pilih rating dulu' : null;
+                textErr = t.length < 10 ? 'Tulis minimal 10 karakter' : null;
