@@ -77,3 +77,5 @@ void main() {
       expect((jogja.visited, jogja.places, jogja.verified), (10, 11, true));
       expect((toba.visited, toba.places, toba.verified), (2, 8, false));
     });
+
+    test('tulis, ubah, dan hapus ulasan mengubah rata-rata dengan benar', () {
