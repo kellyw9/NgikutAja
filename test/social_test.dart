@@ -122,3 +122,5 @@ void main() {
       expect(app.commentsOf(it).length, before);
     });
   });
+
+  group('Penyimpanan Firestore (SocialService)', () {
