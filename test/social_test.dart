@@ -221,3 +221,4 @@ void main() {
             theme: buildTheme(),
             home: ReviewsPage(it: it),
           ),
+        ),
