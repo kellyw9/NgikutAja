@@ -210,3 +210,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
           creator: m['creator'] == true,
           replyTo: m['replyTo'] as String?,
           createdAt: created,
+        );
