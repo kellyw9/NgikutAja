@@ -168,3 +168,4 @@ class SocialService {
   void watchStats(AppState app) {
     for (final w in _statWatchers) {
       w.cancel();
+    }
