@@ -128,3 +128,4 @@ void main() {
       final db = FakeFirebaseFirestore();
       final app = account(uid);
       SocialService(uid, db: db).connect(app);
+      final it = app.itinerary('medan');
