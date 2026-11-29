@@ -104,3 +104,4 @@ class SocialService {
       _db
           .collection('comments')
           .where('itineraryId', isEqualTo: it.id)
+          .snapshots()
