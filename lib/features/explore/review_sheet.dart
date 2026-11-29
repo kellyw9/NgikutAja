@@ -15,3 +15,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
   final old = app.myReview(it);
   var stars = old?.stars ?? 0;
   final text = TextEditingController(text: old?.text ?? '');
+  String? starErr, textErr;
