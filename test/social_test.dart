@@ -188,3 +188,4 @@ void main() {
     test('memuat like milik akun dan angka gabungan dari server', () async {
       final db = FakeFirebaseFirestore();
       await db.doc('users/$uid/likes/bali').set({'createdAt': DateTime(2026)});
+      await db.doc('sampleStats/medan').set({'likes': 3, 'views': 12, 'ratingSum': 9, 'ratingCount': 2});
