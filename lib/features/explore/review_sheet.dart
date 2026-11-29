@@ -28,3 +28,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
         16,
         children: [
           Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
