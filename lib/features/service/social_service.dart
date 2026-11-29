@@ -131,3 +131,4 @@ class SocialService {
   Future<void> saveReview(String itineraryId, Review r, Review? old, {required bool remote}) => _db.runTransaction((tx) async {
     final ref = _db.collection('reviews').doc('${itineraryId}_$uid');
     final statsRef = _stats(itineraryId, remote);
+    final prev = await tx.get(ref);
