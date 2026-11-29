@@ -217,3 +217,4 @@ void main() {
       await tester.pumpWidget(
         AppScope(
           state: app,
+          child: MaterialApp(
