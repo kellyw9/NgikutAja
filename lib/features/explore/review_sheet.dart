@@ -73,3 +73,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             old == null ? 'Kirim ulasan' : 'Simpan ulasan',
             expand: true,
             onPressed: () {
+              final t = text.text.trim();
