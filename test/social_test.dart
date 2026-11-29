@@ -37,3 +37,4 @@ void main() {
       app.onLikeChanged = (_, on) => calls.add(on);
       app.toggleLike(it);
       expect(it.likes, 487);
+      expect(app.liked, contains('medan'));
