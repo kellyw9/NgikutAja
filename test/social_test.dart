@@ -229,3 +229,4 @@ void main() {
       await tester.tap(find.widgetWithText(NgButton, 'Kirim ulasan'));
       await tester.pump();
       expect(find.text('Pilih rating dulu'), findsOneWidget);
+      expect(find.text('Tulis minimal 10 karakter'), findsOneWidget);
