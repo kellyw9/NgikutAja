@@ -75,3 +75,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             onPressed: () {
               final t = text.text.trim();
               set(() {
+                starErr = stars == 0 ? 'Pilih rating dulu' : null;
