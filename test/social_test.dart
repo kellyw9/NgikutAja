@@ -102,3 +102,4 @@ void main() {
       final app = dinda();
       final it = app.itinerary('medan');
       app.applyReviews('medan', [Review(name: 'A', tint: 0, stars: 5, date: 'Nov 2026', text: 'Bagus sekali', uid: 'a')]);
+      expect(app.ratingDistOf(it)![5], 28);
