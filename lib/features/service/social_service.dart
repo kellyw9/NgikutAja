@@ -110,3 +110,4 @@ class SocialService {
           .collection('reviews')
           .where('itineraryId', isEqualTo: it.id)
           .snapshots()
+          .listen((s) => app.applyReviews(it.id, reviewsFrom(s.docs)), onError: (Object e) => debugPrint('Gagal memuat ulasan: $e')),
