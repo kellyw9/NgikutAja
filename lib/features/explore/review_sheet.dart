@@ -36,3 +36,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
                 children: [
                   for (var k = 1; k <= 5; k++)
                     IconBtn(
+                      'star',
