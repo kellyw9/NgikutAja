@@ -187,3 +187,5 @@ class SocialService {
 DateTime? _time(Object? v) => v is fs.Timestamp ? v.toDate() : null;
 
 int _int(Object? v) => (v as num?)?.toInt() ?? 0;
+
+SocialStats statsFrom(Map<String, dynamic> m) =>
