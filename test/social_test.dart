@@ -53,3 +53,4 @@ void main() {
       app.openItinerary(app.itinerary('samosirmotor')); // milik Dinda
       app.openItinerary(app.itinerary('toba'), view: false); // dari Trip Recap
       expect(medan.views, 1);
+      expect(opened, [true, false, false, false]);
