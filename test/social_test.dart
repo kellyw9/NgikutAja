@@ -93,3 +93,4 @@ void main() {
       expect(app.reviewsOf(it).where((r) => r.uid == app.me.id).length, 1);
 
       app.deleteReview(it);
+      expect(it.reviews, 58);
