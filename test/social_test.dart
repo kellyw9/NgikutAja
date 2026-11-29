@@ -239,3 +239,5 @@ void main() {
       expect(find.text('Terverifikasi'), findsOneWidget);
       expect(app.myReview(it)!.stars, 5);
       expect(it.reviews, 59);
+
+      await tester.tap(find.text('Komentar'));
