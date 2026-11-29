@@ -186,3 +186,4 @@ void main() {
     });
 
     test('memuat like milik akun dan angka gabungan dari server', () async {
+      final db = FakeFirebaseFirestore();
