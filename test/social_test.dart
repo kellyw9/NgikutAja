@@ -8,3 +8,4 @@ import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/explore/reviews_page.dart';
 import 'package:ngikutaja/features/service/social_service.dart';
+import 'package:ngikutaja/widgets/basics.dart';
