@@ -90,3 +90,4 @@ class SocialService {
   /// Hitung satu kali dilihat (kalau perlu), lalu pantau komentar dan ulasan itinerary ini.
   void open(AppState app, Itinerary it, {required bool countView}) {
     if (countView) {
+      _run(_stats(it.id, app.isRemote(it)).set({'views': fs.FieldValue.increment(1)}, fs.SetOptions(merge: true)));
