@@ -50,3 +50,4 @@ class SocialService {
     app.onReviewSaved = (it, r, old) => _run(saveReview(it.id, r, old, remote: app.isRemote(it)));
     app.onReviewDeleted = (it, old) => _run(deleteReview(it.id, old, remote: app.isRemote(it)));
     app.onItineraryOpened = (it, countView) => open(app, it, countView: countView);
+  }
