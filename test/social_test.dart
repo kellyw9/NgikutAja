@@ -124,3 +124,4 @@ void main() {
   });
 
   group('Penyimpanan Firestore (SocialService)', () {
+    test('like tersimpan per akun dan menambah angka gabungan', () async {
