@@ -216,3 +216,4 @@ void main() {
       final it = app.itinerary('jogja');
       await tester.pumpWidget(
         AppScope(
+          state: app,
