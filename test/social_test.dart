@@ -200,3 +200,4 @@ void main() {
   });
 
   group('Layar ulasan', () {
+    setUpAll(() async {
