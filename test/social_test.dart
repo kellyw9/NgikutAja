@@ -34,3 +34,4 @@ void main() {
       final app = dinda();
       final it = app.itinerary('medan');
       final calls = <bool>[];
+      app.onLikeChanged = (_, on) => calls.add(on);
