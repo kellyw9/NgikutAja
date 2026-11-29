@@ -12,3 +12,4 @@ import 'package:ngikutaja/widgets/basics.dart';
 
 /// Akun contoh Dinda (data di memori): trip Toba berjalan, trip Jogja selesai, trip Medan belum berangkat.
 AppState dinda() => AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwork: false)
+  ..onboarded = true
