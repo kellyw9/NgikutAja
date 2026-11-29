@@ -162,3 +162,4 @@ void main() {
       await db.collection('comments').doc('c1').set({
         'itineraryId': 'toba',
         'uid': 'u2',
+        'name': 'Rina',
