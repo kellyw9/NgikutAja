@@ -245,3 +245,4 @@ void main() {
       await tester.enterText(find.byType(TextField).last, 'Halte Malioboro ramai jam berapa?');
       await tester.tap(find.byTooltip('Kirim komentar'));
       await tester.pumpAndSettle();
+      expect(find.text('Halte Malioboro ramai jam berapa?'), findsOneWidget);
