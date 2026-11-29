@@ -400,7 +400,8 @@ class LocalTip {
 }
 
 class Person {
-  Person(this.name, this.handle, this.tint);
+  Person(this.name, this.handle, this.tint, [this.id = '']);
+  final String id; // uid akun
   final String name;
   final String handle;
   final int tint;

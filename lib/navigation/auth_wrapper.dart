@@ -1,7 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../../widgets/ui.dart';
+import '../widgets/ui.dart';
 import '../features/service/user_service.dart';
 import '../features/shell/home_shell.dart';
 import '../features/auth/login_page.dart';
@@ -12,6 +12,7 @@ class AuthWrapper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Halaman perkenalan (1 dan 2) tampil paling depan, sekali saja.
     if (!AppScope.read(context).onboarded) return const OnboardingPage();
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),

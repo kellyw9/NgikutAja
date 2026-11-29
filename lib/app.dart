@@ -5,6 +5,7 @@ import 'core/colors.dart';
 import 'core/text.dart';
 import 'data/app_state.dart';
 import 'features/auth/reset_password_page.dart';
+import 'features/service/data_service.dart';
 import 'navigation/auth_wrapper.dart';
 
 class NgikutAjaApp extends StatelessWidget {
@@ -18,6 +19,7 @@ class NgikutAjaApp extends StatelessWidget {
       child: MaterialApp(
         title: 'NgikutAja',
         debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: syncMessengerKey,
         theme: buildTheme(),
         locale: const Locale('id'),
         supportedLocales: const [Locale('id'), Locale('en')],
