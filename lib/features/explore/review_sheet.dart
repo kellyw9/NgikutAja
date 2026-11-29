@@ -64,3 +64,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
           ),
           NgBanner(
             kind: access.verified ? BannerKind.success : BannerKind.info,
+            icon: access.verified ? 'verified' : 'info',
