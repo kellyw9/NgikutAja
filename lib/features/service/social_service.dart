@@ -138,3 +138,4 @@ class SocialService {
       'itineraryId': itineraryId,
       'uid': uid,
       'name': r.name,
+      'stars': r.stars,
