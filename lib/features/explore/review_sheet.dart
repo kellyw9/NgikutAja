@@ -57,3 +57,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             area: true,
             maxLength: 500,
             hint: 'Misal: urutannya pas, tapi hari kedua agak padat kalau bawa anak kecil.',
+            error: textErr,
