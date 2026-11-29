@@ -59,3 +59,4 @@ void main() {
 
   group('Rating dan ulasan', () {
     test('hanya yang sudah menjalankan trip yang boleh mengulas', () {
+      final app = dinda();
