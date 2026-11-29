@@ -198,3 +198,5 @@ void main() {
       expect(medan.rating, closeTo((4.8 * 36 + 9) / 38, 1e-9));
     });
   });
+
+  group('Layar ulasan', () {
