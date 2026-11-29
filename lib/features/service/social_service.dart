@@ -33,3 +33,4 @@ class SocialService {
   static void stopAll() {
     for (final w in [..._statWatchers, ..._openWatchers.values.expand((x) => x)]) {
       w.cancel();
+    }
