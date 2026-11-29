@@ -12,3 +12,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
     showNgSnack(context, access.reason ?? 'Belum bisa menulis ulasan.');
     return;
   }
+  final old = app.myReview(it);
