@@ -8,3 +8,4 @@ const _starLabels = ['Pilih 1 sampai 5 bintang', 'Buruk', 'Kurang', 'Cukup', 'Ba
 Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
   final app = AppScope.read(context);
   final access = app.reviewAccess(it);
+  if (!access.allowed) {
