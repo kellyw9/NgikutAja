@@ -13,3 +13,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
     return;
   }
   final old = app.myReview(it);
+  var stars = old?.stars ?? 0;
