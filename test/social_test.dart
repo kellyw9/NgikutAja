@@ -148,3 +148,4 @@ void main() {
       await s.saveReview('jogja', r(4), null, remote: false);
       final stats = (await db.doc('sampleStats/jogja').get()).data()!;
       expect((stats['ratingSum'], stats['ratingCount']), (4, 1));
+      await s.deleteReview('jogja', r(4), remote: false);
