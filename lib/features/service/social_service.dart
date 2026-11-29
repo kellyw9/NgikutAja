@@ -42,3 +42,4 @@ class SocialService {
       _db.collection(remote ? 'itineraries' : 'sampleStats').doc(itineraryId);
 
   /// Sambungkan aksi di aplikasi ke Firestore.
+  void connect(AppState app) {
