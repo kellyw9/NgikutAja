@@ -144,3 +144,4 @@ class SocialService {
       'verified': r.verified,
       'createdAt': fs.FieldValue.serverTimestamp(),
     });
+    tx.set(statsRef, {
