@@ -94,3 +94,4 @@ void main() {
 
       app.deleteReview(it);
       expect(it.reviews, 58);
+      expect(it.rating, closeTo(4.7, 1e-9));
