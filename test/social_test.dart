@@ -86,3 +86,5 @@ void main() {
       expect(it.rating, closeTo((4.7 * 58 + 5) / 59, 1e-9));
       expect(app.myReview(it)!.verified, isTrue);
       expect(app.reviewsOf(it).first.stars, 5);
+
+      app.saveReview(it, 3, 'Setelah dipikir lagi, hari ketiga terlalu padat.');
