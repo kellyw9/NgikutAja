@@ -149,3 +149,5 @@ class SocialService {
       'ratingCount': _int(stats?['ratingCount']) + (prevStars == null ? 1 : 0),
     }, fs.SetOptions(merge: true));
   });
+
+  Future<void> deleteReview(String itineraryId, Review old, {required bool remote}) => _db.runTransaction((tx) async {
