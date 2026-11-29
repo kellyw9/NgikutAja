@@ -230,3 +230,5 @@ void main() {
       await tester.pump();
       expect(find.text('Pilih rating dulu'), findsOneWidget);
       expect(find.text('Tulis minimal 10 karakter'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Beri 5 bintang'));
