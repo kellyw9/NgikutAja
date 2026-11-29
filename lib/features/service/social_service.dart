@@ -37,3 +37,5 @@ class SocialService {
     _statWatchers.clear();
     _openWatchers.clear();
   }
+
+  fs.DocumentReference<Map<String, dynamic>> _stats(String itineraryId, bool remote) =>
