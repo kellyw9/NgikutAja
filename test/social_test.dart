@@ -105,3 +105,4 @@ void main() {
       expect(app.ratingDistOf(it)![5], 28);
       expect(app.ratingDistOf(app.itinerary('toba')), isNull); // itinerary contoh tanpa data sebaran
     });
+  });
