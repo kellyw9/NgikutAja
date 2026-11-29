@@ -88,3 +88,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
     ),
   );
   if (saved == true && context.mounted) {
+    showNgSnack(context, old == null ? 'Ulasan terkirim. Terima kasih!' : 'Ulasan diperbarui.', kind: SnackKind.success);
