@@ -38,3 +38,4 @@ void main() {
       app.toggleLike(it);
       expect(it.likes, 487);
       expect(app.liked, contains('medan'));
+      app.toggleLike(it);
