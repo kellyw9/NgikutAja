@@ -134,3 +134,4 @@ class SocialService {
     final prev = await tx.get(ref);
     final stats = (await tx.get(statsRef)).data();
     final prevStars = prev.exists ? _int(prev.data()?['stars']) : null;
+    tx.set(ref, {
