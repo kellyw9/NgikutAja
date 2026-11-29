@@ -33,3 +33,4 @@ void main() {
     test('like menambah angka, like lagi membatalkan', () {
       final app = dinda();
       final it = app.itinerary('medan');
+      final calls = <bool>[];
