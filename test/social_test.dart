@@ -88,3 +88,4 @@ void main() {
       expect(app.reviewsOf(it).first.stars, 5);
 
       app.saveReview(it, 3, 'Setelah dipikir lagi, hari ketiga terlalu padat.');
+      expect(it.reviews, 59);
