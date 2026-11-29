@@ -21,3 +21,5 @@ class SocialService {
   SocialService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
   final String uid;
   final fs.FirebaseFirestore _db;
+
+  /// Pemantau angka gabungan. Hanya satu set aktif, milik akun yang sedang masuk.
