@@ -241,3 +241,4 @@ void main() {
       expect(it.reviews, 59);
 
       await tester.tap(find.text('Komentar'));
+      await tester.pumpAndSettle();
