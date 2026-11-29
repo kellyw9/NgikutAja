@@ -43,3 +43,4 @@ class SocialService {
 
   /// Sambungkan aksi di aplikasi ke Firestore.
   void connect(AppState app) {
+    stopAll();
