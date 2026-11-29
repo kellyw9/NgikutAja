@@ -35,3 +35,4 @@ void main() {
       final it = app.itinerary('medan');
       final calls = <bool>[];
       app.onLikeChanged = (_, on) => calls.add(on);
+      app.toggleLike(it);
