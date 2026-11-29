@@ -72,3 +72,5 @@ class SocialService {
     debugPrint(message);
     syncMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 6)));
   }
+
+  // ---------------- like ----------------
