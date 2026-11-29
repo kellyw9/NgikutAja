@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
 import '../../data/app_state.dart';
 import '../../data/models.dart';
 import 'data_service.dart';
+import 'photo_codec.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -96,9 +97,12 @@ Object? _sorted(Object? v) => switch (v) {
   _ => v,
 };
 
+/// Membuat satu dokumen dengan satu jatah foto (batas dokumen Firestore 1 MiB).
+_Json _withPhotos(_Json Function(PhotoBudget photos) build) => build(PhotoBudget());
+
 // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
-List<_Json> _planTo(List<List<Stop>> plan) => [
-  for (final day in plan) {'stops': day.map(stopToMap).toList()},
+List<_Json> _planTo(List<List<Stop>> plan, [PhotoBudget? photos]) => [
+  for (final day in plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
 ];
 
 List<List<Stop>> _planFrom(Object? v) => [
@@ -109,19 +113,20 @@ List<_Json> _maps(Object? v) => [for (final x in v as List? ?? const []) Map<Str
 
 List<String> _strings(Object? v) => List<String>.from(v as List? ?? const []);
 
-_Json _draftTo(Itinerary d) => {
+_Json _draftTo(Itinerary d) => _withPhotos((photos) => {
   'title': d.title,
   'city': d.city,
   'region': d.region,
   'days': d.days,
   'cover': d.cover,
+  'coverData': encodePhoto(d.cover, photos),
   'price': d.price,
   'tags': d.tags,
   'desc': d.desc,
   'dayTitles': d.dayTitles,
   'lodging': d.lodging,
-  'plan': _planTo(d.plan),
-};
+  'plan': _planTo(d.plan, photos),
+});
 
 Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   id: id,
@@ -129,7 +134,7 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   city: m['city'] as String,
   region: m['region'] as String,
   days: (m['days'] as num).toInt(),
-  cover: m['cover'] as String?,
+  cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
   creator: me,
   price: (m['price'] as num).toInt(),
   tags: _strings(m['tags']),
@@ -140,16 +145,17 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   isDraft: true,
 );
 
-_Json _tripTo(Trip t) => {
+_Json _tripTo(Trip t) => _withPhotos((photos) => {
   'title': t.title,
   'city': t.city,
   'region': t.region,
   'start': t.start?.millisecondsSinceEpoch,
   'cover': t.cover,
+  'coverData': encodePhoto(t.cover, photos),
   'fromId': t.from?.id,
   'desc': t.desc,
   'dayTitles': t.dayTitles,
-  'plan': _planTo(t.plan),
+  'plan': _planTo(t.plan, photos),
   'members': [
     for (final m in t.members) {'name': m.name, 'handle': m.handle, 'role': m.role.name, 'tint': m.tint, 'joined': m.joined},
   ],
@@ -181,7 +187,7 @@ _Json _tripTo(Trip t) => {
   'remindDayBefore': t.remindDayBefore,
   'remindEach': t.remindEach,
   'remindOffset': t.remindOffset,
-};
+});
 
 Trip _tripFrom(String id, _Json m, AppState app) {
   final start = m['start'] as num?;
@@ -191,7 +197,7 @@ Trip _tripFrom(String id, _Json m, AppState app) {
     city: m['city'] as String,
     region: m['region'] as String,
     start: start == null ? null : DateTime.fromMillisecondsSinceEpoch(start.toInt()),
-    cover: m['cover'] as String?,
+    cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
     from: app.itineraries.where((x) => x.id == m['fromId']).firstOrNull,
     desc: m['desc'] as String,
     dayTitles: _strings(m['dayTitles']),
