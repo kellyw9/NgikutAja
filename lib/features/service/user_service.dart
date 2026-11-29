@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart' show User;
 import '../../data/app_state.dart';
 import '../../data/user_profile.dart';
 import 'data_service.dart';
+import 'social_service.dart';
 import 'trip_store.dart';
 
 class UserService {
@@ -74,8 +75,13 @@ Future<void> syncAccount(AppState app, User user, {String? name}) async {
 /// Sambungkan penyimpanan, lalu muat data akun di latar belakang.
 void _syncData(AppState app, String uid) {
   final data = DataService(uid)..connect(app);
+  final social = SocialService(uid)..connect(app);
   // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.
-  data.load(app).then((_) => TripStore.start(app, uid));
+  // Angka sosial juga menunggu itinerary, supaya itinerary pengguna dan contoh bisa dibedakan.
+  data.load(app).then((_) {
+    TripStore.start(app, uid);
+    social.load(app);
+  });
 }
 
 /// Dipanggil saat aplikasi dibuka dengan sesi lama: hanya membaca, tidak menulis.
