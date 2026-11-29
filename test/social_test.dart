@@ -164,3 +164,4 @@ void main() {
         'uid': 'u2',
         'name': 'Rina',
         'text': 'Kapal jam 7 ada?',
+        'creator': false,
