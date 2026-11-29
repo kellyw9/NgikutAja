@@ -97,3 +97,5 @@ void main() {
       expect(it.rating, closeTo(4.7, 1e-9));
       expect(app.myReview(it), isNull);
     });
+
+    test('sebaran bintang ikut menghitung ulasan pengguna', () {
