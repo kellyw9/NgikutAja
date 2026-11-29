@@ -114,3 +114,4 @@ void main() {
       final before = app.commentsOf(it).length;
       app.addComment(it, 'Parkir mobil di Istana Maimun ada?');
       final mine = app.commentsOf(it).last;
+      expect(app.isMine(mine), isTrue);
