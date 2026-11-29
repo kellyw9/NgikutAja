@@ -195,3 +195,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
   final at = now ?? DateTime.now();
   final list = [
     for (final d in docs)
+      () {
