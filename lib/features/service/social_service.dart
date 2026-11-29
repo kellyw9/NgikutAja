@@ -28,3 +28,5 @@ class SocialService {
   /// Pemantau komentar dan ulasan per itinerary yang pernah dibuka (dibatasi [_maxOpen]).
   static final Map<String, List<StreamSubscription<Object?>>> _openWatchers = {};
   static const _maxOpen = 5;
+
+  /// Hentikan semua pemantau (dipakai saat ganti akun dan di tes).
