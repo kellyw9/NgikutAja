@@ -62,3 +62,5 @@ class SocialService {
     }
     watchStats(app);
   }
+
+  /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
