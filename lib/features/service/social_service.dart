@@ -69,3 +69,4 @@ class SocialService {
   }
 
   void _notify(String message) {
+    debugPrint(message);
