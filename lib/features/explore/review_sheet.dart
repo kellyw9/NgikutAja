@@ -98,3 +98,4 @@ Future<void> confirmDeleteReview(BuildContext context, Itinerary it) async {
     context,
     icon: 'delete',
     title: 'Hapus ulasanmu?',
+    body: 'Rating dan ulasan untuk "${it.title}" dihapus. Kamu bisa menulis ulasan baru kapan saja.',
