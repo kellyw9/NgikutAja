@@ -162,3 +162,5 @@ class SocialService {
       'ratingCount': (_int(stats?['ratingCount']) - 1).clamp(0, 1 << 30),
     }, fs.SetOptions(merge: true));
   });
+
+  // ---------------- angka gabungan ----------------
