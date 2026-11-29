@@ -9,3 +9,5 @@ import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/explore/reviews_page.dart';
 import 'package:ngikutaja/features/service/social_service.dart';
 import 'package:ngikutaja/widgets/basics.dart';
+
+/// Akun contoh Dinda (data di memori): trip Toba berjalan, trip Jogja selesai, trip Medan belum berangkat.
