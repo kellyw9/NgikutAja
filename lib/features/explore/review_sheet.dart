@@ -44,3 +44,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
                       onTap: () => set(() {
                         stars = k;
                         starErr = null;
+                      }),
