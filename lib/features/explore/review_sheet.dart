@@ -55,3 +55,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             label: 'Ceritakan pengalamanmu',
             controller: text,
             area: true,
+            maxLength: 500,
