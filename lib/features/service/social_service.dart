@@ -201,3 +201,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
         final created = _time(m['createdAt']) ?? at;
         final author = m['uid'] as String? ?? '';
         return Comment(
+          id: d.id,
