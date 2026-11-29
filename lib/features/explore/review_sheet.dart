@@ -34,3 +34,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
               const SizedBox(height: 4),
               Row(
                 children: [
+                  for (var k = 1; k <= 5; k++)
