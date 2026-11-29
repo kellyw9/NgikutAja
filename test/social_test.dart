@@ -81,3 +81,4 @@ void main() {
     test('tulis, ubah, dan hapus ulasan mengubah rata-rata dengan benar', () {
       final app = dinda();
       final it = app.itinerary('jogja'); // bawaan 4,7 dari 58 ulasan
+      app.saveReview(it, 5, 'Rutenya hemat dan gampang diikuti.');
