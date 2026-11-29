@@ -91,6 +91,7 @@ class MembersPage extends StatelessWidget {
     showNgSheet<void>(
       context,
       title: 'Undang anggota',
+      dispose: [input],
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => Gap(
           16,
