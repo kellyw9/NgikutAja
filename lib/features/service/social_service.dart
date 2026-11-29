@@ -177,3 +177,4 @@ class SocialService {
             .snapshots()
             .listen(
               (s) => app.syncSocialStats({for (final d in s.docs) d.id: statsFrom(d.data())}, remote: remote),
+              onError: (Object e) => debugPrint('Gagal memantau angka sosial: $e'),
