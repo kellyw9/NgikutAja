@@ -180,3 +180,4 @@ void main() {
       expect(app.reviewsOf(it).single.verified, isTrue);
 
       app.addComment(it, 'Bisa naik motor dari Tuktuk.');
+      await settle();
