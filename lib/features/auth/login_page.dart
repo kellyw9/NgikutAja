@@ -34,8 +34,9 @@ class _LoginPageState extends State<LoginPage> {
   String? emailErr;
   String? passErr;
 
-  // Login Google lewat Firebase (AuthService).
-  final _authService = AuthService();
+  // Login Google lewat Firebase (AuthService). Dibuat saat pertama dipakai, supaya halaman
+  // tetap bisa dirender tanpa Firebase (misalnya di tes tampilan).
+  late final _authService = AuthService();
   bool googleLoading = false;
 
   Future<void> _handleGoogleLogin() async {
