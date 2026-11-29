@@ -79,3 +79,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
                 textErr = t.length < 10 ? 'Tulis minimal 10 karakter' : null;
               });
               if (starErr != null || textErr != null) return;
+              app.saveReview(it, stars, t);
