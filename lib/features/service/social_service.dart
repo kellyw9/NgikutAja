@@ -59,3 +59,4 @@ class SocialService {
       app.applyLiked(uid, snap.docs.map((d) => d.id).toSet());
     } catch (e) {
       _notify('Gagal memuat itinerary yang kamu sukai: $e');
+    }
