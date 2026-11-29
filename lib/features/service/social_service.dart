@@ -141,3 +141,4 @@ class SocialService {
       'stars': r.stars,
       'text': r.text,
       'date': r.date,
+      'verified': r.verified,
