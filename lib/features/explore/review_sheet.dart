@@ -67,3 +67,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             icon: access.verified ? 'verified' : 'info',
             text: access.verified
                 ? 'Ulasanmu dapat label Terverifikasi karena kamu check-in di ${access.visited} dari ${access.places} tempat.'
+                : 'Baru check-in di ${access.visited} dari ${access.places} tempat. Label Terverifikasi muncul setelah check-in di lebih dari separuh tempat.',
