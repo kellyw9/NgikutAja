@@ -101,3 +101,4 @@ class SocialService {
     }
     // Hanya filter itineraryId (tanpa orderBy) supaya tidak butuh indeks gabungan; diurutkan di HP.
     _openWatchers[it.id] = [
+      _db
