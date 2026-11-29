@@ -58,3 +58,4 @@ class SocialService {
       final snap = await _db.collection('users').doc(uid).collection('likes').get().timeout(const Duration(seconds: 15));
       app.applyLiked(uid, snap.docs.map((d) => d.id).toSet());
     } catch (e) {
+      _notify('Gagal memuat itinerary yang kamu sukai: $e');
