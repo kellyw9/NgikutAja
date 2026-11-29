@@ -113,3 +113,5 @@ class SocialService {
           .listen((s) => app.applyReviews(it.id, reviewsFrom(s.docs)), onError: (Object e) => debugPrint('Gagal memuat ulasan: $e')),
     ];
   }
+
+  Future<void> addComment(String itineraryId, Comment c) => _db.collection('comments').doc(c.id).set({
