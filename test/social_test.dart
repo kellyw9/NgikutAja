@@ -76,3 +76,4 @@ void main() {
       final toba = app.reviewAccess(app.itinerary('toba')); // 2 dari 8
       expect((jogja.visited, jogja.places, jogja.verified), (10, 11, true));
       expect((toba.visited, toba.places, toba.verified), (2, 8, false));
+    });
