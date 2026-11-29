@@ -82,3 +82,4 @@ class SocialService {
     } else {
       batch.delete(mine);
     }
+    batch.set(_stats(itineraryId, remote), {'likes': fs.FieldValue.increment(on ? 1 : -1)}, fs.SetOptions(merge: true));
