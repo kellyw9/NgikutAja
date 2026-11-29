@@ -99,3 +99,4 @@ void main() {
     });
 
     test('sebaran bintang ikut menghitung ulasan pengguna', () {
+      final app = dinda();
