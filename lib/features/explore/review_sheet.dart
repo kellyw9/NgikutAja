@@ -24,3 +24,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
     scroll: true,
     dispose: [text],
     builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => Gap(
