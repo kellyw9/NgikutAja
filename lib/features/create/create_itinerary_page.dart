@@ -74,6 +74,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
       context,
       title: 'Tambah tag',
       sub: 'Maksimal 5 tag per itinerary.',
+      dispose: [input],
       builder: (ctx) => Gap(
         16,
         children: [
@@ -102,7 +103,6 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
         ],
       ),
     );
-    input.dispose();
     if (r != null && r.isNotEmpty && !d.tags.contains(r)) setState(() => d.tags = [...d.tags, r]);
   }
 
