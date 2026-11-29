@@ -181,3 +181,4 @@ void main() {
 
       app.addComment(it, 'Bisa naik motor dari Tuktuk.');
       await settle();
+      final saved = await db.collection('comments').where('itineraryId', isEqualTo: 'toba').get();
