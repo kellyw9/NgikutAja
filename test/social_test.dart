@@ -104,3 +104,4 @@ void main() {
       app.applyReviews('medan', [Review(name: 'A', tint: 0, stars: 5, date: 'Nov 2026', text: 'Bagus sekali', uid: 'a')]);
       expect(app.ratingDistOf(it)![5], 28);
       expect(app.ratingDistOf(app.itinerary('toba')), isNull); // itinerary contoh tanpa data sebaran
+    });
