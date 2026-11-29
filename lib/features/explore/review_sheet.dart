@@ -66,3 +66,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             kind: access.verified ? BannerKind.success : BannerKind.info,
             icon: access.verified ? 'verified' : 'info',
             text: access.verified
+                ? 'Ulasanmu dapat label Terverifikasi karena kamu check-in di ${access.visited} dari ${access.places} tempat.'
