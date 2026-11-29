@@ -61,3 +61,4 @@ class SocialService {
       _notify('Gagal memuat itinerary yang kamu sukai: $e');
     }
     watchStats(app);
+  }
