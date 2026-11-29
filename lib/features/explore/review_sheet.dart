@@ -103,3 +103,4 @@ Future<void> confirmDeleteReview(BuildContext context, Itinerary it) async {
       DialogAction('Hapus ulasan', kind: BtnKind.danger, value: true),
       DialogAction('Batal'),
     ],
+  );
