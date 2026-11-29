@@ -36,3 +36,4 @@ void main() {
       final calls = <bool>[];
       app.onLikeChanged = (_, on) => calls.add(on);
       app.toggleLike(it);
+      expect(it.likes, 487);
