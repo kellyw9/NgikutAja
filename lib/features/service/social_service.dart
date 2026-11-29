@@ -146,3 +146,4 @@ class SocialService {
     });
     tx.set(statsRef, {
       'ratingSum': _int(stats?['ratingSum']) + r.stars - (prevStars ?? 0),
+      'ratingCount': _int(stats?['ratingCount']) + (prevStars == null ? 1 : 0),
