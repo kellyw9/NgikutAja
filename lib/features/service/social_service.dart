@@ -74,3 +74,4 @@ class SocialService {
   }
 
   // ---------------- like ----------------
+  Future<void> setLike(String itineraryId, bool on, {required bool remote}) {
