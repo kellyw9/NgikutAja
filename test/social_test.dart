@@ -75,3 +75,4 @@ void main() {
       final jogja = app.reviewAccess(app.itinerary('jogja')); // 10 dari 11
       final toba = app.reviewAccess(app.itinerary('toba')); // 2 dari 8
       expect((jogja.visited, jogja.places, jogja.verified), (10, 11, true));
+      expect((toba.visited, toba.places, toba.verified), (2, 8, false));
