@@ -137,3 +137,4 @@ void main() {
       await settle();
       expect((await db.doc('users/$uid/likes/medan').get()).exists, isFalse);
       expect((await db.doc('sampleStats/medan').get()).data()!['likes'], 0);
+    });
