@@ -225,3 +225,4 @@ List<Review> reviewsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>
       stars: _int(d.data()['stars']).clamp(1, 5),
       date: d.data()['date'] as String? ?? '',
       text: d.data()['text'] as String? ?? '',
+      verified: d.data()['verified'] == true,
