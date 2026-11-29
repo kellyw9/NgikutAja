@@ -27,3 +27,4 @@ const uid = 'ujiSosial0001';
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
 
 void main() {
+  tearDown(SocialService.stopAll);
