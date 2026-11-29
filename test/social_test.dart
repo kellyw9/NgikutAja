@@ -31,3 +31,4 @@ void main() {
 
   group('Like dan dilihat', () {
     test('like menambah angka, like lagi membatalkan', () {
+      final app = dinda();
