@@ -99,3 +99,4 @@ class SocialService {
         w.cancel();
       }
     }
+    // Hanya filter itineraryId (tanpa orderBy) supaya tidak butuh indeks gabungan; diurutkan di HP.
