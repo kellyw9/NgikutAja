@@ -79,3 +79,4 @@ void main() {
     });
 
     test('tulis, ubah, dan hapus ulasan mengubah rata-rata dengan benar', () {
+      final app = dinda();
