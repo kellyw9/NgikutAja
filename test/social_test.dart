@@ -67,3 +67,4 @@ void main() {
       expect(medan.reason, contains('setelah kamu menjalankan trip'));
       expect(app.reviewAccess(app.itinerary('samosirmotor')).allowed, isFalse); // milik sendiri
       app.loggedIn = false;
+      expect(app.reviewAccess(app.itinerary('jogja')).reason, contains('Masuk'));
