@@ -151,3 +151,4 @@ void main() {
       await s.deleteReview('jogja', r(4), remote: false);
       final after = (await db.doc('sampleStats/jogja').get()).data()!;
       expect((after['ratingSum'], after['ratingCount']), (0, 0));
+      expect((await db.doc('reviews/jogja_$uid').get()).exists, isFalse);
