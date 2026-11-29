@@ -219,3 +219,4 @@ void main() {
           state: app,
           child: MaterialApp(
             theme: buildTheme(),
+            home: ReviewsPage(it: it),
