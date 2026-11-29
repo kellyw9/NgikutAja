@@ -39,3 +39,4 @@ class SocialService {
   }
 
   fs.DocumentReference<Map<String, dynamic>> _stats(String itineraryId, bool remote) =>
+      _db.collection(remote ? 'itineraries' : 'sampleStats').doc(itineraryId);
