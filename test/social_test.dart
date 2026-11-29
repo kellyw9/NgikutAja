@@ -56,3 +56,5 @@ void main() {
       expect(opened, [true, false, false, false]);
     });
   });
+
+  group('Rating dan ulasan', () {
