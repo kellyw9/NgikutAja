@@ -215,3 +215,5 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
   ];
   return list..sort((a, b) => a.createdAt!.compareTo(b.createdAt!));
 }
+
+List<Review> reviewsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs) => [
