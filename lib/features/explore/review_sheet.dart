@@ -80,3 +80,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
               });
               if (starErr != null || textErr != null) return;
               app.saveReview(it, stars, t);
+              Navigator.pop(ctx, true);
