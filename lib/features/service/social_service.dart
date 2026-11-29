@@ -54,3 +54,4 @@ class SocialService {
 
   /// Muat like milik akun ini lalu pantau angka gabungan semua itinerary.
   Future<void> load(AppState app) async {
+    try {
