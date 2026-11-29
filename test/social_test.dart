@@ -44,3 +44,4 @@ void main() {
     });
 
     test('dilihat dihitung sekali per sesi dan tidak untuk itinerary sendiri', () {
+      final app = dinda();
