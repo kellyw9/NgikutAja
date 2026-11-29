@@ -24,3 +24,4 @@ AppState account(String uid) => AppState(null, now: DateTime(2026, 11, 4, 9, 41)
 const uid = 'ujiSosial0001';
 
 /// Biarkan event stream Firestore palsu terkirim.
+Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
