@@ -41,3 +41,4 @@ void main() {
       app.toggleLike(it);
       expect(it.likes, 486);
       expect(calls, [true, false]);
+    });
