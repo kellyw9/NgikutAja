@@ -58,3 +58,4 @@ void main() {
   });
 
   group('Rating dan ulasan', () {
+    test('hanya yang sudah menjalankan trip yang boleh mengulas', () {
