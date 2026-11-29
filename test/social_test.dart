@@ -223,3 +223,5 @@ void main() {
           ),
         ),
       );
+
+      await tester.tap(find.widgetWithText(NgButton, 'Tulis ulasan'));
