@@ -117,3 +117,4 @@ class SocialService {
   Future<void> addComment(String itineraryId, Comment c) => _db.collection('comments').doc(c.id).set({
     'itineraryId': itineraryId,
     'uid': uid,
+    'name': c.name,
