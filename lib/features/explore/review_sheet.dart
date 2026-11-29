@@ -32,3 +32,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             children: [
               Text('Rating', style: AppText.bodyStrong),
               const SizedBox(height: 4),
+              Row(
