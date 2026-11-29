@@ -61,3 +61,4 @@ void main() {
     test('hanya yang sudah menjalankan trip yang boleh mengulas', () {
       final app = dinda();
       expect(app.reviewAccess(app.itinerary('jogja')).allowed, isTrue); // trip selesai
+      expect(app.reviewAccess(app.itinerary('toba')).allowed, isTrue); // trip berjalan
