@@ -69,3 +69,5 @@ void main() {
       app.loggedIn = false;
       expect(app.reviewAccess(app.itinerary('jogja')).reason, contains('Masuk'));
     });
+
+    test('label Terverifikasi kalau check-in di lebih dari separuh tempat', () {
