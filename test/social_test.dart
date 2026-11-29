@@ -220,3 +220,4 @@ void main() {
           child: MaterialApp(
             theme: buildTheme(),
             home: ReviewsPage(it: it),
+          ),
