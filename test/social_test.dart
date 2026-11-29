@@ -227,3 +227,4 @@ void main() {
       await tester.tap(find.widgetWithText(NgButton, 'Tulis ulasan'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(NgButton, 'Kirim ulasan'));
+      await tester.pump();
