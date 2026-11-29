@@ -71,3 +71,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
           ),
           NgButton(
             old == null ? 'Kirim ulasan' : 'Simpan ulasan',
+            expand: true,
