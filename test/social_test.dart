@@ -65,3 +65,4 @@ void main() {
       final medan = app.reviewAccess(app.itinerary('medan')); // baru diadopsi, belum berangkat
       expect(medan.allowed, isFalse);
       expect(medan.reason, contains('setelah kamu menjalankan trip'));
+      expect(app.reviewAccess(app.itinerary('samosirmotor')).allowed, isFalse); // milik sendiri
