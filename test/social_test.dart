@@ -192,3 +192,4 @@ void main() {
       final app = account(uid);
       await SocialService(uid, db: db).load(app);
       await settle();
+      final medan = app.itinerary('medan');
