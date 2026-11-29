@@ -79,3 +79,4 @@ class SocialService {
     final mine = _db.collection('users').doc(uid).collection('likes').doc(itineraryId);
     if (on) {
       batch.set(mine, {'createdAt': fs.FieldValue.serverTimestamp()});
+    } else {
