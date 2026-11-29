@@ -43,3 +43,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
                       iconSize: 32,
                       onTap: () => set(() {
                         stars = k;
+                        starErr = null;
