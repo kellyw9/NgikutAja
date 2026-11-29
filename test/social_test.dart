@@ -190,3 +190,4 @@ void main() {
       await db.doc('users/$uid/likes/bali').set({'createdAt': DateTime(2026)});
       await db.doc('sampleStats/medan').set({'likes': 3, 'views': 12, 'ratingSum': 9, 'ratingCount': 2});
       final app = account(uid);
+      await SocialService(uid, db: db).load(app);
