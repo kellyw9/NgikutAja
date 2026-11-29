@@ -152,3 +152,4 @@ void main() {
       final after = (await db.doc('sampleStats/jogja').get()).data()!;
       expect((after['ratingSum'], after['ratingCount']), (0, 0));
       expect((await db.doc('reviews/jogja_$uid').get()).exists, isFalse);
+    });
