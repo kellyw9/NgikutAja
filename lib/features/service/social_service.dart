@@ -203,3 +203,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
         return Comment(
           id: d.id,
           uid: author,
+          name: m['name'] as String? ?? 'Pengguna',
