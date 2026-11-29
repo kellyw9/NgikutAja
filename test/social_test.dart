@@ -30,3 +30,4 @@ void main() {
   tearDown(SocialService.stopAll);
 
   group('Like dan dilihat', () {
+    test('like menambah angka, like lagi membatalkan', () {
