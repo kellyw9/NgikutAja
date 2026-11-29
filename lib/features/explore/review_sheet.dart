@@ -97,3 +97,4 @@ Future<void> confirmDeleteReview(BuildContext context, Itinerary it) async {
   final r = await showNgDialog(
     context,
     icon: 'delete',
+    title: 'Hapus ulasanmu?',
