@@ -170,3 +170,4 @@ class SocialService {
       w.cancel();
     }
     _statWatchers.clear();
+    for (final remote in [true, false]) {
