@@ -76,3 +76,4 @@ class SocialService {
   // ---------------- like ----------------
   Future<void> setLike(String itineraryId, bool on, {required bool remote}) {
     final batch = _db.batch();
+    final mine = _db.collection('users').doc(uid).collection('likes').doc(itineraryId);
