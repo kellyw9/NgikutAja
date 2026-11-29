@@ -196,3 +196,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
   final list = [
     for (final d in docs)
       () {
+        final m = d.data();
