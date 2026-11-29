@@ -72,3 +72,4 @@ void main() {
 
     test('label Terverifikasi kalau check-in di lebih dari separuh tempat', () {
       final app = dinda();
+      final jogja = app.reviewAccess(app.itinerary('jogja')); // 10 dari 11
