@@ -194,3 +194,4 @@ SocialStats statsFrom(Map<String, dynamic> m) =>
 List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs, {DateTime? now}) {
   final at = now ?? DateTime.now();
   final list = [
+    for (final d in docs)
