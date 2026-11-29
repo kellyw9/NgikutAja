@@ -120,3 +120,4 @@ void main() {
       expect(app.commentsOf(it).length, before + 1);
       app.deleteComment(it, mine);
       expect(app.commentsOf(it).length, before);
+    });
