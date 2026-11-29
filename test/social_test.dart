@@ -108,3 +108,4 @@ void main() {
   });
 
   group('Komentar', () {
+    test('komentar sendiri bisa dihapus, komentar orang lain tidak', () {
