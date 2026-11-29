@@ -42,3 +42,5 @@ void main() {
       expect(it.likes, 486);
       expect(calls, [true, false]);
     });
+
+    test('dilihat dihitung sekali per sesi dan tidak untuk itinerary sendiri', () {
