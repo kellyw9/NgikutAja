@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
+import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 
 /// 9.2 Edit Profil (+ dialog perubahan belum disimpan).
@@ -27,17 +28,30 @@ class _EditProfilePageState extends State<EditProfilePage> {
     return null;
   }
 
-  void _save() {
+   void _save() {
     if (name.text.trim().isEmpty || userErr != null) {
       setState(() {});
       return;
     }
     me.photo = photo;
     AppScope.read(context).updateProfile(name: name.text, username: user.text, bio: bio.text);
+
+    // UPDATE ke Firestore. Tidak di-await: SDK menulis ke cache lokal dulu,
+    // jadi layar tidak menunggu server (sama seperti centang checkbox di tutorial).
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final host = Navigator.of(context).context; // tetap hidup walau halaman ini sudah ditutup
+    if (uid != null) {
+      UserService()
+          .updateProfile(uid, name: name.text, handle: '@${user.text.trim()}', bio: bio.text)
+          .catchError((e) {
+        if (host.mounted) showNgSnack(host, 'Perubahan belum tersimpan ke server: $e', kind: SnackKind.error);
+      });
+    }
+
     Navigator.pop(context);
     showNgSnack(context, 'Profil tersimpan.', kind: SnackKind.success);
   }
-
+  
   @override
   void dispose() {
     name.dispose();
