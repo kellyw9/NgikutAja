@@ -91,3 +91,5 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
     showNgSnack(context, old == null ? 'Ulasan terkirim. Terima kasih!' : 'Ulasan diperbarui.', kind: SnackKind.success);
   }
 }
+
+/// Hapus ulasan milik akun ini setelah dikonfirmasi.
