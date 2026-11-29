@@ -104,3 +104,4 @@ Future<void> confirmDeleteReview(BuildContext context, Itinerary it) async {
       DialogAction('Batal'),
     ],
   );
+  if (r == true && context.mounted) {
