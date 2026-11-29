@@ -218,3 +218,4 @@ void main() {
         AppScope(
           state: app,
           child: MaterialApp(
+            theme: buildTheme(),
