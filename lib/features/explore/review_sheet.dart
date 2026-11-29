@@ -62,3 +62,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
               if (textErr != null) set(() => textErr = null);
             },
           ),
+          NgBanner(
