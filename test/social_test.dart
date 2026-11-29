@@ -22,3 +22,5 @@ AppState account(String uid) => AppState(null, now: DateTime(2026, 11, 4, 9, 41)
 
 /// Uid uji (uid Firebase asli 28 karakter; kode akun memakai 5 karakter pertamanya).
 const uid = 'ujiSosial0001';
+
+/// Biarkan event stream Firestore palsu terkirim.
