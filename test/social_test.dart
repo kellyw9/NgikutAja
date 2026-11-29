@@ -235,3 +235,4 @@ void main() {
       await tester.enterText(find.byType(TextField).last, 'Trans Jogja memang paling hemat.');
       await tester.tap(find.widgetWithText(NgButton, 'Kirim ulasan'));
       await tester.pumpAndSettle();
+      expect(find.text('Ulasanmu'), findsOneWidget);
