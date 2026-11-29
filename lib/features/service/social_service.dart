@@ -20,3 +20,4 @@ import 'data_service.dart' show syncMessengerKey, tintOf;
 class SocialService {
   SocialService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
   final String uid;
+  final fs.FirebaseFirestore _db;
