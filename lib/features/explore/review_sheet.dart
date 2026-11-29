@@ -106,3 +106,4 @@ Future<void> confirmDeleteReview(BuildContext context, Itinerary it) async {
   );
   if (r == true && context.mounted) {
     AppScope.read(context).deleteReview(it);
+    showNgSnack(context, 'Ulasan dihapus.');
