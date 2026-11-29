@@ -248,3 +248,4 @@ void main() {
       expect(find.text('Halte Malioboro ramai jam berapa?'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextLink, 'Hapus'));
       await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NgButton, 'Hapus komentar'));
