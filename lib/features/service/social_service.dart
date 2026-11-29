@@ -35,3 +35,4 @@ class SocialService {
       w.cancel();
     }
     _statWatchers.clear();
+    _openWatchers.clear();
