@@ -184,3 +184,5 @@ void main() {
       final saved = await db.collection('comments').where('itineraryId', isEqualTo: 'toba').get();
       expect(saved.docs.length, 2);
     });
+
+    test('memuat like milik akun dan angka gabungan dari server', () async {
