@@ -24,3 +24,5 @@ class SocialService {
 
   /// Pemantau angka gabungan. Hanya satu set aktif, milik akun yang sedang masuk.
   static final List<StreamSubscription<Object?>> _statWatchers = [];
+
+  /// Pemantau komentar dan ulasan per itinerary yang pernah dibuka (dibatasi [_maxOpen]).
