@@ -174,3 +174,4 @@ class SocialService {
       _statWatchers.add(
         _db
             .collection(remote ? 'itineraries' : 'sampleStats')
+            .snapshots()
