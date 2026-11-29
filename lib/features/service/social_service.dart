@@ -13,3 +13,4 @@ import 'data_service.dart' show syncMessengerKey, tintOf;
 ///
 /// Struktur data:
 /// - users/{uid}/likes/{itineraryId}         itinerary yang disukai akun ini
+/// - comments/{commentId}                     komentar (field itineraryId)
