@@ -70,3 +70,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
                 : 'Baru check-in di ${access.visited} dari ${access.places} tempat. Label Terverifikasi muncul setelah check-in di lebih dari separuh tempat.',
           ),
           NgButton(
+            old == null ? 'Kirim ulasan' : 'Simpan ulasan',
