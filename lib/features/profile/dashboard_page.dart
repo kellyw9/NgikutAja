@@ -30,6 +30,11 @@ class DashboardPage extends StatelessWidget {
                 ('Total adopsi', thousands(app.totalAdopt)),
                 ('Pendapatan simulasi', rp(app.revenue)),
               ]),
+              FactStrip([
+                ('Dilihat', thousands(app.totalViews)),
+                ('Disukai', thousands(app.totalLikes)),
+                ('Rating rata-rata', app.averageRating == null ? 'Belum ada' : '${decimal(app.averageRating!)} (${app.totalReviews} ulasan)'),
+              ]),
               if (chartItem != null)
                 NgCard(
                   child: Column(
@@ -39,45 +44,64 @@ class DashboardPage extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text('Semua itinerary berbayar', style: AppText.small.muted),
                       const SizedBox(height: 10),
-                      Semantics(
-                        label: 'Grafik penjualan: ${monthly.map((m) => '${m.$1} ${m.$2}').join(', ')}',
-                        child: ExcludeSemantics(
-                          child: SizedBox(
-                            height: 170,
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                for (var i = 0; i < monthly.length; i++) ...[
-                                  if (i > 0) const Spacer(),
-                                  SizedBox(
-                                    width: 36,
-                                    child: Column(
-                                      mainAxisAlignment: MainAxisAlignment.end,
-                                      children: [
-                                        Text('${monthly[i].$2}', style: AppText.smallStrong),
-                                        const SizedBox(height: 4),
-                                        Container(
-                                          height: 106 * monthly[i].$2 / maxN,
-                                          decoration: BoxDecoration(
-                                            // Bulan berjalan memakai warna sunk: datanya belum lengkap.
-                                            color: i == monthly.length - 1 ? AppColors.sunk : AppColors.teal,
-                                            borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                      // Belum ada penjualan: tampilkan keterangan, bukan grafik berisi batang kosong.
+                      if (monthly.every((m) => m.$2 == 0))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Row(
+                            children: [
+                              const AppIcon('bar_chart', color: AppColors.muted),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Belum ada penjualan dalam 5 bulan terakhir. Setiap pembelian itinerary berbayarmu akan tercatat di sini.',
+                                  style: AppText.body.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        Semantics(
+                          label: 'Grafik penjualan: ${monthly.map((m) => '${m.$1} ${m.$2}').join(', ')}',
+                          child: ExcludeSemantics(
+                            child: SizedBox(
+                              height: 170,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  for (var i = 0; i < monthly.length; i++) ...[
+                                    if (i > 0) const Spacer(),
+                                    SizedBox(
+                                      width: 36,
+                                      child: Column(
+                                        mainAxisAlignment: MainAxisAlignment.end,
+                                        children: [
+                                          Text('${monthly[i].$2}', style: AppText.smallStrong),
+                                          const SizedBox(height: 4),
+                                          Container(
+                                            height: 106 * monthly[i].$2 / maxN,
+                                            decoration: BoxDecoration(
+                                              // Bulan berjalan memakai warna sunk: datanya belum lengkap.
+                                              color: i == monthly.length - 1 ? AppColors.sunk : AppColors.teal,
+                                              borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                                            ),
                                           ),
-                                        ),
-                                        Container(height: 1, color: AppColors.line),
-                                        const SizedBox(height: 4),
-                                        Text(monthly[i].$1, style: AppText.small.muted),
-                                      ],
+                                          Container(height: 1, color: AppColors.line),
+                                          const SizedBox(height: 4),
+                                          Text(monthly[i].$1, style: AppText.small.muted),
+                                        ],
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text('Bulan ${monthly.last.$1} masih berjalan, datanya belum lengkap.', style: AppText.small.muted),
+                        const SizedBox(height: 10),
+                        Text('Bulan ${monthly.last.$1} masih berjalan, datanya belum lengkap.', style: AppText.small.muted),
+                      ],
                     ],
                   ),
                 ),
@@ -95,10 +119,10 @@ class DashboardPage extends StatelessWidget {
                         for (final x in mine)
                           Tap(
                             onTap: () => openItinerary(context, x),
-                            child: SizedBox(
-                              height: 76,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 76),
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                                 child: Row(
                                   children: [
                                     Photo(x.cover, width: 52, height: 52, radius: AppRadius.inner),
@@ -110,7 +134,13 @@ class DashboardPage extends StatelessWidget {
                                         children: [
                                           Text(x.title, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                                           const SizedBox(height: 2),
-                                          Text('${x.adopted} adopsi, ${x.isPaid ? rp(x.price) : 'Gratis'}', style: AppText.small.muted),
+                                          Text(x.isPaid ? rp(x.price) : 'Gratis', style: AppText.small.muted),
+                                          const SizedBox(height: 4),
+                                          MetaRow([
+                                            ('visibility', '${thousands(x.views)} dilihat'),
+                                            ('luggage', '${thousands(x.adopted)} adopsi'),
+                                            ('star', x.rating == null ? 'Belum ada rating' : decimal(x.rating!)),
+                                          ], gap: 10),
                                         ],
                                       ),
                                     ),
