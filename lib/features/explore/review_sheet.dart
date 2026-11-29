@@ -20,3 +20,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
   final saved = await showNgSheet<bool>(
     context,
     title: old == null ? 'Tulis ulasan' : 'Ubah ulasan',
+    sub: it.title,
