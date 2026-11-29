@@ -62,3 +62,4 @@ void main() {
       final app = dinda();
       expect(app.reviewAccess(app.itinerary('jogja')).allowed, isTrue); // trip selesai
       expect(app.reviewAccess(app.itinerary('toba')).allowed, isTrue); // trip berjalan
+      final medan = app.reviewAccess(app.itinerary('medan')); // baru diadopsi, belum berangkat
