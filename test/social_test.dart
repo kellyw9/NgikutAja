@@ -236,3 +236,4 @@ void main() {
       await tester.tap(find.widgetWithText(NgButton, 'Kirim ulasan'));
       await tester.pumpAndSettle();
       expect(find.text('Ulasanmu'), findsOneWidget);
+      expect(find.text('Terverifikasi'), findsOneWidget);
