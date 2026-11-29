@@ -12,3 +12,4 @@ import 'data_service.dart' show syncMessengerKey, tintOf;
 /// Fitur sosial yang tersimpan di Firestore: like, jumlah dilihat, komentar, serta rating dan ulasan.
 ///
 /// Struktur data:
+/// - users/{uid}/likes/{itineraryId}         itinerary yang disukai akun ini
