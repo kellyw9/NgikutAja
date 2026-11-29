@@ -123,3 +123,5 @@ class SocialService {
     'creator': c.creator,
     'createdAt': fs.FieldValue.serverTimestamp(),
   });
+
+  Future<void> deleteComment(Comment c) => _db.collection('comments').doc(c.id).delete();
