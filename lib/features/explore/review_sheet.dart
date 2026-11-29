@@ -38,3 +38,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
                     IconBtn(
                       'star',
                       label: 'Beri $k bintang',
+                      filled: k <= stars,
