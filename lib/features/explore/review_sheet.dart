@@ -31,3 +31,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Rating', style: AppText.bodyStrong),
+              const SizedBox(height: 4),
