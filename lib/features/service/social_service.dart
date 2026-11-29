@@ -92,3 +92,4 @@ class SocialService {
     if (countView) {
       _run(_stats(it.id, app.isRemote(it)).set({'views': fs.FieldValue.increment(1)}, fs.SetOptions(merge: true)));
     }
+    if (_openWatchers.containsKey(it.id)) return;
