@@ -119,3 +119,4 @@ class SocialService {
     'uid': uid,
     'name': c.name,
     'text': c.text,
+    'replyTo': c.replyTo,
