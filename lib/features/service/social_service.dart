@@ -70,3 +70,4 @@ class SocialService {
 
   void _notify(String message) {
     debugPrint(message);
+    syncMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 6)));
