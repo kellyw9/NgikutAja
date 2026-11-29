@@ -71,3 +71,4 @@ void main() {
     });
 
     test('label Terverifikasi kalau check-in di lebih dari separuh tempat', () {
+      final app = dinda();
