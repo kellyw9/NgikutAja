@@ -211,3 +211,4 @@ void main() {
     testWidgets('tulis ulasan dari halaman ulasan lalu hapus komentar sendiri', (tester) async {
       tester.view.physicalSize = const Size(390 * 3, 844 * 3);
       tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
