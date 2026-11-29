@@ -82,3 +82,4 @@ void main() {
       final app = dinda();
       final it = app.itinerary('jogja'); // bawaan 4,7 dari 58 ulasan
       app.saveReview(it, 5, 'Rutenya hemat dan gampang diikuti.');
+      expect(it.reviews, 59);
