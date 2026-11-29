@@ -168,3 +168,4 @@ void main() {
       });
       await s.saveReview(
         'toba',
+        Review(name: 'Rina', tint: 0, stars: 4, date: 'Okt 2026', text: 'Holbung cerah, mantap.', uid: 'u2', verified: true),
