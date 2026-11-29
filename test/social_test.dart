@@ -197,3 +197,4 @@ void main() {
       expect((medan.likes, medan.views, medan.reviews), (489, 12, 38));
       expect(medan.rating, closeTo((4.8 * 36 + 9) / 38, 1e-9));
     });
+  });
