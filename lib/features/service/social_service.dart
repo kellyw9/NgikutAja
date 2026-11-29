@@ -125,3 +125,5 @@ class SocialService {
   });
 
   Future<void> deleteComment(Comment c) => _db.collection('comments').doc(c.id).delete();
+
+  /// Transaksi: bintang lama dan angka gabungan dibaca dari server, bukan dari memori HP,
