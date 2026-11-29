@@ -21,3 +21,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
     context,
     title: old == null ? 'Tulis ulasan' : 'Ubah ulasan',
     sub: it.title,
+    scroll: true,
