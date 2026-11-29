@@ -140,3 +140,4 @@ void main() {
     });
 
     test('ulasan yang ditulis ulang tidak dihitung dua kali', () async {
+      final db = FakeFirebaseFirestore();
