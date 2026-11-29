@@ -172,3 +172,5 @@ void main() {
         null,
         remote: false,
       );
+
+      app.openItinerary(it);
