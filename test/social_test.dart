@@ -252,3 +252,4 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Halte Malioboro ramai jam berapa?'), findsNothing);
     });
+  });
