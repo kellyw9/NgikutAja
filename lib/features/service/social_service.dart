@@ -15,3 +15,4 @@ import 'data_service.dart' show syncMessengerKey, tintOf;
 /// - users/{uid}/likes/{itineraryId}         itinerary yang disukai akun ini
 /// - comments/{commentId}                     komentar (field itineraryId)
 /// - reviews/{itineraryId}_{uid}              satu ulasan per akun per itinerary
+/// - itineraries/{id}  (itinerary pengguna)   angka gabungan: likes, views, ratingSum, ratingCount
