@@ -215,3 +215,4 @@ void main() {
       final app = dinda();
       final it = app.itinerary('jogja');
       await tester.pumpWidget(
+        AppScope(
