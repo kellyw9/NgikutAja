@@ -130,3 +130,4 @@ void main() {
       SocialService(uid, db: db).connect(app);
       final it = app.itinerary('medan');
       app.toggleLike(it);
+      await settle();
