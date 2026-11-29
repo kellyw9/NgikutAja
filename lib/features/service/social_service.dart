@@ -137,3 +137,4 @@ class SocialService {
     tx.set(ref, {
       'itineraryId': itineraryId,
       'uid': uid,
+      'name': r.name,
