@@ -227,3 +227,4 @@ List<Review> reviewsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>
       text: d.data()['text'] as String? ?? '',
       verified: d.data()['verified'] == true,
       createdAt: _time(d.data()['createdAt']),
+    ),
