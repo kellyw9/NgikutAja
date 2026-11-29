@@ -6,6 +6,7 @@ import 'package:flutter/material.dart' show GlobalKey, ScaffoldMessengerState, S
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
+import 'photo_codec.dart';
 
 /// Dipasang di MaterialApp supaya pesan penyimpanan bisa tampil di halaman mana pun.
 final syncMessengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -97,11 +98,11 @@ class DataService {
             .snapshots()
             .listen(
               (s) => apply({
-                for (final d in s.docs)
-                  if (d.data()['adopted'] is num) d.id: _int(d.data()['adopted']),
-              }),
-              onError: (Object e) => debugPrint('Gagal memantau $collection: $e'),
-            ),
+            for (final d in s.docs)
+              if (d.data()['adopted'] is num) d.id: _int(d.data()['adopted']),
+          }),
+          onError: (Object e) => debugPrint('Gagal memantau $collection: $e'),
+        ),
       );
     }
 
@@ -118,6 +119,9 @@ class DataService {
   /// Jadwal disimpan di dalam dokumen itinerary: satu kali tulis, jadi tidak ada yang tersimpan setengah.
   Future<void> publish(Itinerary it) {
     final batch = _db.batch();
+    // Satu jatah foto untuk seluruh dokumen (batas Firestore 1 MiB): sampul dulu, lalu foto stop.
+    final photos = PhotoBudget();
+    final coverData = encodePhoto(it.cover, photos);
     batch.set(_db.collection('itineraries').doc(it.id), {
       'creatorId': uid,
       'creatorName': it.creator.name,
@@ -127,6 +131,7 @@ class DataService {
       'region': it.region,
       'days': it.days,
       'cover': it.cover,
+      'coverData': coverData,
       'price': it.price,
       'adopted': it.adopted,
       'likes': it.likes,
@@ -137,7 +142,7 @@ class DataService {
       'publishedAt': fs.Timestamp.fromDate(it.publishedAt),
       // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
       'plan': [
-        for (final day in it.plan) {'stops': day.map(stopToMap).toList()},
+        for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
       ],
     });
     // Draftnya dihapus dalam batch yang sama: kalau publish gagal, draft tetap ada.
@@ -162,14 +167,21 @@ class DataService {
   Future<List<Itinerary>> _itineraries(AppState app) async {
     final snap = await _db.collection('itineraries').orderBy('publishedAt', descending: true).limit(100).get();
     final creators = <String, Future<Creator>>{};
-    return Future.wait(
+    final loaded = await Future.wait(
       snap.docs.where((d) => d.data()['creatorId'] is String).map((doc) async {
-        final m = doc.data();
-        final id = m['creatorId'] as String;
-        final creator = id == uid ? app.me : await creators.putIfAbsent(id, () => _creator(id, m));
-        return _itinerary(doc, creator, await _stops(doc));
+        // Satu dokumen yang rusak/berformat lama dilewati, tidak boleh menggagalkan semuanya.
+        try {
+          final m = doc.data();
+          final id = m['creatorId'] as String;
+          final creator = id == uid ? app.me : await creators.putIfAbsent(id, () => _creator(id, m));
+          return _itinerary(doc, creator, await _stops(doc));
+        } catch (e) {
+          debugPrint('Itinerary ${doc.id} dilewati: $e');
+          return null;
+        }
       }),
     );
+    return [for (final it in loaded) if (it != null) it];
   }
 
   Future<List<Map<String, dynamic>>> _stops(fs.QueryDocumentSnapshot<Map<String, dynamic>> doc) async {
@@ -214,7 +226,7 @@ class DataService {
       city: m['city'] as String? ?? '',
       region: m['region'] as String? ?? '',
       days: days,
-      cover: m['cover'] as String?,
+      cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
       creator: creator,
       price: _int(m['price']),
       adopted: _int(m['adopted']),
@@ -223,7 +235,7 @@ class DataService {
       desc: m['desc'] as String? ?? '',
       dayTitles: List<String>.from(m['dayTitles'] as List? ?? const []),
       lodging: _int(m['lodging']),
-      publishedAt: (m['publishedAt'] as fs.Timestamp?)?.toDate(),
+      publishedAt: _date(m['publishedAt']),
       plan: [
         for (var d = 0; d < days; d++)
           [
@@ -312,13 +324,15 @@ class DataService {
   }
 }
 
-Map<String, dynamic> stopToMap(Stop s) => {
+/// [photos]: jatah foto dokumen yang sedang ditulis (lihat photo_codec.dart).
+Map<String, dynamic> stopToMap(Stop s, [PhotoBudget? photos]) => {
   'start': s.start,
   'end': s.end,
   'name': s.name,
   'cat': s.cat.name,
   'cost': s.cost,
   'photo': s.photo,
+  'photoData': encodePhoto(s.photo, photos),
   'note': s.note,
   'desc': s.desc,
   'address': s.address,
@@ -330,11 +344,18 @@ Stop stopFromMap(Map<String, dynamic> s) => Stop(
   name: s['name'] as String? ?? '',
   cat: Category.values.asNameMap()[s['cat']] ?? Category.lainnya,
   cost: _int(s['cost']),
-  photo: s['photo'] as String?,
+  photo: restorePhoto(s['photo'] as String?, s['photoData'] as String?),
   note: s['note'] as String?,
   desc: s['desc'] as String?,
   address: s['address'] as String?,
 );
+
+/// Tanggal bisa berupa Timestamp (format sekarang) atau teks ISO (format lama).
+DateTime? _date(Object? v) => switch (v) {
+  fs.Timestamp t => t.toDate(),
+  String s => DateTime.tryParse(s),
+  _ => null,
+};
 
 int _int(Object? v, [int fallback = 0]) => (v as num?)?.toInt() ?? fallback;
 
