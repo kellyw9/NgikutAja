@@ -142,3 +142,4 @@ void main() {
     test('ulasan yang ditulis ulang tidak dihitung dua kali', () async {
       final db = FakeFirebaseFirestore();
       final s = SocialService(uid, db: db);
+      Review r(int stars) => Review(name: 'Uji', tint: 0, stars: stars, date: 'Nov 2026', text: 'Ulasan uji coba', uid: uid);
