@@ -214,3 +214,4 @@ void main() {
       addTearDown(tester.view.reset);
       final app = dinda();
       final it = app.itinerary('jogja');
+      await tester.pumpWidget(
