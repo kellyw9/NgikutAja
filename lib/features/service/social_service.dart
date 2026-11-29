@@ -31,3 +31,4 @@ class SocialService {
 
   /// Hentikan semua pemantau (dipakai saat ganti akun dan di tes).
   static void stopAll() {
+    for (final w in [..._statWatchers, ..._openWatchers.values.expand((x) => x)]) {
