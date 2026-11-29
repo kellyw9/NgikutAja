@@ -82,3 +82,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
               app.saveReview(it, stars, t);
               Navigator.pop(ctx, true);
             },
+          ),
