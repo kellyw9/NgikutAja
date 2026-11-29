@@ -67,3 +67,5 @@ class SocialService {
   void _run(Future<void> job) {
     job.catchError((Object e) => _notify('Gagal menyimpan ke server: $e'));
   }
+
+  void _notify(String message) {
