@@ -194,3 +194,4 @@ void main() {
       await settle();
       final medan = app.itinerary('medan');
       expect(app.liked, {'bali'});
+      expect((medan.likes, medan.views, medan.reviews), (489, 12, 38));
