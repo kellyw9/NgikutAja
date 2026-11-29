@@ -232,3 +232,4 @@ void main() {
       expect(find.text('Tulis minimal 10 karakter'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Beri 5 bintang'));
+      await tester.enterText(find.byType(TextField).last, 'Trans Jogja memang paling hemat.');
