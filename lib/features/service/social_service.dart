@@ -36,3 +36,4 @@ class SocialService {
     }
     _statWatchers.clear();
     _openWatchers.clear();
+  }
