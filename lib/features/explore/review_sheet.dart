@@ -87,3 +87,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
       ),
     ),
   );
+  if (saved == true && context.mounted) {
