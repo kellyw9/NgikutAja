@@ -221,3 +221,4 @@ List<Review> reviewsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>
     Review(
       uid: d.data()['uid'] as String?,
       name: d.data()['name'] as String? ?? 'Pengguna',
+      tint: tintOf(d.data()['uid'] as String? ?? ''),
