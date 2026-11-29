@@ -246,3 +246,4 @@ void main() {
       await tester.tap(find.byTooltip('Kirim komentar'));
       await tester.pumpAndSettle();
       expect(find.text('Halte Malioboro ramai jam berapa?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextLink, 'Hapus'));
