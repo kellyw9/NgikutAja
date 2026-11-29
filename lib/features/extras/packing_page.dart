@@ -39,6 +39,7 @@ class _PackingPageState extends State<PackingPage> {
     final r = await showNgSheet<String>(
       context,
       title: 'Ubah barang',
+      dispose: [c],
       builder: (ctx) => Gap(
         16,
         children: [
@@ -48,7 +49,6 @@ class _PackingPageState extends State<PackingPage> {
         ],
       ),
     );
-    c.dispose();
     if (r == null || !mounted) return;
     if (r.isEmpty) {
       _remove(g, it);
