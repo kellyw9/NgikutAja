@@ -172,3 +172,4 @@ class SocialService {
     _statWatchers.clear();
     for (final remote in [true, false]) {
       _statWatchers.add(
+        _db
