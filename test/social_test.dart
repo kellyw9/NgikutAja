@@ -64,3 +64,4 @@ void main() {
       expect(app.reviewAccess(app.itinerary('toba')).allowed, isTrue); // trip berjalan
       final medan = app.reviewAccess(app.itinerary('medan')); // baru diadopsi, belum berangkat
       expect(medan.allowed, isFalse);
+      expect(medan.reason, contains('setelah kamu menjalankan trip'));
