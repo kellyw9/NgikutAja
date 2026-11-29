@@ -208,3 +208,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
           time: timeAgo(created, at),
           text: m['text'] as String? ?? '',
           creator: m['creator'] == true,
+          replyTo: m['replyTo'] as String?,
