@@ -51,3 +51,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
               Text(starErr ?? _starLabels[stars], style: AppText.small.c(starErr != null ? AppColors.negative : AppColors.muted)),
             ],
           ),
+          NgField(
