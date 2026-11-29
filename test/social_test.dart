@@ -153,3 +153,5 @@ void main() {
       expect((after['ratingSum'], after['ratingCount']), (0, 0));
       expect((await db.doc('reviews/jogja_$uid').get()).exists, isFalse);
     });
+
+    test('membuka itinerary menambah dilihat dan memuat komentar serta ulasan', () async {
