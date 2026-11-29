@@ -138,3 +138,5 @@ void main() {
       expect((await db.doc('users/$uid/likes/medan').get()).exists, isFalse);
       expect((await db.doc('sampleStats/medan').get()).data()!['likes'], 0);
     });
+
+    test('ulasan yang ditulis ulang tidak dihitung dua kali', () async {
