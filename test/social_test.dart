@@ -83,3 +83,4 @@ void main() {
       final it = app.itinerary('jogja'); // bawaan 4,7 dari 58 ulasan
       app.saveReview(it, 5, 'Rutenya hemat dan gampang diikuti.');
       expect(it.reviews, 59);
+      expect(it.rating, closeTo((4.7 * 58 + 5) / 59, 1e-9));
