@@ -213,3 +213,4 @@ void main() {
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
       final app = dinda();
+      final it = app.itinerary('jogja');
