@@ -45,3 +45,4 @@ class SocialService {
   void connect(AppState app) {
     stopAll();
     app.onLikeChanged = (it, on) => _run(setLike(it.id, on, remote: app.isRemote(it)));
+    app.onCommentAdded = (it, c) => _run(addComment(it.id, c));
