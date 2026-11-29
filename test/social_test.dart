@@ -134,3 +134,4 @@ void main() {
       expect((await db.doc('users/$uid/likes/medan').get()).exists, isTrue);
       expect((await db.doc('sampleStats/medan').get()).data()!['likes'], 1);
       app.toggleLike(it);
+      await settle();
