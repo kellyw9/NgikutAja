@@ -8,3 +8,5 @@ import '../../core/format.dart';
 import '../../data/app_state.dart';
 import '../../data/models.dart';
 import 'data_service.dart' show syncMessengerKey, tintOf;
+
+/// Fitur sosial yang tersimpan di Firestore: like, jumlah dilihat, komentar, serta rating dan ulasan.
