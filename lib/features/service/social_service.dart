@@ -169,3 +169,4 @@ class SocialService {
     for (final w in _statWatchers) {
       w.cancel();
     }
+    _statWatchers.clear();
