@@ -145,3 +145,4 @@ class SocialService {
       'createdAt': fs.FieldValue.serverTimestamp(),
     });
     tx.set(statsRef, {
+      'ratingSum': _int(stats?['ratingSum']) + r.stars - (prevStars ?? 0),
