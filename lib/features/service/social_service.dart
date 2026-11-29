@@ -64,3 +64,4 @@ class SocialService {
   }
 
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
+  void _run(Future<void> job) {
