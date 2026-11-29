@@ -161,3 +161,4 @@ void main() {
       final it = app.itinerary('toba');
       await db.collection('comments').doc('c1').set({
         'itineraryId': 'toba',
+        'uid': 'u2',
