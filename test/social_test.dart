@@ -201,3 +201,4 @@ void main() {
 
   group('Layar ulasan', () {
     setUpAll(() async {
+      final loader = FontLoader('PlusJakartaSans');
