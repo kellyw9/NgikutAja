@@ -183,3 +183,5 @@ class SocialService {
     }
   }
 }
+
+DateTime? _time(Object? v) => v is fs.Timestamp ? v.toDate() : null;
