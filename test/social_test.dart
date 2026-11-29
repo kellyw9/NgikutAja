@@ -242,3 +242,4 @@ void main() {
 
       await tester.tap(find.text('Komentar'));
       await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Halte Malioboro ramai jam berapa?');
