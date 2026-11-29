@@ -23,3 +23,4 @@ class SocialService {
   final fs.FirebaseFirestore _db;
 
   /// Pemantau angka gabungan. Hanya satu set aktif, milik akun yang sedang masuk.
+  static final List<StreamSubscription<Object?>> _statWatchers = [];
