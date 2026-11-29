@@ -120,3 +120,4 @@ class SocialService {
     'name': c.name,
     'text': c.text,
     'replyTo': c.replyTo,
+    'creator': c.creator,
