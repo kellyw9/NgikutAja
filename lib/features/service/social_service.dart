@@ -109,3 +109,4 @@ class SocialService {
       _db
           .collection('reviews')
           .where('itineraryId', isEqualTo: it.id)
+          .snapshots()
