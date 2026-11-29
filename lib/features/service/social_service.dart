@@ -139,3 +139,4 @@ class SocialService {
       'uid': uid,
       'name': r.name,
       'stars': r.stars,
+      'text': r.text,
