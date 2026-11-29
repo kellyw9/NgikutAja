@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart' show User;
 
 import '../../data/app_state.dart';
 import '../../data/user_profile.dart';
+import 'data_service.dart';
+import 'trip_store.dart';
 
 class UserService {
   final _db = FirebaseFirestore.instance;
@@ -61,11 +63,19 @@ class UserService {
 Future<void> syncAccount(AppState app, User user, {String? name}) async {
   try {
     final p = await UserService().ensureProfile(user, name: name);
-    app.signInExternal(name: p.name, handle: p.handle, bio: p.bio);
+    app.signInExternal(uid: user.uid, name: p.name, handle: p.handle, bio: p.bio);
   } catch (_) {
     // Firestore gagal (offline/rules): tetap masuk memakai data akun Firebase.
-    app.signInExternal(name: name ?? user.displayName);
+    app.signInExternal(uid: user.uid, name: name ?? user.displayName);
   }
+  _syncData(app, user.uid);
+}
+
+/// Sambungkan penyimpanan, lalu muat data akun di latar belakang.
+void _syncData(AppState app, String uid) {
+  final data = DataService(uid)..connect(app);
+  // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.
+  data.load(app).then((_) => TripStore.start(app, uid));
 }
 
 /// Dipanggil saat aplikasi dibuka dengan sesi lama: hanya membaca, tidak menulis.
@@ -74,5 +84,6 @@ Future<void> loadAccount(AppState app, User user) async {
   try {
     p = await UserService().getProfile(user.uid);
   } catch (_) {}
-  app.signInExternal(name: p?.name ?? user.displayName, handle: p?.handle, bio: p?.bio);
+  app.signInExternal(uid: user.uid, name: p?.name ?? user.displayName, handle: p?.handle, bio: p?.bio);
+  _syncData(app, user.uid);
 }

@@ -3,8 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import '../service/auth_service.dart';
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
-import '../shell/home_shell.dart';
 import 'login_page.dart';
+import 'interest_page.dart';
 
 /// 1.4 Register.
 class RegisterPage extends StatefulWidget {
@@ -30,25 +30,33 @@ class _RegisterPageState extends State<RegisterPage> {
     return mixed && p.length >= 10 ? (1, 'Kuat', AppColors.positive) : (.66, 'Cukup kuat, minimal 8 karakter', AppColors.positive);
   }
 
+  static final _gmailPattern = RegExp(r'^[^@\s]+@gmail\.com$', caseSensitive: false);
+
+  /// Format email umum, lalu wajib berakhiran @gmail.com.
+  String? get emailFormatErr {
+    final value = email.text.trim();
+    return validateEmail(value) ?? (_gmailPattern.hasMatch(value) ? null : 'Gunakan email @gmail.com');
+  }
+
   String? get emailErr {
-    final e = validateEmail(email.text);
+    final e = emailFormatErr;
     // Format baru ditegur setelah pengguna pindah ke kolom password, bukan saat masih mengetik.
     if (e != null) return email.text.isNotEmpty && (tried || pass.text.isNotEmpty) ? e : null;
-    if (AppScope.read(context).emailRegistered(email.text)) return 'Email ini sudah terdaftar. Masuk saja.';
+    if (AppScope.read(context).emailRegistered(email.text.trim())) return 'Email ini sudah terdaftar. Masuk saja.';
     return null;
   }
 
   String? get confirmErr => confirm.text.isNotEmpty && confirm.text != pass.text ? 'Password belum sama' : null;
 
   bool get valid =>
-      name.text.trim().isNotEmpty && validateEmail(email.text) == null && emailErr == null && pass.text.length >= 8 && confirm.text == pass.text;
+      name.text.trim().isNotEmpty && emailFormatErr == null && emailErr == null && pass.text.length >= 8 && confirm.text == pass.text;
 
     Future<void> _submit() async {
     setState(() => tried = true);
     if (!valid) return;
     setState(() => loading = true);
     try {
-      final user = await AuthService().registerWithEmail(name.text, email.text, pass.text);
+      final user = await AuthService().registerWithEmail(name.text, email.text.trim(), pass.text);
       if (user != null && mounted) {
         await syncAccount(AppScope.read(context), user, name: name.text);
       }
@@ -63,7 +71,7 @@ class _RegisterPageState extends State<RegisterPage> {
       Navigator.pop(context);
       showNgSnack(context, 'Akun dibuat. Selamat datang, ${name.text.trim()}.', kind: SnackKind.success);
     } else {
-      resetTo(context, const HomeShell());
+      resetTo(context, const InterestPage());
     }
   }
   
@@ -113,7 +121,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         label: 'Email',
                         icon: 'mail',
                         controller: email,
-                        hint: 'nama@email.com',
+                        hint: 'nama@gmail.com',
                         onChanged: refresh,
                         keyboardType: TextInputType.emailAddress,
                         textInputAction: TextInputAction.next,

@@ -84,6 +84,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+void finishIntro() {
+    onboarded = true;
+    _prefs?.setBool('onboarded', true);
+    notifyListeners();
+  }
+
+void setInterests(Set<String> picked) {
+    interests = picked;
+    _prefs?.setStringList('interests', picked.toList());
+    notifyListeners();
+  }
+
   bool emailRegistered(String email) => _accounts.containsKey(email.trim().toLowerCase());
 
   Future<bool> login(String email, String password) async {
@@ -109,11 +121,133 @@ class AppState extends ChangeNotifier {
   void logout() => _setLoggedIn(false);
 
   /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
-  void signInExternal({String? name, String? handle, String? bio}) {
+    /// Dipanggil setelah login lewat Firebase berhasil.
+  void signInExternal({String? uid, String? name, String? handle, String? bio}) {
+    if (uid != null && uid != _uid) _resetForUser(uid);
     if (name != null && name.trim().isNotEmpty) me.name = name.trim();
     if (handle != null && handle.isNotEmpty) me.handle = handle;
     if (bio != null) me.bio = bio;
     _setLoggedIn(true);
+  }
+
+  String? _uid;
+  String? get uid => _uid;
+  Future<void> Function()? onRefreshFeed;
+
+  /// Tambahkan itinerary dari server yang belum ada di memori.
+  void addPublished(String uid, List<Itinerary> list) {
+    if (uid != _uid) return;
+    final known = itineraries.map((x) => x.id).toSet();
+    final fresh = list.where((x) => !known.contains(x.id)).toList();
+    if (fresh.isEmpty) return;
+    itineraries.insertAll(0, fresh);
+    _remoteIds.addAll(fresh.map((x) => x.id));
+    notifyListeners();
+  }
+
+  /// Draft dan trip yang tersimpan di Firestore. Yang sudah ada di memori tidak ditimpa.
+  void applyStored(String uid, {required List<Itinerary> drafts, required List<Trip> trips}) {
+    if (uid != _uid) return;
+    final draftIds = this.drafts.map((x) => x.id).toSet();
+    final tripIds = this.trips.map((x) => x.id).toSet();
+    this.drafts = [...this.drafts, ...drafts.where((x) => !draftIds.contains(x.id))];
+    this.trips = [...this.trips, ...trips.where((x) => !tripIds.contains(x.id))];
+    notifyListeners();
+  }
+
+  final Set<String> _remoteIds = {};
+  List<Person> myFollowers = [];
+  List<Person> myFollowing = [];
+  void Function(Itinerary it)? onPublished;
+  void Function(Creator c, bool on)? onFollowChanged;
+  void Function(String itineraryId, bool on)? onWishChanged;
+  void Function(Transaction tx)? onPaymentChanged;
+  void Function(Itinerary it, bool sample)? onAdopted;
+
+  /// Angka adopsi bawaan itinerary contoh, sebelum ditambah adopsi dari pengguna.
+  final Map<String, int> _sampleBase = {};
+
+  /// Perbarui angka adopsi itinerary yang dipublish pengguna.
+  void syncAdopted(Map<String, int> counts) {
+    for (final it in itineraries.where((x) => _remoteIds.contains(x.id))) {
+      it.adopted = counts[it.id] ?? it.adopted;
+    }
+    notifyListeners();
+  }
+
+  /// Itinerary contoh: angka bawaan + jumlah adopsi yang tersimpan di Firestore.
+  void syncSampleAdopted(Map<String, int> extra) {
+    for (final it in itineraries.where((x) => !_remoteIds.contains(x.id))) {
+      it.adopted = _sampleBase.putIfAbsent(it.id, () => it.adopted) + (extra[it.id] ?? 0);
+    }
+    notifyListeners();
+  }
+
+  /// Penjualan itinerary milik akun ini (untuk Creator dashboard).
+  List<Transaction> sales = [];
+
+  /// Ganti data contoh (Dinda Saragi) dengan akun kosong milik [uid].
+  void _resetForUser(String uid) {
+    _uid = uid;
+    me = Creator(id: uid, name: 'Pengguna', handle: '@user${uid.substring(0, 5)}', tint: 0, bio: '', followers: 0, following: 0);
+    itineraries.removeWhere((x) => _remoteIds.contains(x.id) || x.creator == seed.me);
+    _remoteIds.clear();
+    drafts = [];
+    trips = [];
+    wishlist.clear();
+    following.clear();
+    liked.clear();
+    purchased.clear();
+    transactions = [];
+    sales = [];
+    notifications = [];
+    myFollowers = [];
+    myFollowing = [];
+  }
+
+  /// Isi data akun ini dari Firestore. Bagian yang null (gagal dimuat) dibiarkan apa adanya.
+  void applyRemote(
+    String uid, {
+    List<Itinerary>? posted,
+    List<Person>? followers,
+    List<Person>? following,
+    Set<String>? wishlist,
+    List<Transaction>? bought,
+    List<Transaction>? sold,
+  }) {
+    if (uid != _uid) return; // sudah ganti akun saat data masih dimuat
+    if (posted != null) {
+      final ids = posted.map((x) => x.id).toSet();
+      itineraries.removeWhere((x) => _remoteIds.contains(x.id) || ids.contains(x.id));
+      _remoteIds
+        ..clear()
+        ..addAll(ids);
+      itineraries.insertAll(0, posted);
+    }
+    if (followers != null) {
+      myFollowers = followers;
+      me.followers = followers.length;
+    }
+    if (following != null) {
+      myFollowing = following;
+      me.following = following.length;
+      this.following
+        ..clear()
+        ..addAll(following.map((p) => p.id));
+    }
+    if (wishlist != null) {
+      this.wishlist
+        ..clear()
+        ..addAll(wishlist);
+    }
+    if (bought != null) {
+      transactions = bought;
+      purchased
+        ..clear()
+        ..addAll(bought.where((t) => t.status == TxStatus.berhasil).map((t) => t.item.id));
+    }
+    if (sold != null) sales = sold.where((t) => t.status == TxStatus.berhasil).toList();
+    notifyListeners();
   }
 
   void _setLoggedIn(bool v) {
@@ -166,8 +300,8 @@ class AppState extends ChangeNotifier {
 
   List<Itinerary> fromFollowing() => latest().where((x) => following.contains(x.creator.id)).toList();
 
-  /// Simulasi mengambil feed dari server.
-  Future<void> loadFeed() => Future<void>.delayed(const Duration(milliseconds: 700));
+  /// Ambil itinerary terbaru dari server (dipakai Explore saat dibuka dan ditarik ke bawah).
+  Future<void> loadFeed() => onRefreshFeed?.call() ?? Future<void>.delayed(const Duration(milliseconds: 700));
 
   static final cities = <CityInfo>[
     CityInfo('Medan', 'masjidraya', (x) => x.city == 'Medan'),
@@ -188,24 +322,34 @@ class AppState extends ChangeNotifier {
   bool toggleWish(String id) {
     final on = !wishlist.contains(id);
     on ? wishlist.add(id) : wishlist.remove(id);
+    onWishChanged?.call(id, on);
     notifyListeners();
     return on;
   }
 
   void restoreWish(String id) {
     wishlist.add(id);
+    onWishChanged?.call(id, true);
     notifyListeners();
   }
 
   bool isFollowing(Creator c) => following.contains(c.id);
 
   void toggleFollow(Creator c) {
-    if (following.remove(c.id)) {
-      c.followers--;
-    } else {
+    if (c.id == me.id) return;
+    final on = !following.contains(c.id);
+    if (on) {
       following.add(c.id);
       c.followers++;
+      me.following++;
+      myFollowing = [...myFollowing, Person(c.name, c.handle, c.tint, c.id)];
+    } else {
+      following.remove(c.id);
+      c.followers--;
+      me.following--;
+      myFollowing = myFollowing.where((p) => p.id != c.id).toList();
     }
+    onFollowChanged?.call(c, on);
     notifyListeners();
   }
 
@@ -251,6 +395,7 @@ class AppState extends ChangeNotifier {
       status: TxStatus.pending,
     );
     transactions.insert(0, tx);
+    onPaymentChanged?.call(tx);
     notifyListeners();
     return tx;
   }
@@ -258,11 +403,23 @@ class AppState extends ChangeNotifier {
   void completePayment(Transaction tx, {bool success = true}) {
     tx.status = success ? TxStatus.berhasil : TxStatus.gagal;
     if (success) purchased.add(tx.item.id);
+    onPaymentChanged?.call(tx);
     notifyListeners();
   }
 
-  int get revenue => mine.fold(0, (a, x) => a + x.price * salesOf(x));
-  int salesOf(Itinerary x) => x.id == 'samosirmotor' ? Seed.monthly.fold(0, (a, m) => a + m.$2) : (x.isPaid ? x.adopted : 0);
+  int get revenue => sales.fold(0, (a, t) => a + t.amount);
+  int salesOf(Itinerary x) => sales.where((t) => t.item.id == x.id).length;
+  int revenueOf(Itinerary x) => sales.where((t) => t.item.id == x.id).fold(0, (a, t) => a + t.amount);
+
+  /// Jumlah penjualan 5 bulan terakhir, bulan berjalan paling kanan.
+  List<(String, int)> get monthlySales => [
+    for (var back = 4; back >= 0; back--)
+      () {
+        final month = DateTime(today.year, today.month - back);
+        final n = sales.where((t) => t.date.year == month.year && t.date.month == month.month).length;
+        return (monthsShort[month.month - 1], n);
+      }(),
+  ];
   int get totalAdopt => mine.fold(0, (a, x) => a + x.adopted);
 
   // ---------------- trip ----------------
@@ -315,6 +472,7 @@ class AppState extends ChangeNotifier {
     );
     trips.insert(0, t);
     it.adopted++;
+    onAdopted?.call(it, !_remoteIds.contains(it.id));
     notifyListeners();
     return t;
   }
@@ -408,6 +566,8 @@ class AppState extends ChangeNotifier {
       ..isDraft = false
       ..publishedAt = DateTime.now();
     itineraries.insert(0, d);
+    _remoteIds.add(d.id);
+    onPublished?.call(d);
     notifyListeners();
   }
 
