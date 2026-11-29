@@ -60,3 +60,4 @@ class SocialService {
     } catch (e) {
       _notify('Gagal memuat itinerary yang kamu sukai: $e');
     }
+    watchStats(app);
