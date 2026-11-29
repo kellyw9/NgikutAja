@@ -97,3 +97,4 @@ class SocialService {
       final oldest = _openWatchers.keys.first;
       for (final w in _openWatchers.remove(oldest)!) {
         w.cancel();
+      }
