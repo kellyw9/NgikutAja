@@ -131,3 +131,4 @@ void main() {
       final it = app.itinerary('medan');
       app.toggleLike(it);
       await settle();
+      expect((await db.doc('users/$uid/likes/medan').get()).exists, isTrue);
