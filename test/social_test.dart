@@ -16,3 +16,4 @@ AppState dinda() => AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwo
   ..loggedIn = true;
 
 /// Akun Firebase kosong dengan uid [uid].
+AppState account(String uid) => AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwork: false)
