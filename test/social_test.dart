@@ -250,3 +250,4 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(NgButton, 'Hapus komentar'));
       await tester.pumpAndSettle();
+      expect(find.text('Halte Malioboro ramai jam berapa?'), findsNothing);
