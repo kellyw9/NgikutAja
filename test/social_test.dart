@@ -121,3 +121,4 @@ void main() {
       app.deleteComment(it, mine);
       expect(app.commentsOf(it).length, before);
     });
+  });
