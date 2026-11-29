@@ -51,3 +51,5 @@ class SocialService {
     app.onReviewDeleted = (it, old) => _run(deleteReview(it.id, old, remote: app.isRemote(it)));
     app.onItineraryOpened = (it, countView) => open(app, it, countView: countView);
   }
+
+  /// Muat like milik akun ini lalu pantau angka gabungan semua itinerary.
