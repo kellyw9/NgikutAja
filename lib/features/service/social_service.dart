@@ -220,3 +220,4 @@ List<Review> reviewsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>
   for (final d in docs)
     Review(
       uid: d.data()['uid'] as String?,
+      name: d.data()['name'] as String? ?? 'Pengguna',
