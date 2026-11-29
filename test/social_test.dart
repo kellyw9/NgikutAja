@@ -14,3 +14,5 @@ import 'package:ngikutaja/widgets/basics.dart';
 AppState dinda() => AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwork: false)
   ..onboarded = true
   ..loggedIn = true;
+
+/// Akun Firebase kosong dengan uid [uid].
