@@ -192,3 +192,4 @@ SocialStats statsFrom(Map<String, dynamic> m) =>
     SocialStats(likes: _int(m['likes']), views: _int(m['views']), ratingSum: _int(m['ratingSum']), ratingCount: _int(m['ratingCount']));
 
 List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs, {DateTime? now}) {
+  final at = now ?? DateTime.now();
