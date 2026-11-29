@@ -81,3 +81,4 @@ class SocialService {
       batch.set(mine, {'createdAt': fs.FieldValue.serverTimestamp()});
     } else {
       batch.delete(mine);
+    }
