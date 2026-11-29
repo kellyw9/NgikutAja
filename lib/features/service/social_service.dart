@@ -122,3 +122,4 @@ class SocialService {
     'replyTo': c.replyTo,
     'creator': c.creator,
     'createdAt': fs.FieldValue.serverTimestamp(),
+  });
