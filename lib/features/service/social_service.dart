@@ -89,3 +89,4 @@ class SocialService {
   // ---------------- dilihat, komentar, dan ulasan per itinerary ----------------
   /// Hitung satu kali dilihat (kalau perlu), lalu pantau komentar dan ulasan itinerary ini.
   void open(AppState app, Itinerary it, {required bool countView}) {
+    if (countView) {
