@@ -197,3 +197,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
     for (final d in docs)
       () {
         final m = d.data();
+        // createdAt bisa masih kosong sesaat setelah ditulis (jam server belum terisi).
