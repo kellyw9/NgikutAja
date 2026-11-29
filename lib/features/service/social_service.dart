@@ -47,3 +47,4 @@ class SocialService {
     app.onLikeChanged = (it, on) => _run(setLike(it.id, on, remote: app.isRemote(it)));
     app.onCommentAdded = (it, c) => _run(addComment(it.id, c));
     app.onCommentDeleted = (it, c) => _run(deleteComment(c));
+    app.onReviewSaved = (it, r, old) => _run(saveReview(it.id, r, old, remote: app.isRemote(it)));
