@@ -112,3 +112,4 @@ class SocialService {
           .snapshots()
           .listen((s) => app.applyReviews(it.id, reviewsFrom(s.docs)), onError: (Object e) => debugPrint('Gagal memuat ulasan: $e')),
     ];
+  }
