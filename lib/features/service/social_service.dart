@@ -142,3 +142,4 @@ class SocialService {
       'text': r.text,
       'date': r.date,
       'verified': r.verified,
+      'createdAt': fs.FieldValue.serverTimestamp(),
