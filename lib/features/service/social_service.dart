@@ -26,3 +26,4 @@ class SocialService {
   static final List<StreamSubscription<Object?>> _statWatchers = [];
 
   /// Pemantau komentar dan ulasan per itinerary yang pernah dibuka (dibatasi [_maxOpen]).
+  static final Map<String, List<StreamSubscription<Object?>>> _openWatchers = {};
