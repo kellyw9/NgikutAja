@@ -19,3 +19,4 @@ import 'data_service.dart' show syncMessengerKey, tintOf;
 /// - sampleStats/{id}  (itinerary contoh)     angka tambahan di atas angka bawaan
 class SocialService {
   SocialService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
+  final String uid;
