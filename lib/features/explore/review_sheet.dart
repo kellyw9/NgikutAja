@@ -25,3 +25,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
     dispose: [text],
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => Gap(
+        16,
