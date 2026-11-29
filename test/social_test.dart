@@ -25,3 +25,5 @@ const uid = 'ujiSosial0001';
 
 /// Biarkan event stream Firestore palsu terkirim.
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
+
+void main() {
