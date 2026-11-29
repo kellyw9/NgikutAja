@@ -48,3 +48,4 @@ void main() {
       final opened = <bool>[];
       app.onItineraryOpened = (_, countView) => opened.add(countView);
       final medan = app.itinerary('medan');
+      app.openItinerary(medan);
