@@ -155,3 +155,4 @@ void main() {
     });
 
     test('membuka itinerary menambah dilihat dan memuat komentar serta ulasan', () async {
+      final db = FakeFirebaseFirestore();
