@@ -132,3 +132,4 @@ class SocialService {
     final ref = _db.collection('reviews').doc('${itineraryId}_$uid');
     final statsRef = _stats(itineraryId, remote);
     final prev = await tx.get(ref);
+    final stats = (await tx.get(statsRef)).data();
