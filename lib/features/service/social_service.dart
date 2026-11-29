@@ -159,3 +159,4 @@ class SocialService {
     tx.delete(ref);
     tx.set(statsRef, {
       'ratingSum': _int(stats?['ratingSum']) - _int(prev.data()?['stars']),
+      'ratingCount': (_int(stats?['ratingCount']) - 1).clamp(0, 1 << 30),
