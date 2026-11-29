@@ -127,3 +127,4 @@ void main() {
     test('like tersimpan per akun dan menambah angka gabungan', () async {
       final db = FakeFirebaseFirestore();
       final app = account(uid);
+      SocialService(uid, db: db).connect(app);
