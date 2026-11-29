@@ -112,3 +112,4 @@ void main() {
       final app = dinda();
       final it = app.itinerary('medan');
       final before = app.commentsOf(it).length;
+      app.addComment(it, 'Parkir mobil di Istana Maimun ada?');
