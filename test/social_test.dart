@@ -116,3 +116,4 @@ void main() {
       final mine = app.commentsOf(it).last;
       expect(app.isMine(mine), isTrue);
       expect(app.isMine(app.commentsOf(it).first), isFalse); // komentar contoh
+      app.deleteComment(it, app.commentsOf(it).first);
