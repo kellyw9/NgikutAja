@@ -111,3 +111,4 @@ void main() {
     test('komentar sendiri bisa dihapus, komentar orang lain tidak', () {
       final app = dinda();
       final it = app.itinerary('medan');
+      final before = app.commentsOf(it).length;
