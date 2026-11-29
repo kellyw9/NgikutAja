@@ -145,3 +145,4 @@ void main() {
       Review r(int stars) => Review(name: 'Uji', tint: 0, stars: stars, date: 'Nov 2026', text: 'Ulasan uji coba', uid: uid);
       // HP belum tahu ada ulasan lama (old: null), misalnya karena belum sempat dimuat.
       await s.saveReview('jogja', r(5), null, remote: false);
+      await s.saveReview('jogja', r(4), null, remote: false);
