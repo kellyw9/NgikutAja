@@ -174,3 +174,4 @@ void main() {
       );
 
       app.openItinerary(it);
+      await settle();
