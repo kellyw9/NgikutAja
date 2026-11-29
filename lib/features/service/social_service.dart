@@ -165,3 +165,4 @@ class SocialService {
 
   // ---------------- angka gabungan ----------------
   /// Like, dilihat, dan rating ikut berubah langsung, termasuk dari akun lain.
+  void watchStats(AppState app) {
