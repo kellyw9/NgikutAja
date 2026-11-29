@@ -159,3 +159,4 @@ void main() {
       final app = account(uid);
       final s = SocialService(uid, db: db)..connect(app);
       final it = app.itinerary('toba');
+      await db.collection('comments').doc('c1').set({
