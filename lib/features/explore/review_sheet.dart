@@ -59,3 +59,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             hint: 'Misal: urutannya pas, tapi hari kedua agak padat kalau bawa anak kecil.',
             error: textErr,
             onChanged: (_) {
+              if (textErr != null) set(() => textErr = null);
