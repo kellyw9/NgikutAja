@@ -65,3 +65,4 @@ class SocialService {
 
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
   void _run(Future<void> job) {
+    job.catchError((Object e) => _notify('Gagal menyimpan ke server: $e'));
