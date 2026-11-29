@@ -30,3 +30,4 @@ class SocialService {
   static const _maxOpen = 5;
 
   /// Hentikan semua pemantau (dipakai saat ganti akun dan di tes).
+  static void stopAll() {
