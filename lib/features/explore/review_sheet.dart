@@ -60,3 +60,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
             error: textErr,
             onChanged: (_) {
               if (textErr != null) set(() => textErr = null);
+            },
