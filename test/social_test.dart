@@ -158,3 +158,4 @@ void main() {
       final db = FakeFirebaseFirestore();
       final app = account(uid);
       final s = SocialService(uid, db: db)..connect(app);
+      final it = app.itinerary('toba');
