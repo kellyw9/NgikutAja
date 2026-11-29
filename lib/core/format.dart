@@ -24,6 +24,20 @@ const weekdaysShort = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 /// "Sabtu, 12 Des 2026"
 String dateLong(DateTime d) => '${weekdaysLong[d.weekday - 1]}, ${d.day} ${monthsShort[d.month - 1]} ${d.year}';
 
+/// "Okt 2026"
+String monthYear(DateTime d) => '${monthsShort[d.month - 1]} ${d.year}';
+
+/// Waktu relatif untuk komentar: "Baru saja", "5 menit lalu", "2 jam lalu", "Kemarin", "12 Des".
+String timeAgo(DateTime t, DateTime now) {
+  final diff = now.difference(t);
+  if (diff.inMinutes < 1) return 'Baru saja';
+  if (diff.inMinutes < 60) return '${diff.inMinutes} menit lalu';
+  final day = DateTime(t.year, t.month, t.day), today = DateTime(now.year, now.month, now.day);
+  if (day == today) return '${diff.inHours} jam lalu';
+  if (today.difference(day).inDays == 1) return 'Kemarin';
+  return '${t.day} ${monthsShort[t.month - 1]}${t.year == now.year ? '' : ' ${t.year}'}';
+}
+
 /// "Sab, 12 Des"
 String dateShort(DateTime d) => '${weekdaysShort[d.weekday - 1]}, ${d.day} ${monthsShort[d.month - 1]}';
 
