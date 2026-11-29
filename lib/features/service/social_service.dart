@@ -107,3 +107,4 @@ class SocialService {
           .snapshots()
           .listen((s) => app.applyComments(it.id, commentsFrom(s.docs)), onError: (Object e) => debugPrint('Gagal memuat komentar: $e')),
       _db
+          .collection('reviews')
