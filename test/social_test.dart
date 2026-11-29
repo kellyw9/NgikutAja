@@ -106,3 +106,5 @@ void main() {
       expect(app.ratingDistOf(app.itinerary('toba')), isNull); // itinerary contoh tanpa data sebaran
     });
   });
+
+  group('Komentar', () {
