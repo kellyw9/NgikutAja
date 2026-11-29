@@ -212,3 +212,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
           createdAt: created,
         );
       }(),
+  ];
