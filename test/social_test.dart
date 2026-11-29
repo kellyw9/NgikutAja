@@ -178,3 +178,5 @@ void main() {
       expect((await db.doc('sampleStats/toba').get()).data()!['views'], 1);
       expect(app.commentsOf(it).map((c) => c.text), contains('Kapal jam 7 ada?'));
       expect(app.reviewsOf(it).single.verified, isTrue);
+
+      app.addComment(it, 'Bisa naik motor dari Tuktuk.');
