@@ -140,3 +140,4 @@ class SocialService {
       'name': r.name,
       'stars': r.stars,
       'text': r.text,
+      'date': r.date,
