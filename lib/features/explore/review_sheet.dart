@@ -101,3 +101,4 @@ Future<void> confirmDeleteReview(BuildContext context, Itinerary it) async {
     body: 'Rating dan ulasan untuk "${it.title}" dihapus. Kamu bisa menulis ulasan baru kapan saja.',
     actions: const [
       DialogAction('Hapus ulasan', kind: BtnKind.danger, value: true),
+      DialogAction('Batal'),
