@@ -175,3 +175,4 @@ void main() {
 
       app.openItinerary(it);
       await settle();
+      expect((await db.doc('sampleStats/toba').get()).data()!['views'], 1);
