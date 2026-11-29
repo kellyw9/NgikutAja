@@ -103,3 +103,4 @@ class SocialService {
     _openWatchers[it.id] = [
       _db
           .collection('comments')
+          .where('itineraryId', isEqualTo: it.id)
