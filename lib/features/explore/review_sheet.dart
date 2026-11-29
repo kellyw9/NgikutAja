@@ -42,3 +42,4 @@ Future<void> showReviewSheet(BuildContext context, Itinerary it) async {
                       color: k <= stars ? AppColors.ink : AppColors.control,
                       iconSize: 32,
                       onTap: () => set(() {
+                        stars = k;
