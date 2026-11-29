@@ -176,3 +176,4 @@ void main() {
       app.openItinerary(it);
       await settle();
       expect((await db.doc('sampleStats/toba').get()).data()!['views'], 1);
+      expect(app.commentsOf(it).map((c) => c.text), contains('Kapal jam 7 ada?'));
