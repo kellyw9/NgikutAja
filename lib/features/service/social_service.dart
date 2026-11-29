@@ -180,3 +180,4 @@ class SocialService {
               onError: (Object e) => debugPrint('Gagal memantau angka sosial: $e'),
             ),
       );
+    }
