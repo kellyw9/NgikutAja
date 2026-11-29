@@ -158,3 +158,4 @@ class SocialService {
     if (!prev.exists) return;
     tx.delete(ref);
     tx.set(statsRef, {
+      'ratingSum': _int(stats?['ratingSum']) - _int(prev.data()?['stars']),
