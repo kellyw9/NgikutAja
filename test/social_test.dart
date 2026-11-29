@@ -90,3 +90,4 @@ void main() {
       app.saveReview(it, 3, 'Setelah dipikir lagi, hari ketiga terlalu padat.');
       expect(it.reviews, 59);
       expect(it.rating, closeTo((4.7 * 58 + 3) / 59, 1e-9));
+      expect(app.reviewsOf(it).where((r) => r.uid == app.me.id).length, 1);
