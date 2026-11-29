@@ -224,3 +224,4 @@ List<Review> reviewsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>
       tint: tintOf(d.data()['uid'] as String? ?? ''),
       stars: _int(d.data()['stars']).clamp(1, 5),
       date: d.data()['date'] as String? ?? '',
+      text: d.data()['text'] as String? ?? '',
