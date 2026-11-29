@@ -155,3 +155,4 @@ class SocialService {
     final statsRef = _stats(itineraryId, remote);
     final prev = await tx.get(ref);
     final stats = (await tx.get(statsRef)).data();
+    if (!prev.exists) return;
