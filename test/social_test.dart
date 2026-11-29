@@ -50,3 +50,4 @@ void main() {
       final medan = app.itinerary('medan');
       app.openItinerary(medan);
       app.openItinerary(medan);
+      app.openItinerary(app.itinerary('samosirmotor')); // milik Dinda
