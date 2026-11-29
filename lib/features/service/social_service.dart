@@ -211,3 +211,4 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
           replyTo: m['replyTo'] as String?,
           createdAt: created,
         );
+      }(),
