@@ -41,7 +41,6 @@ class _ExplorePageState extends State<ExplorePage> {
   void _switch(String t) {
     if (t == tab) return;
     setState(() => tab = t);
-    _load();
   }
 
   @override
@@ -66,6 +65,19 @@ class _ExplorePageState extends State<ExplorePage> {
           child: ErrorBlock('Feed Explore tidak bisa dimuat. Tarik ke bawah atau coba lagi.', onRetry: _load),
         );
       }
+
+      if (items.isEmpty && tab != 'Following') {
+        return const Padding(
+          padding: EdgeInsets.symmetric(horizontal: kMargin),
+          child: EmptyState(
+            icon: 'map',
+            title: 'Belum ada itinerary',
+            text: 'Itinerary yang diterbitkan creator akan muncul di sini. Tarik ke bawah untuk memuat ulang.',
+            height: 300,
+          ),
+        );
+      }
+
       if (items.isEmpty && tab == 'Following') {
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: kMargin),
