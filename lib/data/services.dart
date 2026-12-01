@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io' show Socket;
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -47,13 +49,38 @@ Future<bool> openMaps(String query, {bool directions = false}) {
 }
 
 /// Status koneksi perangkat. Dipakai untuk banner offline dan simpan ke server.
+///
+/// Wi-Fi atau data seluler yang aktif belum tentu berarti internet tersedia, jadi setiap
+/// status "ada jaringan" divalidasi dengan membuka koneksi singkat ke server publik.
 class Network {
   Network._();
   static final _c = Connectivity();
 
-  static Stream<bool> watch() => _c.onConnectivityChanged.map(_online);
+  // Dua tujuan berbeda supaya satu server yang sedang gangguan tidak dianggap offline.
+  static const _probes = [('1.1.1.1', 443), ('8.8.8.8', 53)];
 
-  static Future<bool> check() async => _online(await _c.checkConnectivity());
+  /// Emit true/false setiap jaringan berubah. Event diproses berurutan.
+  static Stream<bool> watch() => _c.onConnectivityChanged.asyncMap(_validated);
 
-  static bool _online(List<ConnectivityResult> r) => r.any((x) => x != ConnectivityResult.none);
+  /// Status saat ini (sudah divalidasi).
+  static Future<bool> check() async => _validated(await _c.checkConnectivity());
+
+  static Future<bool> _validated(List<ConnectivityResult> r) async {
+    if (!r.any((x) => x != ConnectivityResult.none)) return false;
+    return _canReachInternet();
+  }
+
+  static Future<bool> _canReachInternet() async {
+    if (kIsWeb) return true; // dart:io Socket tidak ada di web; aplikasi ini ditujukan untuk Android.
+    for (final p in _probes) {
+      try {
+        final socket = await Socket.connect(p.$1, p.$2, timeout: const Duration(seconds: 3));
+        socket.destroy();
+        return true;
+      } catch (_) {
+        // coba tujuan berikutnya
+      }
+    }
+    return false;
+  }
 }

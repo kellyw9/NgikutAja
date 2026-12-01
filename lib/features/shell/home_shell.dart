@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../widgets/ui.dart';
 import '../create/create_itinerary_page.dart';
 import '../explore/explore_page.dart';
 import '../profile/profile_page.dart';
 import '../search/search_page.dart';
+import '../service/permission_service.dart';
 import '../trips/trips_page.dart';
 
 /// Tab aktif di cangkang utama. Halaman lain bisa pindah tab lewat [goTab].
@@ -32,9 +34,40 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   final _pages = const [ExplorePage(), SearchPage(), SizedBox(), TripsPage(), ProfilePage()];
 
+  bool _askedContacts = false;
+  bool _askedCreatePermissions = false;
+
+  /// Setelah login/register: minta izin kontak sekali. Tamu tidak ditanya.
+  /// Kalau sudah pernah diizinkan, PermissionService langsung melewatinya.
+  void _askContactsOnce(AppState app) {
+    if (_askedContacts || !app.loggedIn) return;
+    _askedContacts = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      PermissionService.requestPermission(context, Permission.contacts, 'Kontak', promptSettings: false);
+    });
+  }
+
+  /// Tombol Create: minta kamera, galeri, dan lokasi (hanya yang belum diizinkan,
+  /// dan hanya sekali per sesi), lalu buka halaman buat itinerary.
+  /// Kalau ditolak, halaman Create tetap terbuka.
+  Future<void> _openCreate() async {
+    if (!requireLogin(context)) return;
+    if (!_askedCreatePermissions) {
+      _askedCreatePermissions = true;
+      await PermissionService.requestAll(context, [
+        (Permission.camera, 'Kamera'),
+        (Permission.photos, 'Galeri'),
+        (Permission.location, 'Lokasi'),
+      ]);
+      if (!mounted) return;
+    }
+    push(context, const CreateItineraryPage(), fullscreen: true);
+  }
+
   void _select(int i) {
     if (i == 2) {
-      if (requireLogin(context)) push(context, const CreateItineraryPage(), fullscreen: true);
+      _openCreate();
       return;
     }
     if ((i == tabTrips || i == tabProfile) && !requireLogin(context)) return;
@@ -44,6 +77,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
+    _askContactsOnce(app);
     return ValueListenableBuilder<int>(
       valueListenable: shellTab,
       builder: (context, tab, _) {
