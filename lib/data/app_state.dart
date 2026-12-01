@@ -49,24 +49,36 @@ class AppState extends ChangeNotifier {
       // Plugin koneksi bisa tidak tersedia (tes, platform tertentu): anggap online.
       try {
         _netSub = Network.watch().listen((v) {
-          if (v != online) {
-            online = v;
-            notifyListeners();
-          }
+          _gotNetEvent = true;
+          setOnline(v);
         }, onError: (_) {});
         Network.check()
             .then((v) {
-              online = v;
-              notifyListeners();
+              if (!_gotNetEvent) setOnline(v); // event yang lebih baru tidak ditimpa hasil awal
             })
             .catchError((_) {});
+        // Wi-Fi yang tersambung tapi internetnya putus (atau pulih) tidak selalu mengirim event,
+        // jadi status divalidasi ulang berkala.
+        _poll = Timer.periodic(const Duration(seconds: 6), (_) {
+          Network.check().then(setOnline).catchError((_) {});
+        });
       } catch (_) {}
     }
+  }
+
+  /// Ubah status online dan beri tahu pendengar hanya kalau memang berubah.
+  void setOnline(bool v) {
+    if (v == online) return;
+    online = v;
+    debugPrint('[Network] ${v ? 'online' : 'offline'}');
+    notifyListeners();
   }
 
   final SharedPreferences? _prefs;
   final Seed seed;
   StreamSubscription<bool>? _netSub;
+  Timer? _poll;
+  bool _gotNetEvent = false;
 
   DateTime get today => seed.today;
   bool online = true;
@@ -293,17 +305,32 @@ class AppState extends ChangeNotifier {
   List<Itinerary> byCreator(Creator c) => itineraries.where((x) => x.creator == c).toList();
 
   /// Trending: adopsi per hari sejak terbit, itinerary yang cocok dengan minat pengguna diberi bobot 1,5x.
+  /// Itinerary punya minimal satu tag yang sama dengan minat pengguna.
+  bool matchesInterest(Itinerary x) => x.tags.any(interests.contains);
+
+  /// Itinerary yang cocok dengan minat pengguna dipindah ke paling atas.
+  /// Urutan awal tetap dipakai di dalam masing-masing kelompok.
+  List<Itinerary> byInterest(List<Itinerary> list) {
+    final indexed = list.indexed.toList()
+      ..sort((a, b) {
+        final byMatch = (matchesInterest(b.$2) ? 1 : 0).compareTo(matchesInterest(a.$2) ? 1 : 0);
+        return byMatch != 0 ? byMatch : a.$1.compareTo(b.$1);
+      });
+    return [for (final e in indexed) e.$2];
+  }
+
+  /// Trending: adopsi per hari sejak terbit. Itinerary yang cocok dengan minat pengguna ditaruh di atas.
   List<Itinerary> trending() {
     final list = [...published];
     double score(Itinerary x) {
       final age = today.difference(x.publishedAt).inDays.clamp(1, 3650);
-      return x.adopted / age * (x.tags.any(interests.contains) ? 1.5 : 1);
+      return x.adopted / age;
     }
 
     list.sort((a, b) => score(b).compareTo(score(a)));
-    return list;
+    return byInterest(list);
   }
-
+  
   List<Itinerary> latest() => [...itineraries.where((x) => !x.isDraft)]..sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
 
   List<Itinerary> fromFollowing() => latest().where((x) => following.contains(x.creator.id)).toList();
@@ -811,6 +838,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _netSub?.cancel();
+    _poll?.cancel();
     super.dispose();
   }
 }

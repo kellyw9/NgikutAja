@@ -7,6 +7,7 @@ import '../service/auth_service.dart';
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import '../auth/login_page.dart';
+import '../auth/terms_page.dart';
 import '../shell/home_shell.dart';
 import '../travel/offline_page.dart';
 
@@ -138,6 +139,7 @@ class SettingsPage extends StatelessWidget {
                   padH: 14,
                   onTap: () => push(context, const AboutPage()),
                 ),
+                ListRow(icon: 'info', title: 'Syarat & Ketentuan', padH: 14, onTap: () => push(context, const TermsPage())),
               ]),
               NgButton('Keluar dari akun', kind: BtnKind.dangerText, icon: 'logout', expand: true, onPressed: () => _logout(context)),
               NgButton('Hapus akun', kind: BtnKind.dangerText, icon: 'delete', expand: true, onPressed: () => _deleteAccount(context)),

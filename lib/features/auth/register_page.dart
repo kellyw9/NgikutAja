@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import '../service/auth_service.dart';
@@ -5,6 +6,7 @@ import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import 'login_page.dart';
 import 'interest_page.dart';
+import 'terms_page.dart';
 
 /// 1.4 Register.
 class RegisterPage extends StatefulWidget {
@@ -20,7 +22,10 @@ class _RegisterPageState extends State<RegisterPage> {
   final email = TextEditingController();
   final pass = TextEditingController();
   final confirm = TextEditingController();
-  bool ob1 = true, ob2 = true, loading = false, tried = false;
+  bool ob1 = true, ob2 = true, loading = false, tried = false, agreed = false;
+  late final TapGestureRecognizer _termsTap = TapGestureRecognizer()..onTap = () => push(context, const TermsPage());
+
+  static const _linkBlue = Color(0xFF1558B0);
 
   (double, String, Color) get strength {
     final p = pass.text;
@@ -49,7 +54,7 @@ class _RegisterPageState extends State<RegisterPage> {
   String? get confirmErr => confirm.text.isNotEmpty && confirm.text != pass.text ? 'Password belum sama' : null;
 
   bool get valid =>
-      name.text.trim().isNotEmpty && emailFormatErr == null && emailErr == null && pass.text.length >= 8 && confirm.text == pass.text;
+      name.text.trim().isNotEmpty && emailFormatErr == null && emailErr == null && pass.text.length >= 8 && confirm.text == pass.text && agreed;
 
     Future<void> _submit() async {
     setState(() => tried = true);
@@ -80,6 +85,7 @@ class _RegisterPageState extends State<RegisterPage> {
     for (final c in [name, email, pass, confirm]) {
       c.dispose();
     }
+    _termsTap.dispose();
     super.dispose();
   }
 
@@ -161,6 +167,53 @@ class _RegisterPageState extends State<RegisterPage> {
                         trailing: ObscureToggle(obscured: ob2, onTap: () => setState(() => ob2 = !ob2)),
                         error: confirmErr,
                       ),
+                      const SizedBox(height: 8),
+                      Semantics(
+                        container: true,
+                        checked: agreed,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            InkWell(
+                              onTap: () => setState(() => agreed = !agreed),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(0, 10, 10, 10),
+                                child: Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: agreed ? AppColors.ink : AppColors.white,
+                                    border: Border.all(color: agreed ? AppColors.ink : AppColors.control, width: 1.5),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: agreed ? const AppIcon('check', size: 16, color: AppColors.white) : null,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: Text.rich(
+                                  TextSpan(
+                                    style: AppText.body,
+                                    children: [
+                                      const TextSpan(text: 'Saya telah menyetujui '),
+                                      TextSpan(
+                                        text: 'Syarat & Ketentuan',
+                                        recognizer: _termsTap,
+                                        style: AppText.bodyStrong.copyWith(color: _linkBlue, decoration: TextDecoration.underline, decorationColor: _linkBlue),
+                                      ),
+                                      const TextSpan(text: ' dari aplikasi NgikutAja'),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (tried && !agreed) Text('Setujui Syarat & Ketentuan untuk melanjutkan', style: AppText.small.c(AppColors.negative)),
                       const Spacer(),
                       const SizedBox(height: 20),
                       NgButton('Buat akun', expand: true, loading: loading, onPressed: valid ? _submit : null),
