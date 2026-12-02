@@ -147,6 +147,64 @@ List<String> shiftCascade(List<Stop> day, Stop target, int newStart) {
   return (issues, tips);
 }
 
+/// Hasil [reorderWithTimes]: [day] urutan baru, [stop] aktivitas yang digeser,
+/// [moved] teks aktivitas lain yang ikut mundur.
+class ReorderResult {
+  ReorderResult(this.day, this.stop, this.moved);
+  final List<Stop> day;
+  final Stop stop;
+  final List<String> moved;
+}
+
+/// Drag and drop dalam satu hari: jam aktivitas yang digeser ikut posisi barunya.
+/// [to] = posisi akhir setelah aktivitas diangkat dari posisi [from].
+///
+/// - Ada aktivitas di atasnya: mulai = selesai aktivitas itu + 15 menit.
+/// - Paling atas: mulai = mulai aktivitas di bawahnya − durasi − 15 menit (minimal 00.00).
+/// - Aktivitas sesudahnya yang jadi bertabrakan ikut mundur ([shiftCascade]).
+/// Durasi tidak berubah. Mengembalikan null jika jadwal akan melewati 23.59.
+/// Objek [Stop] di [day] diubah langsung hanya jika hasilnya muat.
+ReorderResult? reorderWithTimes(List<Stop> day, int from, int to) {
+  const lastMinute = 24 * 60 - 1;
+  final originals = [...day];
+  final copies = [for (final s in day) s.copy()];
+  final moving = originals.removeAt(from);
+  final copy = copies.removeAt(from);
+  final at = to.clamp(0, copies.length);
+
+  final above = at > 0 ? copies[at - 1] : null;
+  final below = at < copies.length ? copies[at] : null;
+  final dur = copy.duration;
+  final newStart = above != null
+      ? above.endMin + 15
+      : below != null
+      ? (below.startMin - dur - 15).clamp(0, lastMinute)
+      : copy.startMin;
+  if (newStart + dur > lastMinute) return null;
+
+  originals.insert(at, moving);
+  copies.insert(at, copy);
+  final durations = [for (final s in copies) s.duration];
+  final moved = shiftCascade(copies, copy, newStart);
+  // fromMinutes memotong jam di 23.59, jadi durasi yang menyusut berarti tidak muat.
+  for (var i = 0; i < copies.length; i++) {
+    if (copies[i].duration != durations[i]) return null;
+  }
+
+  for (var i = 0; i < originals.length; i++) {
+    originals[i]
+      ..start = copies[i].start
+      ..end = copies[i].end;
+  }
+  // Urutan selalu mengikuti jam (jam sama: posisi setelah digeser).
+  final pos = {for (var i = 0; i < originals.length; i++) originals[i]: i};
+  originals.sort((a, b) {
+    final c = a.startMin.compareTo(b.startMin);
+    return c != 0 ? c : pos[a]!.compareTo(pos[b]!);
+  });
+  return ReorderResult(originals, moving, moved);
+}
+
 /// Taruh aktivitas di urutan terakhir hari tujuan, mulai 15 menit setelah aktivitas terakhir.
 int appendToDay(List<Stop> day, Stop s) {
   final dur = s.duration;
