@@ -63,6 +63,80 @@ class _EditStopPageState extends State<EditStopPage> {
     Navigator.pop(context, StopEditResult(stop: out));
   }
 
+  /// Pilihan cepat [_durations], atau "Atur sendiri" (jam 0–12 + menit kelipatan 5).
+  /// Durasi di luar daftar cepat ditandai di baris "Atur sendiri".
+  Future<void> _pickDuration() async {
+    const custom = -1;
+    final preset = _durations.contains(duration);
+    final d = await showNgSheet<int>(
+      context,
+      title: 'Durasi aktivitas',
+      scroll: true,
+      builder: (ctx) => Column(
+        children: [
+          for (final m in _durations) RadioRow(title: durationText(m), selected: m == duration, onTap: () => Navigator.pop(ctx, m)),
+          RadioRow(
+            title: 'Atur sendiri',
+            sub: preset ? 'Jam dan menit (kelipatan 5)' : durationText(duration),
+            selected: !preset,
+            height: 56,
+            onTap: () => Navigator.pop(ctx, custom),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || d == null) return;
+    if (d != custom) {
+      setState(() => duration = d);
+      return;
+    }
+    final c = await _customDuration();
+    if (c != null && mounted) setState(() => duration = c);
+  }
+
+  /// Atur durasi sendiri: jam 0–12 dan menit kelipatan 5. Durasi 0 ditolak.
+  Future<int?> _customDuration() {
+    var h = (duration ~/ 60).clamp(0, 12);
+    var m = (duration % 60) ~/ 5 * 5;
+    return showNgSheet<int>(
+      context,
+      title: 'Atur durasi',
+      scroll: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final total = h * 60 + m;
+          return Gap(
+            16,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text('Jam', style: AppText.bodyStrong)),
+                  NgStepper(value: h, unit: ' jam', min: 0, max: 12, onChanged: (v) => set(() => h = v)),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Menit', style: AppText.bodyStrong),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var v = 0; v < 60; v += 5) NgChip('$v', selected: v == m, onTap: () => set(() => m = v)),
+                    ],
+                  ),
+                ],
+              ),
+              Text(total == 0 ? 'Durasi harus lebih dari 0 menit.' : 'Durasi ${durationText(total)}.', style: total == 0 ? AppText.small.c(AppColors.negative) : AppText.small.muted),
+              NgButton('Pilih', expand: true, onPressed: total == 0 ? null : () => Navigator.pop(ctx, total)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _delete() async {
     final r = await showNgDialog(
       context,
@@ -139,20 +213,7 @@ class _EditStopPageState extends State<EditStopPage> {
                       label: 'Durasi',
                       icon: 'timer',
                       value: durationText(duration),
-                      onTap: () async {
-                        final d = await showNgSheet<int>(
-                          context,
-                          title: 'Durasi aktivitas',
-                          scroll: true,
-                          builder: (ctx) => Column(
-                            children: [
-                              for (final m in _durations)
-                                RadioRow(title: durationText(m), selected: m == duration, onTap: () => Navigator.pop(ctx, m)),
-                            ],
-                          ),
-                        );
-                        if (d != null) setState(() => duration = d);
-                      },
+                      onTap: _pickDuration,
                     ),
                   ),
                 ],
