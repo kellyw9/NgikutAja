@@ -163,7 +163,10 @@ enum MemberRole {
 }
 
 class Member {
-  Member({required this.name, required this.handle, required this.role, required this.tint, this.joined});
+  Member({required this.name, required this.handle, required this.role, required this.tint, this.joined, this.uid});
+
+  /// UID akun anggota. Null untuk data lama (anggota hanya teks handle, belum terhubung ke akun).
+  final String? uid;
   final String name;
   final String handle;
   MemberRole role;
@@ -262,6 +265,8 @@ class Trip {
     this.seedVisited,
     this.seedSpending,
     this.recapNote,
+    this.ownerId,
+    this.version = 0,
   }) : dayTitles = dayTitles ?? [],
        members = members ?? [],
        expenses = expenses ?? [],
@@ -271,6 +276,13 @@ class Trip {
        journal = journal ?? {};
 
   final String id;
+
+  /// UID pemilik trip. Null untuk data lama dan data contoh (dianggap milik akun yang sedang masuk).
+  String? ownerId;
+
+  /// Versi dokumen di server saat trip dimuat atau terakhir disimpan.
+  /// Dipakai untuk menolak simpan kalau trip sudah diubah orang lain (naik +1 setiap simpan).
+  int version;
   String title;
   String city;
   String region;
