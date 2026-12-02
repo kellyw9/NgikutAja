@@ -6,8 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/format.dart';
 import 'models.dart';
+import 'itinerary_repository.dart';
 import 'seed.dart';
 import 'services.dart';
+
 
 /// Gagal menyimpan karena perangkat offline (simulasi panggilan ke server).
 class OfflineException implements Exception {
@@ -24,7 +26,7 @@ class CityInfo {
 /// State aplikasi di memori. Belum ada backend: semua data berasal dari [Seed],
 /// lalu berubah sesuai aksi pengguna selama aplikasi berjalan.
 class AppState extends ChangeNotifier {
-  AppState(this._prefs, {DateTime? now, bool watchNetwork = true}) : seed = Seed(now ?? DateTime.now()) {
+    AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo}) : seed = Seed(now ?? DateTime.now()) {
     me = seed.me;
     itineraries = [...seed.itineraries];
     for (final it in itineraries) {
@@ -37,7 +39,7 @@ class AppState extends ChangeNotifier {
     };
     transactions = [...seed.transactions];
     notifications = [...seed.notifications];
-    recentSearches = [...Seed.recentSearches];
+    recentSearches = _prefs?.getStringList('recentSearches') ?? [...Seed.recentSearches];
     onboarded = _prefs?.getBool('onboarded') ?? false;
     loggedIn = _prefs?.getBool('loggedIn') ?? false;
     interests = (_prefs?.getStringList('interests') ?? ['Kuliner', 'Budaya']).toSet();
@@ -75,6 +77,7 @@ class AppState extends ChangeNotifier {
   }
 
   final SharedPreferences? _prefs;
+  final ItineraryRepository? repo;
   final Seed seed;
   StreamSubscription<bool>? _netSub;
   Timer? _poll;
@@ -335,8 +338,69 @@ class AppState extends ChangeNotifier {
 
   List<Itinerary> fromFollowing() => latest().where((x) => following.contains(x.creator.id)).toList();
 
-  /// Ambil itinerary terbaru dari server (dipakai Explore saat dibuka dan ditarik ke bawah).
-  Future<void> loadFeed() => onRefreshFeed?.call() ?? Future<void>.delayed(const Duration(milliseconds: 700));
+    // Satu creator harus satu objek yang sama (kode lain membandingkan dengan ==).
+  final Map<String, Creator> _creatorCache = {};
+
+  Creator _creatorFor(String id, Map<String, dynamic> data) {
+    if (id == me.id) return me;
+    return _creatorCache.putIfAbsent(
+      id,
+      () =>
+          seed.creators[id] ??
+          Creator(
+            id: id,
+            name: (data['name'] ?? 'Pengguna') as String,
+            handle: (data['handle'] ?? '@pengguna') as String,
+            tint: (data['tint'] as num?)?.toInt() ?? 0,
+            bio: (data['bio'] ?? '') as String,
+            followers: (data['followers'] as num?)?.toInt() ?? 0,
+            following: (data['following'] as num?)?.toInt() ?? 0,
+            photo: data['photo'] as String?,
+          ),
+    );
+  }
+
+  /// Ambil feed. Urutan sumber: Firebase tim (onRefreshFeed, dipasang DataService setelah login),
+  /// lalu [repo], lalu data contoh.
+  Future<void> loadFeed() async {
+    final refresh = onRefreshFeed;
+    if (refresh != null) return refresh();
+    final r = repo;
+    if (r == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      return;
+    }
+    try {
+      final remote = await r.fetchPublished(_creatorFor).timeout(const Duration(seconds: 10));
+      final ids = remote.map((x) => x.id).toSet();
+      final localOnly = itineraries.where((x) => x.id.startsWith('draft-') && !ids.contains(x.id));
+      itineraries = [...remote, ...localOnly];
+      notifyListeners();
+    } catch (e) {
+      if (itineraries.isEmpty) rethrow;
+    }
+  }
+
+  /// Segarkan satu itinerary. False hanya kalau dokumennya benar-benar sudah tidak ada.
+  Future<bool> refreshItinerary(Itinerary it) async {
+    final r = repo;
+    if (r == null || it.id.startsWith('draft-')) return true;
+    try {
+      final fresh = await r.fetchOne(it.id, _creatorFor).timeout(const Duration(seconds: 8));
+      if (fresh == null) return false;
+      it
+        ..title = fresh.title
+        ..desc = fresh.desc
+        ..days = fresh.days
+        ..plan = fresh.plan
+        ..dayTitles = fresh.dayTitles
+        ..price = fresh.price
+        ..rating = fresh.rating
+        ..reviews = fresh.reviews;
+      notifyListeners();
+    } catch (_) {}
+    return true;
+  }
 
   static final cities = <CityInfo>[
     CityInfo('Medan', 'masjidraya', (x) => x.city == 'Medan'),
@@ -800,6 +864,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _saveRecent() => _prefs?.setStringList('recentSearches', recentSearches);
+
   void addRecent(String q) {
     final v = q.trim();
     if (v.isEmpty) return;
@@ -807,16 +873,19 @@ class AppState extends ChangeNotifier {
       ..removeWhere((x) => x.toLowerCase() == v.toLowerCase())
       ..insert(0, v);
     if (recentSearches.length > 6) recentSearches.removeLast();
+    _saveRecent();
     notifyListeners();
   }
 
   void removeRecent(String q) {
     recentSearches.remove(q);
+    _saveRecent();
     notifyListeners();
   }
 
   void clearRecent() {
     recentSearches.clear();
+    _saveRecent();
     notifyListeners();
   }
 
