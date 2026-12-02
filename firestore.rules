@@ -1,0 +1,204 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // BARU: fungsi bantu untuk angka gabungan (likes, views, rating).
+    // Akun yang login hanya boleh mengubah angka itu, dan hanya dalam langkah kecil.
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function delta(f) {
+      return request.resource.data.get(f, 0) - resource.data.get(f, 0);
+    }
+    function counterEdit() {
+      return changed().hasOnly(['likes', 'views', 'ratingSum', 'ratingCount'])
+          && delta('likes') >= -1 && delta('likes') <= 1
+          && delta('views') >= 0 && delta('views') <= 1
+          && delta('ratingCount') >= -1 && delta('ratingCount') <= 1
+          && delta('ratingSum') >= -5 && delta('ratingSum') <= 5;
+    }
+
+    // Profil pengguna (bagian Register/Login)
+    match /users/{userId} {
+      allow read, write: if request.auth != null
+                         && request.auth.uid == userId;
+
+      // Yang diikuti user ini: user login boleh baca (untuk angka "Mengikuti"),
+      // hanya pemiliknya yang boleh menulis
+      match /following/{targetId} {
+        allow read: if request.auth != null;
+        allow write: if request.auth != null
+                     && request.auth.uid == userId;
+      }
+
+      // Pengikut user ini: user login boleh baca,
+      // tiap orang hanya boleh menulis dokumennya sendiri
+      match /followers/{followerId} {
+        allow read: if request.auth != null;
+        allow write: if request.auth != null
+                     && request.auth.uid == followerId;
+      }
+
+      // Draft itinerary dan trip hasil adopt: hanya pemiliknya
+      match /drafts/{draftId} {
+        allow read, write: if request.auth != null
+                           && request.auth.uid == userId;
+      }
+
+      // MASA TRANSISI (Shared Trip): folder lama TIDAK diubah. Anggota tim yang masih memakai
+      // kode lama menulis ke sini; kode baru hanya membacanya untuk migrasi (menyalin ke trips/).
+      // TODO(SHARED_TRIP-CLEANUP): tutup blok ini setelah semua anggota tim memakai kode baru.
+      match /trips/{tripId} {
+        allow read, write: if request.auth != null
+                           && request.auth.uid == userId;
+      }
+
+      // Wishlist: hanya pemiliknya
+      match /wishlist/{itemId} {
+        allow read, write: if request.auth != null
+                           && request.auth.uid == userId;
+      }
+
+      // BARU: itinerary yang disukai, hanya pemiliknya
+      match /likes/{itineraryId} {
+        allow read, write: if request.auth != null
+                           && request.auth.uid == userId;
+      }
+    }
+
+    // BARU: komentar
+    match /comments/{commentId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.resource.data.uid == request.auth.uid;
+      allow delete: if request.auth != null
+                    && resource.data.uid == request.auth.uid;
+    }
+
+    // BARU: ulasan, satu per akun per itinerary (id = itineraryId_uid)
+    match /reviews/{reviewId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+                            && request.resource.data.uid == request.auth.uid
+                            && reviewId == request.resource.data.itineraryId + '_' + request.auth.uid;
+      allow delete: if request.auth != null
+                    && resource.data.uid == request.auth.uid;
+    }
+
+    // Riwayat pembelian (pembeli) dan penjualan (creator)
+    match /purchases/{purchaseId} {
+      allow read: if request.auth != null
+                  && (resource.data.buyerId == request.auth.uid
+                      || resource.data.creatorId == request.auth.uid);
+      allow create: if request.auth != null
+                    && request.resource.data.buyerId == request.auth.uid;
+      // Pembeli hanya boleh mengubah status (pembayaran simulasi)
+      allow update: if request.auth != null
+                    && resource.data.buyerId == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
+
+    // DIUBAH: angka itinerary contoh. Adopsi hanya +1, ditambah angka like/dilihat/rating.
+    match /sampleStats/{itineraryId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.resource.data.keys().hasOnly(['adopted', 'likes', 'views', 'ratingSum', 'ratingCount'])
+                    && request.resource.data.get('adopted', 0) <= 1
+                    && request.resource.data.get('likes', 0) >= -1 && request.resource.data.get('likes', 0) <= 1
+                    && request.resource.data.get('views', 0) <= 1
+                    && request.resource.data.get('ratingCount', 0) >= -1 && request.resource.data.get('ratingCount', 0) <= 1
+                    && request.resource.data.get('ratingSum', 0) >= -5 && request.resource.data.get('ratingSum', 0) <= 5;
+      allow update: if request.auth != null
+                    && (counterEdit()
+                        || (changed().hasOnly(['adopted'])
+                            && request.resource.data.adopted == resource.data.get('adopted', 0) + 1));
+    }
+
+    // Itinerary yang dipublish
+    match /itineraries/{itineraryId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.resource.data.creatorId == request.auth.uid;
+      // DIUBAH: pemilik boleh mengubah; user lain hanya boleh menambah adopsi 1
+      // atau mengubah angka like/dilihat/rating (counterEdit).
+      allow update: if request.auth != null
+                    && ((resource.data.creatorId == request.auth.uid
+                         && request.resource.data.creatorId == request.auth.uid)
+                        || counterEdit()
+                        || (changed().hasOnly(['adopted'])
+                            && request.resource.data.adopted == resource.data.get('adopted', 0) + 1));
+      allow delete: if request.auth != null
+                    && resource.data.creatorId == request.auth.uid;
+
+      match /stops/{stopId} {
+        allow read: if request.auth != null;
+        allow write: if request.auth != null
+                     && getAfter(/databases/$(database)/documents/itineraries/$(itineraryId)).data.creatorId == request.auth.uid;
+      }
+    }
+
+    // =====================================================================
+    // BARU (Shared Trip, Tahap 1): trip di koleksi atas trips/{tripId}.
+    // Dokumen: ownerId, memberIds [uid, pemilik di urutan pertama], roles {uid: owner/editor/viewer},
+    // memberInfo {uid: tampilan}, legacyMembers, version (int), updatedAt (jam server), isi trip.
+    // Peran: owner (Pemilik), editor (Bisa edit), viewer (Hanya lihat).
+    // =====================================================================
+
+    // Data anggota yang sah: pemilik selalu anggota pertama dan berperan owner,
+    // memberIds dan kunci roles berisi UID yang sama, paling banyak 20 anggota.
+    function validMembers(d) {
+      return d.memberIds is list
+          && d.memberIds.size() >= 1 && d.memberIds.size() <= 20
+          && d.memberIds[0] == d.ownerId
+          && d.roles is map
+          && d.roles.keys().hasAll(d.memberIds)
+          && d.memberIds.hasAll(d.roles.keys())
+          && d.roles[d.ownerId] == 'owner';
+    }
+
+    // Setiap simpan menaikkan version tepat +1 (deteksi bentrok) dan updatedAt diisi jam server.
+    function versionUp() {
+      return request.resource.data.version == resource.data.get('version', 0) + 1
+          && request.resource.data.updatedAt == request.time;
+    }
+
+    match /trips/{tripId} {
+      // Baca satu dokumen: anggota. `resource == null` (dokumen belum ada) diizinkan supaya
+      // migrasi bisa memeriksa apakah trips/{id} sudah ada sebelum menyalin.
+      allow get: if request.auth != null
+                 && (resource == null || request.auth.uid in resource.data.memberIds);
+      // Daftar: hanya lewat query where('memberIds', arrayContains: uid).
+      allow list: if request.auth != null
+                  && request.auth.uid in resource.data.memberIds;
+
+      // Buat: hanya oleh pemiliknya sendiri, dengan dirinya sebagai satu-satunya anggota.
+      // version 0 (hasil migrasi) atau 1 (trip baru hasil adopt).
+      allow create: if request.auth != null
+                    && request.resource.data.ownerId == request.auth.uid
+                    && request.resource.data.memberIds == [request.auth.uid]
+                    && validMembers(request.resource.data)
+                    && request.resource.data.version in [0, 1]
+                    && request.resource.data.updatedAt == request.time;
+
+      // Ubah oleh pemilik: semua isi. Pemilik boleh menghapus anggota dan mengubah peran,
+      // tapi TIDAK bisa menambah anggota langsung (anggota baru lewat undangan, Tahap 3).
+      allow update: if request.auth != null
+                    && resource.data.ownerId == request.auth.uid
+                    && request.resource.data.ownerId == resource.data.ownerId
+                    && validMembers(request.resource.data)
+                    && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+                    && versionUp();
+
+      // Ubah oleh editor: hanya isi trip, data anggota tidak boleh disentuh.
+      allow update: if request.auth != null
+                    && resource.data.roles.get(request.auth.uid, '') == 'editor'
+                    && !changed().hasAny(['ownerId', 'memberIds', 'roles', 'memberInfo', 'legacyMembers'])
+                    && versionUp();
+
+      // Viewer: tidak ada izin tulis.
+
+      allow delete: if request.auth != null
+                    && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

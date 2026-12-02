@@ -48,12 +48,43 @@ class _CustomizePageState extends State<CustomizePage> {
       });
       showNgSnack(context, 'Perubahan tersimpan. Pengingat ikut diperbarui.', kind: SnackKind.success);
       return true;
+    } on TripConflictException {
+      // Trip bersama sudah diubah anggota lain: tidak disimpan supaya tidak menimpa perubahan mereka.
+      if (!mounted) return false;
+      setState(() => saving = false);
+      showNgSnack(
+        context,
+        'Trip ini baru saja diubah anggota lain, jadi perubahanmu belum disimpan. Muat ulang untuk melihat versi terbaru, lalu ulangi perubahanmu.',
+        kind: SnackKind.error,
+        action: 'Muat ulang',
+        onAction: _reload,
+      );
+      return false;
     } catch (_) {
       if (!mounted) return false;
       setState(() => saving = false);
       showNgSnack(context, 'Gagal menyimpan. Perubahanmu masih ada di layar.', kind: SnackKind.error, action: 'Coba lagi', onAction: _save);
       return false;
     }
+  }
+
+  /// Muat versi terbaru trip dari server dan ganti jadwal di layar dengan versi itu
+  /// (perubahan yang belum tersimpan dibuang, sesuai pesan bentrok).
+  Future<void> _reload() async {
+    try {
+      await AppScope.read(context).reloadTrip(t);
+    } catch (_) {
+      if (mounted) showNgSnack(context, 'Gagal memuat ulang. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      plan = copyPlan(t.plan);
+      titles = [for (var d = 0; d < t.days; d++) t.dayTitle(d)];
+      day = day.clamp(0, t.days - 1);
+      changes = 0;
+    });
+    showNgSnack(context, 'Trip dimuat ulang ke versi terbaru.');
   }
 
   /// Tutup / back / gesture saat ada perubahan. "Simpan dan keluar": dialog tertutup, loading tampil
