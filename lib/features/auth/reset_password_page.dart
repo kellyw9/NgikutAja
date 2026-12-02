@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../widgets/ui.dart';
 import 'login_page.dart';
+import '../service/auth_service.dart';
 
 String maskEmail(String e) {
   final at = e.indexOf('@');
@@ -28,11 +30,18 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
   int wait = 0;
   Timer? _t;
 
-  Future<void> _send() async {
+   Future<void> _send() async {
     setState(() => err = validateEmail(email.text));
     if (err != null) return;
     setState(() => loading = true);
-    await Future<void>.delayed(const Duration(milliseconds: 700));
+    try {
+      await AuthService().sendPasswordReset(email.text);
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      setState(() => loading = false);
+      showNgSnack(context, authErrorMessage(e.code), kind: SnackKind.error);
+      return;
+    }
     if (!mounted) return;
     setState(() {
       loading = false;
@@ -46,7 +55,7 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
       if (wait <= 0) t.cancel();
     });
   }
-
+  
   @override
   void dispose() {
     _t?.cancel();

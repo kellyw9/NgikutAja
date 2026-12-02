@@ -44,23 +44,22 @@ void main() {
     await loader.load();
   });
 
-  testWidgets('Login: password salah menampilkan error, password benar masuk', (tester) async {
+  // Login sungguhan lewat Firebase dites di modul login. Di sini cukup validasi sebelum menghubungi server.
+  testWidgets('Login: kolom kosong dan email salah format ditolak sebelum ke server', (tester) async {
     await phone(tester);
     final s = newState(loggedIn: false);
     await tester.pumpWidget(host(s, const LoginPage()));
-    await tester.enterText(find.byType(TextField).at(0), 'dinda.saragi@gmail.com');
-    await tester.enterText(find.byType(TextField).at(1), 'salah1234');
     await tapText(tester, 'Masuk', button: true);
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(find.text('Email atau password salah'), findsOneWidget);
-    expect(find.text('Password tidak cocok dengan email ini'), findsOneWidget);
+    await tester.pump();
+    expect(find.text('Isi email dulu'), findsOneWidget);
+    expect(find.text('Isi password dulu'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField).at(1), 'ngikutaja');
+    await tester.enterText(find.byType(TextField).at(0), 'dinda.saragi');
+    await tester.enterText(find.byType(TextField).at(1), 'rahasia123');
     await tapText(tester, 'Masuk', button: true);
-    await tester.pump(const Duration(milliseconds: 700));
-    await tester.pump(const Duration(seconds: 1));
-    expect(s.loggedIn, isTrue);
-    expect(find.byType(HomeShell), findsOneWidget);
+    await tester.pump();
+    expect(find.text('Format email belum benar'), findsOneWidget);
+    expect(s.loggedIn, isFalse);
   });
 
   testWidgets('Adopt itinerary: konfirmasi, proses, berhasil masuk Trip Saya', (tester) async {

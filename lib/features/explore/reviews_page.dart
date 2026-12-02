@@ -1,6 +1,47 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import 'review_sheet.dart';
+
+/// Isi satu kartu ulasan: penulis, bulan trip, label Terverifikasi, bintang, dan teks.
+class _ReviewBody extends StatelessWidget {
+  const _ReviewBody(this.r);
+  final Review r;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Avatar(r.name, size: 36, tint: r.tint),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(r.name, style: AppText.bodyStrong),
+                    if (r.verified) const Pill('Terverifikasi', kind: PillKind.positive, icon: 'verified'),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text('Trip ${r.date}', style: AppText.small.muted),
+              ],
+            ),
+          ),
+          Stars(r.stars, size: 14),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Text(r.text, style: AppText.body),
+    ],
+  );
+}
 
 /// 2.3 Review & Komentar.
 class ReviewsPage extends StatefulWidget {
@@ -17,6 +58,13 @@ class _ReviewsPageState extends State<ReviewsPage> {
   final input = TextEditingController();
   final focus = FocusNode();
   String? replyTo;
+
+  @override
+  void initState() {
+    super.initState();
+    // Muat komentar dan ulasan terbaru dari server (kalau halaman dibuka langsung, misalnya dari notifikasi).
+    AppScope.read(context).openItinerary(widget.it);
+  }
 
   @override
   void dispose() {
@@ -55,17 +103,19 @@ class _ReviewsPageState extends State<ReviewsPage> {
   }
 
   Widget _reviews(AppState app, Itinerary it) {
-    final list = app.reviewsOf(it);
+    final mine = app.myReview(it);
+    final list = app.reviewsOf(it).where((r) => r != mine).toList();
     final dist = app.ratingDistOf(it);
     final maxN = dist?.values.fold<int>(0, (a, b) => a > b ? a : b) ?? 1;
     return ListView(
       padding: const EdgeInsets.fromLTRB(kMargin, 16, kMargin, 24),
       children: [
+        _myReviewBlock(app, it, mine),
         if (it.rating == null)
           const EmptyState(
             icon: 'rate_review',
             title: 'Belum ada ulasan',
-            text: 'Ulasan muncul setelah pengguna menyelesaikan trip dari itinerary ini.',
+            text: 'Ulasan muncul setelah pengguna menjalankan trip dari itinerary ini.',
           )
         else ...[
           NgCard(
@@ -111,40 +161,77 @@ class _ReviewsPageState extends State<ReviewsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          if (list.isEmpty)
+          if (list.isEmpty && mine == null)
             Text('Belum ada ulasan tertulis.', style: AppText.body.muted)
           else
-            for (final r in list) ...[
-              NgCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Avatar(r.name, size: 36, tint: r.tint),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(r.name, style: AppText.bodyStrong),
-                              const SizedBox(height: 2),
-                              Text('Trip ${r.date}', style: AppText.small.muted),
-                            ],
-                          ),
-                        ),
-                        Stars(r.stars, size: 14),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(r.text, style: AppText.body),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
+            for (final r in list) ...[NgCard(child: _ReviewBody(r)), const SizedBox(height: 16)],
         ],
       ],
+    );
+  }
+
+  /// Ulasan milik akun ini (bisa diubah/dihapus), atau ajakan menulis ulasan, atau alasan belum bisa.
+  Widget _myReviewBlock(AppState app, Itinerary it, Review? mine) {
+    if (mine != null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: NgCard(
+          border: AppColors.teal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Ulasanmu', style: AppText.smallStrong.muted),
+              const SizedBox(height: 8),
+              _ReviewBody(mine),
+              Wrap(
+                spacing: 16,
+                children: [
+                  TextLink('Ubah', style: AppText.smallStrong, onTap: () => showReviewSheet(context, it)),
+                  TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: () => confirmDeleteReview(context, it)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final access = app.reviewAccess(it);
+    if (access.allowed) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: NgCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Bagaimana tripmu?', style: AppText.title),
+              const SizedBox(height: 2),
+              Text('Ulasanmu membantu pengguna lain memilih itinerary ini.', style: AppText.small.muted),
+              const SizedBox(height: 12),
+              NgButton(
+                'Tulis ulasan',
+                kind: BtnKind.secondary,
+                size: BtnSize.md,
+                icon: 'rate_review',
+                expand: true,
+                onPressed: () => showReviewSheet(context, it),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    // Creator tidak perlu diberi tahu soal menulis ulasan di itinerary miliknya.
+    if (it.creator.id == app.me.id) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        children: [
+          const AppIcon('info', size: 18, color: AppColors.muted),
+          const SizedBox(width: 8),
+          Expanded(child: Text(access.reason ?? '', style: AppText.small.muted)),
+          if (!app.loggedIn) TextLink('Masuk', style: AppText.smallStrong, onTap: () => requireLogin(context)),
+        ],
+      ),
     );
   }
 
@@ -180,14 +267,21 @@ class _ReviewsPageState extends State<ReviewsPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(c.text, style: AppText.body),
-                      TextLink(
-                        'Balas',
-                        style: AppText.smallStrong,
-                        onTap: () {
-                          if (!requireLogin(context)) return;
-                          setState(() => replyTo = c.name);
-                          focus.requestFocus();
-                        },
+                      Wrap(
+                        spacing: 16,
+                        children: [
+                          TextLink(
+                            'Balas',
+                            style: AppText.smallStrong,
+                            onTap: () {
+                              if (!requireLogin(context)) return;
+                              setState(() => replyTo = c.name);
+                              focus.requestFocus();
+                            },
+                          ),
+                          if (app.isMine(c))
+                            TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: () => _deleteComment(app, it, c)),
+                        ],
                       ),
                     ],
                   ),
@@ -197,6 +291,20 @@ class _ReviewsPageState extends State<ReviewsPage> {
           ),
       ],
     );
+  }
+
+  Future<void> _deleteComment(AppState app, Itinerary it, Comment c) async {
+    final r = await showNgDialog(
+      context,
+      icon: 'delete',
+      title: 'Hapus komentar?',
+      body: 'Komentarmu dihapus dari itinerary ini.',
+      actions: const [
+        DialogAction('Hapus komentar', kind: BtnKind.danger, value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    if (r == true) app.deleteComment(it, c);
   }
 
   Widget _composer(AppState app) => Material(

@@ -44,6 +44,11 @@ dependencies:
   share_plus: ^13.3.1
   connectivity_plus: ^7.3.2
   shared_preferences: ^2.5.6
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  google_sign_in: ^7.2.0
+  cloud_firestore: ^7.2.0
+  permission_handler: ^13.0.2
 
 dev_dependencies:
   flutter_test:
@@ -55,9 +60,19 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_native_splash: ^2.4.8
+  fake_cloud_firestore: ^4.5.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
+
+flutter_native_splash:
+  color: "#FFFFFF"
+  image: assets/images/logo.png
+
+  android_12:
+    color: "#FFFFFF"
+    image: assets/images/logo.png
 
 # The following section is specific to Flutter packages.
 flutter:

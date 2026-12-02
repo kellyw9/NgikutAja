@@ -1,12 +1,28 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../explore/review_sheet.dart';
 import 'memory_pages.dart';
 
 /// 7.6 Trip Recap.
-class RecapPage extends StatelessWidget {
+class RecapPage extends StatefulWidget {
   const RecapPage({super.key, required this.trip});
   final Trip trip;
+
+  @override
+  State<RecapPage> createState() => _RecapPageState();
+}
+
+class _RecapPageState extends State<RecapPage> {
+  Trip get trip => widget.trip;
+
+  @override
+  void initState() {
+    super.initState();
+    // Muat ulasan itinerary asal supaya tombol tahu apakah ulasan sudah pernah ditulis.
+    final source = trip.from;
+    if (source != null) AppScope.read(context).openItinerary(source, view: false);
+  }
 
   String _summary(Trip t) =>
       'Recap trip "${t.title}" (${t.dates ?? ''}): ${t.visited()} dari ${t.places()} tempat dikunjungi, '
@@ -22,6 +38,9 @@ class RecapPage extends StatelessWidget {
     final others = t.places() - names.length;
     final pins = spreadPins((t.visited()).clamp(0, 4), states: List.filled(4, MarkerState.done));
     final photos = t.photos;
+    final app = AppScope.of(context);
+    final source = t.from;
+    final reviewed = source != null && app.myReview(source) != null;
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
@@ -104,6 +123,15 @@ class RecapPage extends StatelessWidget {
                       Text(t.recapNote!.$2, style: AppText.body),
                     ],
                   ),
+                ),
+              // Ulasan untuk itinerary asal: dorong pengguna memberi rating setelah trip selesai.
+              if (source != null && source.creator.id != app.me.id)
+                NgButton(
+                  reviewed ? 'Ubah ulasan itinerary' : 'Tulis ulasan itinerary',
+                  kind: BtnKind.secondary,
+                  icon: 'rate_review',
+                  expand: true,
+                  onPressed: () => showReviewSheet(context, source),
                 ),
               NgButton('Bagikan recap', icon: 'share', expand: true, onPressed: () => shareText(_summary(t))),
             ],

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
-import '../shell/home_shell.dart';
+import '../../navigation/auth_wrapper.dart';
 
-/// 1.2 Onboarding: pengenalan, alur lima langkah, pilih minat.
+/// 1.2 Onboarding halaman 1 dan 2: pengenalan dan alur lima langkah.
+/// Tampil paling depan, sekali saja. Halaman 3 (pilih minat) ada di interest_page.dart
+/// dan baru muncul setelah Register.
 class OnboardingPage extends StatefulWidget {
   const OnboardingPage({super.key});
 
@@ -14,7 +16,6 @@ class OnboardingPage extends StatefulWidget {
 class _OnboardingPageState extends State<OnboardingPage> {
   final _pc = PageController();
   int page = 0;
-  final Set<String> picked = {'Kuliner', 'Budaya'};
 
   static const flow = [
     ('Create', 'Susun itinerary per hari: tempat, jam, dan biaya.'),
@@ -24,19 +25,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
     ('Travel', 'Jalankan dengan Travel Mode saat liburan.'),
   ];
 
-  static const interests = [
-    ('Alam', 'Danau, bukit, dan pantai', 'toba'),
-    ('Kuliner', 'Sarapan pasar sampai makan malam', 'soto'),
-    ('Budaya', 'Istana, rumah tua, dan museum', 'maimun'),
-  ];
-
   void _finish() {
-    AppScope.read(context).finishOnboarding(picked.isEmpty ? {'Alam', 'Kuliner', 'Budaya'} : picked);
-    resetTo(context, const HomeShell());
+    AppScope.read(context).finishIntro();
+    resetTo(context, const AuthWrapper());
   }
 
   void _next() {
-    if (page < 2) {
+    if (page < 1) {
       _pc.nextPage(duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
     } else {
       _finish();
@@ -65,10 +60,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   child: Row(
                     children: [
                       Semantics(
-                        label: 'Halaman ${page + 1} dari 3',
+                        label: 'Halaman ${page + 1} dari 2',
                         child: Row(
                           children: [
-                            for (var k = 0; k < 3; k++) ...[
+                            for (var k = 0; k < 2; k++) ...[
                               if (k > 0) const SizedBox(width: 6),
                               AnimatedContainer(
                                 duration: const Duration(milliseconds: 200),
@@ -87,11 +82,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 ),
               ),
               Expanded(
-                child: PageView(controller: _pc, onPageChanged: (i) => setState(() => page = i), children: [_intro(), _flow(), _interests()]),
+                child: PageView(controller: _pc, onPageChanged: (i) => setState(() => page = i), children: [_intro(), _flow()]),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 24),
-                child: NgButton(page == 2 ? 'Mulai cari itinerary' : 'Lanjut', expand: true, onPressed: page == 2 && picked.isEmpty ? null : _next),
+                child: NgButton(page == 1 ? 'Mulai' : 'Lanjut', expand: true, onPressed: _next),
               ),
             ],
           ),
@@ -162,65 +157,4 @@ class _OnboardingPageState extends State<OnboardingPage> {
       ),
     ),
   ]);
-
-  Widget _interests() => _scroll([
-    Text('Kamu suka liburan yang seperti apa?', style: AppText.h1),
-    const SizedBox(height: 12),
-    Text('Pilih satu atau lebih. Feed Explore akan mendahulukan itinerary yang sesuai.', style: AppText.body.muted),
-    const SizedBox(height: 24),
-    for (final (t, sub, img) in interests) ...[
-      _InterestCard(
-        title: t,
-        sub: sub,
-        photo: img,
-        on: picked.contains(t),
-        onTap: () => setState(() => picked.contains(t) ? picked.remove(t) : picked.add(t)),
-      ),
-      const SizedBox(height: 12),
-    ],
-    Text(picked.isEmpty ? 'Pilih minimal satu minat' : '${picked.length} minat dipilih', style: AppText.small.muted),
-  ]);
-}
-
-class _InterestCard extends StatelessWidget {
-  const _InterestCard({required this.title, required this.sub, required this.photo, required this.on, required this.onTap});
-  final String title;
-  final String sub;
-  final String photo;
-  final bool on;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    checked: on,
-    child: NgCard(
-      onTap: onTap,
-      padding: const EdgeInsets.all(10),
-      border: on ? AppColors.teal : AppColors.surface,
-      borderWidth: on ? 2 : 0,
-      child: Row(
-        children: [
-          Photo(photo, width: 104, height: 84, radius: AppRadius.inner),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: AppText.title),
-                const SizedBox(height: 2),
-                Text(sub, style: AppText.small.muted),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: 44,
-            height: 44,
-            child: Center(
-              child: AppIcon(on ? 'check_circle' : 'radio_button_unchecked', size: 26, filled: on, color: on ? AppColors.teal : AppColors.muted),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }

@@ -27,6 +27,9 @@ class AppState extends ChangeNotifier {
   AppState(this._prefs, {DateTime? now, bool watchNetwork = true}) : seed = Seed(now ?? DateTime.now()) {
     me = seed.me;
     itineraries = [...seed.itineraries];
+    for (final it in itineraries) {
+      _socialBase[it.id] = (likes: it.likes, rating: it.rating, reviews: it.reviews ?? 0, views: it.views);
+    }
     drafts = [...seed.drafts];
     trips = [...seed.trips];
     comments = {
@@ -46,24 +49,36 @@ class AppState extends ChangeNotifier {
       // Plugin koneksi bisa tidak tersedia (tes, platform tertentu): anggap online.
       try {
         _netSub = Network.watch().listen((v) {
-          if (v != online) {
-            online = v;
-            notifyListeners();
-          }
+          _gotNetEvent = true;
+          setOnline(v);
         }, onError: (_) {});
         Network.check()
             .then((v) {
-              online = v;
-              notifyListeners();
+              if (!_gotNetEvent) setOnline(v); // event yang lebih baru tidak ditimpa hasil awal
             })
             .catchError((_) {});
+        // Wi-Fi yang tersambung tapi internetnya putus (atau pulih) tidak selalu mengirim event,
+        // jadi status divalidasi ulang berkala.
+        _poll = Timer.periodic(const Duration(seconds: 6), (_) {
+          Network.check().then(setOnline).catchError((_) {});
+        });
       } catch (_) {}
     }
+  }
+
+  /// Ubah status online dan beri tahu pendengar hanya kalau memang berubah.
+  void setOnline(bool v) {
+    if (v == online) return;
+    online = v;
+    debugPrint('[Network] ${v ? 'online' : 'offline'}');
+    notifyListeners();
   }
 
   final SharedPreferences? _prefs;
   final Seed seed;
   StreamSubscription<bool>? _netSub;
+  Timer? _poll;
+  bool _gotNetEvent = false;
 
   DateTime get today => seed.today;
   bool online = true;
@@ -80,6 +95,18 @@ class AppState extends ChangeNotifier {
     onboarded = true;
     interests = picked;
     _prefs?.setBool('onboarded', true);
+    _prefs?.setStringList('interests', picked.toList());
+    notifyListeners();
+  }
+
+  void finishIntro() {
+    onboarded = true;
+    _prefs?.setBool('onboarded', true);
+    notifyListeners();
+  }
+
+  void setInterests(Set<String> picked) {
+    interests = picked;
     _prefs?.setStringList('interests', picked.toList());
     notifyListeners();
   }
@@ -107,6 +134,141 @@ class AppState extends ChangeNotifier {
   }
 
   void logout() => _setLoggedIn(false);
+
+  /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
+  /// Dipanggil setelah login lewat Firebase berhasil.
+  void signInExternal({String? uid, String? name, String? handle, String? bio}) {
+    if (uid != null && uid != _uid) _resetForUser(uid);
+    if (name != null && name.trim().isNotEmpty) me.name = name.trim();
+    if (handle != null && handle.isNotEmpty) me.handle = handle;
+    if (bio != null) me.bio = bio;
+    _setLoggedIn(true);
+  }
+
+  String? _uid;
+  String? get uid => _uid;
+  Future<void> Function()? onRefreshFeed;
+
+  /// Tambahkan itinerary dari server yang belum ada di memori.
+  void addPublished(String uid, List<Itinerary> list) {
+    if (uid != _uid) return;
+    final known = itineraries.map((x) => x.id).toSet();
+    final fresh = list.where((x) => !known.contains(x.id)).toList();
+    if (fresh.isEmpty) return;
+    itineraries.insertAll(0, fresh);
+    _remoteIds.addAll(fresh.map((x) => x.id));
+    notifyListeners();
+  }
+
+  /// Draft dan trip yang tersimpan di Firestore. Yang sudah ada di memori tidak ditimpa.
+  void applyStored(String uid, {required List<Itinerary> drafts, required List<Trip> trips}) {
+    if (uid != _uid) return;
+    final draftIds = this.drafts.map((x) => x.id).toSet();
+    final tripIds = this.trips.map((x) => x.id).toSet();
+    this.drafts = [...this.drafts, ...drafts.where((x) => !draftIds.contains(x.id))];
+    this.trips = [...this.trips, ...trips.where((x) => !tripIds.contains(x.id))];
+    notifyListeners();
+  }
+
+  final Set<String> _remoteIds = {};
+  List<Person> myFollowers = [];
+  List<Person> myFollowing = [];
+  void Function(Itinerary it)? onPublished;
+  void Function(Creator c, bool on)? onFollowChanged;
+  void Function(String itineraryId, bool on)? onWishChanged;
+  void Function(Transaction tx)? onPaymentChanged;
+  void Function(Itinerary it, bool sample)? onAdopted;
+
+  /// Angka adopsi bawaan itinerary contoh, sebelum ditambah adopsi dari pengguna.
+  final Map<String, int> _sampleBase = {};
+
+  /// Perbarui angka adopsi itinerary yang dipublish pengguna.
+  void syncAdopted(Map<String, int> counts) {
+    for (final it in itineraries.where((x) => _remoteIds.contains(x.id))) {
+      it.adopted = counts[it.id] ?? it.adopted;
+    }
+    notifyListeners();
+  }
+
+  /// Itinerary contoh: angka bawaan + jumlah adopsi yang tersimpan di Firestore.
+  void syncSampleAdopted(Map<String, int> extra) {
+    for (final it in itineraries.where((x) => !_remoteIds.contains(x.id))) {
+      it.adopted = _sampleBase.putIfAbsent(it.id, () => it.adopted) + (extra[it.id] ?? 0);
+    }
+    notifyListeners();
+  }
+
+  /// Penjualan itinerary milik akun ini (untuk Creator dashboard).
+  List<Transaction> sales = [];
+
+  /// Ganti data contoh (Dinda Saragi) dengan akun kosong milik [uid].
+  void _resetForUser(String uid) {
+    _uid = uid;
+    me = Creator(id: uid, name: 'Pengguna', handle: '@user${uid.substring(0, 5)}', tint: 0, bio: '', followers: 0, following: 0);
+    itineraries.removeWhere((x) => _remoteIds.contains(x.id) || x.creator == seed.me);
+    _remoteIds.clear();
+    drafts = [];
+    trips = [];
+    wishlist.clear();
+    following.clear();
+    liked.clear();
+    purchased.clear();
+    transactions = [];
+    sales = [];
+    notifications = [];
+    myFollowers = [];
+    myFollowing = [];
+    _userReviews.clear();
+    _viewed.clear();
+    comments = {
+      for (final e in seed.comments.entries) e.key: [...e.value],
+    };
+  }
+
+  /// Isi data akun ini dari Firestore. Bagian yang null (gagal dimuat) dibiarkan apa adanya.
+  void applyRemote(
+    String uid, {
+    List<Itinerary>? posted,
+    List<Person>? followers,
+    List<Person>? following,
+    Set<String>? wishlist,
+    List<Transaction>? bought,
+    List<Transaction>? sold,
+  }) {
+    if (uid != _uid) return; // sudah ganti akun saat data masih dimuat
+    if (posted != null) {
+      final ids = posted.map((x) => x.id).toSet();
+      itineraries.removeWhere((x) => _remoteIds.contains(x.id) || ids.contains(x.id));
+      _remoteIds
+        ..clear()
+        ..addAll(ids);
+      itineraries.insertAll(0, posted);
+    }
+    if (followers != null) {
+      myFollowers = followers;
+      me.followers = followers.length;
+    }
+    if (following != null) {
+      myFollowing = following;
+      me.following = following.length;
+      this.following
+        ..clear()
+        ..addAll(following.map((p) => p.id));
+    }
+    if (wishlist != null) {
+      this.wishlist
+        ..clear()
+        ..addAll(wishlist);
+    }
+    if (bought != null) {
+      transactions = bought;
+      purchased
+        ..clear()
+        ..addAll(bought.where((t) => t.status == TxStatus.berhasil).map((t) => t.item.id));
+    }
+    if (sold != null) sales = sold.where((t) => t.status == TxStatus.berhasil).toList();
+    notifyListeners();
+  }
 
   void _setLoggedIn(bool v) {
     loggedIn = v;
@@ -143,23 +305,38 @@ class AppState extends ChangeNotifier {
   List<Itinerary> byCreator(Creator c) => itineraries.where((x) => x.creator == c).toList();
 
   /// Trending: adopsi per hari sejak terbit, itinerary yang cocok dengan minat pengguna diberi bobot 1,5x.
+  /// Itinerary punya minimal satu tag yang sama dengan minat pengguna.
+  bool matchesInterest(Itinerary x) => x.tags.any(interests.contains);
+
+  /// Itinerary yang cocok dengan minat pengguna dipindah ke paling atas.
+  /// Urutan awal tetap dipakai di dalam masing-masing kelompok.
+  List<Itinerary> byInterest(List<Itinerary> list) {
+    final indexed = list.indexed.toList()
+      ..sort((a, b) {
+        final byMatch = (matchesInterest(b.$2) ? 1 : 0).compareTo(matchesInterest(a.$2) ? 1 : 0);
+        return byMatch != 0 ? byMatch : a.$1.compareTo(b.$1);
+      });
+    return [for (final e in indexed) e.$2];
+  }
+
+  /// Trending: adopsi per hari sejak terbit. Itinerary yang cocok dengan minat pengguna ditaruh di atas.
   List<Itinerary> trending() {
     final list = [...published];
     double score(Itinerary x) {
       final age = today.difference(x.publishedAt).inDays.clamp(1, 3650);
-      return x.adopted / age * (x.tags.any(interests.contains) ? 1.5 : 1);
+      return x.adopted / age;
     }
 
     list.sort((a, b) => score(b).compareTo(score(a)));
-    return list;
+    return byInterest(list);
   }
-
+  
   List<Itinerary> latest() => [...itineraries.where((x) => !x.isDraft)]..sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
 
   List<Itinerary> fromFollowing() => latest().where((x) => following.contains(x.creator.id)).toList();
 
-  /// Simulasi mengambil feed dari server.
-  Future<void> loadFeed() => Future<void>.delayed(const Duration(milliseconds: 700));
+  /// Ambil itinerary terbaru dari server (dipakai Explore saat dibuka dan ditarik ke bawah).
+  Future<void> loadFeed() => onRefreshFeed?.call() ?? Future<void>.delayed(const Duration(milliseconds: 700));
 
   static final cities = <CityInfo>[
     CityInfo('Medan', 'masjidraya', (x) => x.city == 'Medan'),
@@ -180,48 +357,218 @@ class AppState extends ChangeNotifier {
   bool toggleWish(String id) {
     final on = !wishlist.contains(id);
     on ? wishlist.add(id) : wishlist.remove(id);
+    onWishChanged?.call(id, on);
     notifyListeners();
     return on;
   }
 
   void restoreWish(String id) {
     wishlist.add(id);
+    onWishChanged?.call(id, true);
     notifyListeners();
   }
 
   bool isFollowing(Creator c) => following.contains(c.id);
 
   void toggleFollow(Creator c) {
-    if (following.remove(c.id)) {
-      c.followers--;
-    } else {
+    if (c.id == me.id) return;
+    final on = !following.contains(c.id);
+    if (on) {
       following.add(c.id);
       c.followers++;
+      me.following++;
+      myFollowing = [...myFollowing, Person(c.name, c.handle, c.tint, c.id)];
+    } else {
+      following.remove(c.id);
+      c.followers--;
+      me.following--;
+      myFollowing = myFollowing.where((p) => p.id != c.id).toList();
     }
+    onFollowChanged?.call(c, on);
     notifyListeners();
   }
+
+  // ---------------- sosial: like, dilihat, komentar, ulasan ----------------
+  // Disimpan ke server oleh SocialService lewat hook di bawah. Tanpa login (atau di tes),
+  // semua tetap berjalan di memori.
+  void Function(Itinerary it, bool on)? onLikeChanged;
+  void Function(Itinerary it, bool countView)? onItineraryOpened;
+  void Function(Itinerary it, Comment c)? onCommentAdded;
+  void Function(Itinerary it, Comment c)? onCommentDeleted;
+  void Function(Itinerary it, Review r, Review? old)? onReviewSaved;
+  void Function(Itinerary it, Review old)? onReviewDeleted;
+
+  /// Itinerary yang datanya ada di koleksi 'itineraries' (dipublish pengguna), bukan contoh bawaan.
+  bool isRemote(Itinerary it) => _remoteIds.contains(it.id);
+
+  /// Angka bawaan itinerary contoh. Aktivitas pengguna dari server ditambahkan di atasnya.
+  final Map<String, ({int likes, double? rating, int reviews, int views})> _socialBase = {};
 
   void toggleLike(Itinerary it) {
-    if (liked.remove(it.id)) {
-      it.likes--;
-    } else {
+    final on = !liked.contains(it.id);
+    if (on) {
       liked.add(it.id);
       it.likes++;
+    } else {
+      liked.remove(it.id);
+      if (it.likes > 0) it.likes--;
+    }
+    onLikeChanged?.call(it, on);
+    notifyListeners();
+  }
+
+  /// Itinerary yang disukai akun ini, dari server.
+  void applyLiked(String uid, Set<String> ids) {
+    if (uid != _uid) return;
+    liked
+      ..clear()
+      ..addAll(ids);
+    notifyListeners();
+  }
+
+  /// Angka like, dilihat, dan rating dari server.
+  /// [remote] = koleksi 'itineraries' (angka penuh), selain itu 'sampleStats' (tambahan untuk itinerary contoh).
+  void syncSocialStats(Map<String, SocialStats> stats, {required bool remote}) {
+    for (final it in itineraries.where((x) => _remoteIds.contains(x.id) == remote)) {
+      final s = stats[it.id] ?? const SocialStats();
+      final base = remote ? (likes: 0, rating: null, reviews: 0, views: 0) : (_socialBase[it.id] ?? (likes: 0, rating: null, reviews: 0, views: 0));
+      it.likes = base.likes + s.likes;
+      it.views = base.views + s.views;
+      final n = base.reviews + s.ratingCount;
+      it.reviews = n;
+      it.rating = n == 0 ? null : ((base.rating ?? 0) * base.reviews + s.ratingSum) / n;
     }
     notifyListeners();
   }
 
-  // ---------------- ulasan dan komentar ----------------
+  final Set<String> _viewed = {};
+
+  /// Dipanggil saat halaman itinerary dibuka. Dilihat dihitung sekali per sesi,
+  /// tidak termasuk creator-nya sendiri. Tidak memanggil notifyListeners (aman dipanggil dari initState).
+  /// [view] false: hanya muat komentar dan ulasan (misalnya dari Trip Recap), tanpa menambah dilihat.
+  void openItinerary(Itinerary it, {bool view = true}) {
+    final countView = view && it.creator.id != me.id && _viewed.add(it.id);
+    if (countView) it.views++;
+    onItineraryOpened?.call(it, countView);
+  }
+
   late Map<String, List<Comment>> comments;
 
-  List<Review> reviewsOf(Itinerary it) => it.id == 'medan' ? seed.reviews : const [];
-  Map<int, int>? ratingDistOf(Itinerary it) => it.id == 'medan' ? Seed.ratingDist : null;
+  /// Ulasan yang ditulis pengguna (dari server atau baru ditulis), terbaru di atas.
+  final Map<String, List<Review>> _userReviews = {};
+
+  List<Review> reviewsOf(Itinerary it) => [...?_userReviews[it.id], if (it.id == 'medan') ...seed.reviews];
+
+  Review? myReview(Itinerary it) => _userReviews[it.id]?.where((r) => r.uid == me.id).firstOrNull;
+
+  /// Sebaran bintang. Null kalau rinciannya tidak diketahui (itinerary contoh tanpa data sebaran).
+  Map<int, int>? ratingDistOf(Itinerary it) {
+    final users = _userReviews[it.id] ?? const <Review>[];
+    final Map<int, int> base;
+    if (it.id == 'medan') {
+      base = Seed.ratingDist;
+    } else if ((_socialBase[it.id]?.reviews ?? 0) > 0 || users.isEmpty) {
+      return null;
+    } else {
+      base = const {5: 0, 4: 0, 3: 0, 2: 0, 1: 0};
+    }
+    return {for (final e in base.entries) e.key: e.value + users.where((r) => r.stars == e.key).length};
+  }
+
+  /// Ulasan dari server untuk satu itinerary (menggantikan yang ada di memori).
+  void applyReviews(String itineraryId, List<Review> list) {
+    _userReviews[itineraryId] = [...list]..sort((a, b) => (b.createdAt ?? today).compareTo(a.createdAt ?? today));
+    notifyListeners();
+  }
+
+  /// Boleh menulis ulasan kalau sudah menjalankan trip yang diadopsi dari itinerary ini
+  /// (status Berjalan atau Selesai). Creator tidak bisa mengulas itinerary miliknya.
+  ReviewAccess reviewAccess(Itinerary it) {
+    if (!loggedIn) return const ReviewAccess(reason: 'Masuk dulu untuk menulis ulasan.');
+    if (it.creator.id == me.id) return const ReviewAccess(reason: 'Ini itinerary milikmu sendiri.');
+    final done = trips.where((t) => t.from?.id == it.id && const {TripStatus.berjalan, TripStatus.selesai}.contains(statusOf(t))).toList();
+    if (done.isEmpty) {
+      return const ReviewAccess(reason: 'Ulasan bisa ditulis setelah kamu menjalankan trip dari itinerary ini.');
+    }
+    // Pilih trip dengan check-in terbanyak supaya label Terverifikasi tidak terlewat.
+    done.sort((a, b) => b.visited().compareTo(a.visited()));
+    final t = done.first;
+    return ReviewAccess(trip: t, visited: t.visited(), places: t.places());
+  }
+
+  /// Tulis atau ubah ulasan milik akun ini (satu ulasan per itinerary).
+  void saveReview(Itinerary it, int stars, String text) {
+    final access = reviewAccess(it);
+    if (!access.allowed) return;
+    final old = myReview(it);
+    final r = Review(
+      uid: me.id,
+      name: me.name,
+      tint: me.tint,
+      stars: stars.clamp(1, 5),
+      text: text.trim(),
+      date: monthYear(access.trip!.start ?? today),
+      verified: access.verified,
+      createdAt: DateTime.now(),
+    );
+    _userReviews.putIfAbsent(it.id, () => [])
+      ..removeWhere((x) => x.uid == me.id)
+      ..insert(0, r);
+    _applyRatingChange(it, add: r.stars, remove: old?.stars, countDelta: old == null ? 1 : 0);
+    onReviewSaved?.call(it, r, old);
+    notifyListeners();
+  }
+
+  void deleteReview(Itinerary it) {
+    final old = myReview(it);
+    if (old == null) return;
+    _userReviews[it.id]?.remove(old);
+    _applyRatingChange(it, remove: old.stars, countDelta: -1);
+    onReviewDeleted?.call(it, old);
+    notifyListeners();
+  }
+
+  /// Perbarui rata-rata di layar langsung; angka dari server menyusul lewat syncSocialStats.
+  void _applyRatingChange(Itinerary it, {int add = 0, int? remove, required int countDelta}) {
+    final n = it.reviews ?? 0;
+    final sum = (it.rating ?? 0) * n + add - (remove ?? 0);
+    final next = n + countDelta;
+    it.reviews = next;
+    it.rating = next <= 0 ? null : sum / next;
+  }
+
   List<Comment> commentsOf(Itinerary it) => comments[it.id] ?? const [];
 
   void addComment(Itinerary it, String text, {String? replyTo}) {
-    comments
-        .putIfAbsent(it.id, () => [])
-        .add(Comment(name: me.name, tint: me.tint, time: 'Baru saja', text: text.trim(), creator: it.creator == me, replyTo: replyTo));
+    final now = DateTime.now();
+    final c = Comment(
+      id: 'c${now.microsecondsSinceEpoch}_${me.id}',
+      uid: me.id,
+      name: me.name,
+      tint: me.tint,
+      time: 'Baru saja',
+      text: text.trim(),
+      creator: it.creator.id == me.id,
+      replyTo: replyTo,
+      createdAt: now,
+    );
+    comments.putIfAbsent(it.id, () => []).add(c);
+    onCommentAdded?.call(it, c);
+    notifyListeners();
+  }
+
+  bool isMine(Comment c) => c.uid != null && c.uid == me.id;
+
+  void deleteComment(Itinerary it, Comment c) {
+    if (!isMine(c)) return;
+    comments[it.id]?.remove(c);
+    onCommentDeleted?.call(it, c);
+    notifyListeners();
+  }
+
+  /// Komentar dari server untuk satu itinerary. Komentar contoh bawaan tetap di atas.
+  void applyComments(String itineraryId, List<Comment> list) {
+    comments[itineraryId] = [...?seed.comments[itineraryId], ...list];
     notifyListeners();
   }
 
@@ -243,6 +590,7 @@ class AppState extends ChangeNotifier {
       status: TxStatus.pending,
     );
     transactions.insert(0, tx);
+    onPaymentChanged?.call(tx);
     notifyListeners();
     return tx;
   }
@@ -250,12 +598,33 @@ class AppState extends ChangeNotifier {
   void completePayment(Transaction tx, {bool success = true}) {
     tx.status = success ? TxStatus.berhasil : TxStatus.gagal;
     if (success) purchased.add(tx.item.id);
+    onPaymentChanged?.call(tx);
     notifyListeners();
   }
 
-  int get revenue => mine.fold(0, (a, x) => a + x.price * salesOf(x));
-  int salesOf(Itinerary x) => x.id == 'samosirmotor' ? Seed.monthly.fold(0, (a, m) => a + m.$2) : (x.isPaid ? x.adopted : 0);
+  int get revenue => sales.fold(0, (a, t) => a + t.amount);
+  int salesOf(Itinerary x) => sales.where((t) => t.item.id == x.id).length;
+  int revenueOf(Itinerary x) => sales.where((t) => t.item.id == x.id).fold(0, (a, t) => a + t.amount);
+
+  /// Jumlah penjualan 5 bulan terakhir, bulan berjalan paling kanan.
+  List<(String, int)> get monthlySales => [
+    for (var back = 4; back >= 0; back--)
+      () {
+        final month = DateTime(today.year, today.month - back);
+        final n = sales.where((t) => t.date.year == month.year && t.date.month == month.month).length;
+        return (monthsShort[month.month - 1], n);
+      }(),
+  ];
   int get totalAdopt => mine.fold(0, (a, x) => a + x.adopted);
+  int get totalViews => mine.fold(0, (a, x) => a + x.views);
+  int get totalLikes => mine.fold(0, (a, x) => a + x.likes);
+  int get totalReviews => mine.fold(0, (a, x) => a + (x.reviews ?? 0));
+
+  /// Rata-rata semua ulasan untuk itinerary milik akun ini (berbobot jumlah ulasan). Null kalau belum ada ulasan.
+  double? get averageRating {
+    final n = totalReviews;
+    return n == 0 ? null : mine.fold<double>(0, (a, x) => a + (x.rating ?? 0) * (x.reviews ?? 0)) / n;
+  }
 
   // ---------------- trip ----------------
   late List<Trip> trips;
@@ -307,6 +676,7 @@ class AppState extends ChangeNotifier {
     );
     trips.insert(0, t);
     it.adopted++;
+    onAdopted?.call(it, !_remoteIds.contains(it.id));
     notifyListeners();
     return t;
   }
@@ -400,6 +770,8 @@ class AppState extends ChangeNotifier {
       ..isDraft = false
       ..publishedAt = DateTime.now();
     itineraries.insert(0, d);
+    _remoteIds.add(d.id);
+    onPublished?.call(d);
     notifyListeners();
   }
 
@@ -466,6 +838,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _netSub?.cancel();
+    _poll?.cancel();
     super.dispose();
   }
 }

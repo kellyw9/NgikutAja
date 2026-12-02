@@ -24,6 +24,7 @@ class _JournalPageState extends State<JournalPage> {
     final r = await showNgSheet<String>(
       context,
       title: 'Cerita perjalanan',
+      dispose: [c],
       builder: (ctx) => Gap(
         16,
         children: [
@@ -32,7 +33,6 @@ class _JournalPageState extends State<JournalPage> {
         ],
       ),
     );
-    c.dispose();
     if (r == null || !mounted) return;
     widget.trip.story = r;
     AppScope.read(context).touch();
@@ -46,6 +46,7 @@ class _JournalPageState extends State<JournalPage> {
       context,
       title: e == null ? 'Tulis catatan ${_dayLabel(day)}' : 'Tulis lanjutan',
       scroll: true,
+      dispose: [title, text],
       builder: (ctx) => Gap(
         16,
         children: [
@@ -56,8 +57,6 @@ class _JournalPageState extends State<JournalPage> {
       ),
     );
     final tt = title.text.trim(), tx = text.text.trim();
-    title.dispose();
-    text.dispose();
     if (r != true || tx.isEmpty || !mounted) return;
     if (e == null) {
       widget.trip.journal[day] = JournalEntry(title: tt.isEmpty ? _dayLabel(day) : tt, text: tx, photos: []);
