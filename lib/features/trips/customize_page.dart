@@ -34,36 +34,40 @@ class _CustomizePageState extends State<CustomizePage> {
     return date == null ? 'Hari ${d + 1}' : 'Hari ${d + 1}, ${weekdaysLong[date.weekday - 1]} ${date.day} ${monthsShort[date.month - 1]}';
   }
 
-  Future<void> _save() async {
-    if (saving) return;
+  /// Simpan jadwal. True kalau berhasil. Dipakai tombol "Simpan perubahan" dan "Simpan dan keluar".
+  /// Selama menyimpan, tekan ganda diabaikan dan halaman tidak bisa ditutup.
+  Future<bool> _save() async {
+    if (saving) return false;
     setState(() => saving = true);
     try {
       await AppScope.read(context).saveTripPlan(t, copyPlan(plan), [...titles]);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         saving = false;
         changes = 0;
       });
       showNgSnack(context, 'Perubahan tersimpan. Pengingat ikut diperbarui.', kind: SnackKind.success);
+      return true;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => saving = false);
       showNgSnack(context, 'Gagal menyimpan. Perubahanmu masih ada di layar.', kind: SnackKind.error, action: 'Coba lagi', onAction: _save);
+      return false;
     }
   }
 
-  Future<bool> _confirmLeave() async {
-    if (changes == 0) return true;
-    final r = await showNgDialog(
-      context,
-      title: 'Buang perubahan?',
-      body: 'Ada $changes perubahan yang belum disimpan.',
-      actions: const [
-        DialogAction('Lanjut mengedit', kind: BtnKind.primary, value: false),
-        DialogAction('Buang perubahan', kind: BtnKind.dangerText, value: true),
-      ],
-    );
-    return r == true;
+  /// Tutup / back / gesture saat ada perubahan. "Simpan dan keluar": dialog tertutup, loading tampil
+  /// di halaman ("Menyimpan..."), keluar hanya kalau simpan berhasil.
+  Future<void> _leave() async {
+    if (saving) return;
+    switch (await confirmLeave(context, changes: changes)) {
+      case LeaveChoice.save:
+        if (mounted && await _save() && mounted) Navigator.pop(context);
+      case LeaveChoice.discard:
+        if (mounted) Navigator.pop(context);
+      case LeaveChoice.keep:
+        break;
+    }
   }
 
   Future<void> _edit(int i) async {
@@ -395,10 +399,9 @@ class _CustomizePageState extends State<CustomizePage> {
     final conflicts = conflictsIn(stops);
     final bad = conflictIndexes(stops);
     return PopScope(
-      canPop: changes == 0,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        if (await _confirmLeave() && context.mounted) Navigator.pop(context);
+      canPop: changes == 0 && !saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
       },
       child: Scaffold(
         backgroundColor: AppColors.ground,
