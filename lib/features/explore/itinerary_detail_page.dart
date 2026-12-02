@@ -77,6 +77,21 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
   int day = 0;
   bool more = false;
 
+
+  @override
+  void initState() {
+    super.initState();
+    // Segarkan isi itinerary dari sumber data; kalau sudah dihapus, kembali ke halaman sebelumnya.
+    AppScope.read(context).refreshItinerary(widget.it).then((ada) {
+      if (!ada && mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Itinerary ini sudah tidak tersedia.')),
+        );
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
