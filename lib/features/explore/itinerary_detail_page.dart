@@ -77,12 +77,14 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
   int day = 0;
   bool more = false;
 
-
   @override
   void initState() {
     super.initState();
+    final app = AppScope.read(context);
+    // Hitung dilihat (untuk Creator dashboard) dan mulai muat komentar serta ulasan.
+    app.openItinerary(widget.it);
     // Segarkan isi itinerary dari sumber data; kalau sudah dihapus, kembali ke halaman sebelumnya.
-    AppScope.read(context).refreshItinerary(widget.it).then((ada) {
+    app.refreshItinerary(widget.it).then((ada) {
       if (!ada && mounted) {
         Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -90,13 +92,6 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
         );
       }
     });
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    // Hitung dilihat (untuk Creator dashboard) dan mulai muat komentar serta ulasan.
-    AppScope.read(context).openItinerary(widget.it);
   }
 
   @override
