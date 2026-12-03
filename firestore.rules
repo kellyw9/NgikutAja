@@ -1,0 +1,115 @@
+rules_version = '2';
+
+// Security rules NgikutAja. File ini MENGGANTIKAN semua rules di console Firebase,
+// jadi setiap koleksi yang dipakai aplikasi harus ada di sini.
+// Pasang: firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isUser(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Angka gabungan yang boleh diubah akun mana pun yang login (like, dilihat, adopsi, rating).
+    function counters() {
+      return ['adopted', 'likes', 'views', 'ratingSum', 'ratingCount'];
+    }
+
+    function onlyCountersChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(counters());
+    }
+
+    // ---------- Akun ----------
+    // Profil berisi email, jadi hanya pemiliknya yang boleh membaca.
+    match /users/{uid} {
+      allow read, write: if isUser(uid);
+
+      // Data pribadi: draft, trip hasil adopsi, like, dan wishlist.
+      match /drafts/{id} {
+        allow read, write: if isUser(uid);
+      }
+      match /trips/{id} {
+        allow read, write: if isUser(uid);
+      }
+      match /likes/{id} {
+        allow read, write: if isUser(uid);
+      }
+      match /wishlist/{id} {
+        allow read, write: if isUser(uid);
+      }
+
+      // Follow: jumlahnya dibaca akun lain (profil creator).
+      // users/{A}/following/{B} ditulis A; users/{B}/followers/{A} juga ditulis A, dalam satu batch.
+      match /following/{target} {
+        allow read: if signedIn();
+        allow write: if isUser(uid);
+      }
+      match /followers/{follower} {
+        allow read: if signedIn();
+        allow write: if isUser(follower);
+      }
+    }
+
+    // ---------- Itinerary ----------
+    match /itineraries/{id} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.creatorId == request.auth.uid;
+      // Creator boleh mengubah apa saja; akun lain hanya angka gabungan.
+      allow update: if signedIn()
+        && (resource.data.creatorId == request.auth.uid || onlyCountersChanged());
+      allow delete: if signedIn() && resource.data.creatorId == request.auth.uid;
+
+      // Format lama: jadwal di subkoleksi. Sekarang hanya dibaca.
+      match /stops/{stop} {
+        allow read: if true;
+      }
+    }
+
+    // Angka gabungan untuk itinerary contoh (tidak punya dokumen di 'itineraries').
+    match /sampleStats/{id} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(counters());
+      allow update: if signedIn() && onlyCountersChanged();
+    }
+
+    // ---------- Sosial ----------
+    match /comments/{id} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 1000;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Satu ulasan per akun per itinerary: id dokumen = {itineraryId}_{uid}.
+    match /reviews/{id} {
+      allow read: if true;
+      allow create, update: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.itineraryId + '_' + request.auth.uid
+        && request.resource.data.stars is int
+        && request.resource.data.stars >= 1
+        && request.resource.data.stars <= 5
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 500;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // ---------- Pembelian (simulasi) ----------
+    // Dibaca pembeli (riwayat) dan creator (dashboard penjualan).
+    match /purchases/{id} {
+      allow read: if signedIn()
+        && (resource.data.buyerId == request.auth.uid || resource.data.creatorId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.buyerId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.buyerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
+  }
+}

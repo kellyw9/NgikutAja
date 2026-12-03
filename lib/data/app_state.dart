@@ -43,6 +43,10 @@ class AppState extends ChangeNotifier {
     onboarded = _prefs?.getBool('onboarded') ?? false;
     loggedIn = _prefs?.getBool('loggedIn') ?? false;
     interests = (_prefs?.getStringList('interests') ?? ['Kuliner', 'Budaya']).toSet();
+    for (final key in settings.keys.toList()) {
+      final v = _prefs?.getBool('setting_$key');
+      if (v != null) settings[key] = v;
+    }
     final saved = _prefs?.getString('accounts');
     if (saved != null) {
       _accounts.addAll((jsonDecode(saved) as Map).cast<String, String>());
@@ -912,6 +916,7 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------- pengaturan ----------------
+  /// Pengaturan perangkat, tersimpan di HP (kunci `setting_<nama>`).
   final Map<String, bool> settings = {
     'remindEach': true,
     'remindDayBefore': true,
@@ -923,6 +928,7 @@ class AppState extends ChangeNotifier {
 
   void setSetting(String key, bool v) {
     settings[key] = v;
+    _prefs?.setBool('setting_$key', v);
     notifyListeners();
   }
 
