@@ -13,7 +13,7 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 | 3. Explore, Search & Detail | Feed dari Firestore, pencarian kota, filter, detail dan profil creator, segarkan detail itinerary | |
 | 4. Adopt & Customize | Adopsi, tanggal berangkat, ubah urutan, tambah, hapus, dan pindah tempat, peringatan jadwal padat (tersimpan di Firestore) | Modul `lib/features/adopt_customize/` belum dipakai aplikasi dan fiturnya dobel dengan yang sudah ada. Perlu keputusan tim |
 | 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline, check-in GPS radius 100 m, riwayat check-in, peta tempat | Halaman di `lib/travel_mode/` sudah dibawa ke desain aplikasi (lihat Integrasi 4 Desember). Perlu keputusan tim: folder lamanya dihapus atau disimpan |
-| 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator, security rules (sudah diuji di emulator) | Pasang rules di Firebase, uji dengan Firebase asli |
+| 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator, security rules (sudah diuji di emulator) | |
 
 ## Integrasi 4 Desember
 
@@ -35,7 +35,7 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 
 APK release dicoba di HP Samsung. Semua jalan: login email, peta dan tombol lokasi saya di Pilih titik, check-in terbuka di dekat titik dan tertutup saat jauh, riwayat check-in, navigasi, notifikasi pengingat, dan trip offline saat dibuka tanpa internet.
 
-Belum bisa dicoba: login Google. APK di-build di laptop yang SHA-1-nya belum terdaftar di Firebase, jadi Google menolak login dan aplikasi menampilkan "Login gagal atau dibatalkan". Pemegang proyek Firebase perlu menambahkan SHA-1 laptop itu, lalu `google-services.json` diganti dengan yang baru.
+Login Google sempat gagal karena SHA-1 laptop build belum terdaftar di Firebase. SHA-1 sudah ditambahkan dan `google-services.json` sudah diganti.
 
 ### Catatan izin
 
@@ -85,7 +85,7 @@ Dikerjakan di `feature/anggota6-social`, lalu digabung ke `testing-viter`.
 
 ### Security rules
 
-Rules untuk semua koleksi ada di [`firestore.rules`](firestore.rules), dan `firebase.json` sudah menunjuk ke file itu. File ini **menggantikan** rules yang sekarang ada di console Firebase. Pemegang proyek Firebase memasangnya dari folder `NgikutAja`:
+Rules untuk semua koleksi ada di [`firestore.rules`](firestore.rules), dan `firebase.json` sudah menunjuk ke file itu. Sudah dipasang di proyek `ngikutaja-f9341` pada 4 Desember. Kalau `firestore.rules` diubah lagi, pasang ulang dari folder `NgikutAja` (file ini menggantikan rules di console Firebase):
 
 ```
 firebase deploy --only firestore:rules --project ngikutaja-f9341
@@ -105,6 +105,4 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 ### Berikutnya
 
 - Keputusan tim soal modul `adopt_customize` dan mode tamu.
-- Tambah SHA-1 laptop build di Firebase, lalu coba login Google di APK.
 - Keputusan tim: folder `lib/travel_mode/` dihapus atau disimpan.
-- Pasang `firestore.rules`, lalu uji alur utama dengan Firebase asli.
