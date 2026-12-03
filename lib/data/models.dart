@@ -47,6 +47,8 @@ class Stop {
     this.note,
     this.desc,
     this.address,
+    this.lat,
+    this.lng,
   });
 
   String start;
@@ -59,11 +61,17 @@ class Stop {
   String? desc;
   String? address;
 
+  /// Titik lokasi untuk check-in GPS. Null untuk tempat yang belum dipilih di peta.
+  double? lat;
+  double? lng;
+  bool get hasPoint => lat != null && lng != null;
+
   int get startMin => toMinutes(start);
   int get endMin => toMinutes(end);
   int get duration => (endMin - startMin).clamp(0, 24 * 60);
 
-  Stop copy() => Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address);
+  Stop copy() =>
+      Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address, lat: lat, lng: lng);
 }
 
 List<List<Stop>> copyPlan(List<List<Stop>> plan) => [
