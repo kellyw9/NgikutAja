@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "54651297126-05dfofh3kee7ocp573ov0j5n7p2amo98.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.ngikutaja",
+            "certificate_hash": "9f9db0eb37e3e2cd4377460fe5ec4c5cb80838df"
+          }
+        },
+        {
           "client_id": "54651297126-7d2tjp63grq49o7sop288mjuqrhsumfc.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
