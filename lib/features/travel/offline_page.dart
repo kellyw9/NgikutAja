@@ -1,10 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../service/offline_trips.dart';
 
 /// 6.7 Pengelolaan Offline.
 class OfflinePage extends StatelessWidget {
   const OfflinePage({super.key});
+
+  /// Ukuran salinan di HP ini, kalau sudah tersimpan.
+  String _size(Trip t) {
+    final size = offlineSizeOf(t);
+    return size == null ? '' : ' ($size)';
+  }
 
   String _now() {
     final n = DateTime.now();
@@ -49,7 +56,7 @@ class OfflinePage extends StatelessWidget {
                             Text(t.title, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                             const SizedBox(height: 2),
                             Text(
-                              t.offline ? 'Tersimpan offline (${t.offlineSize} MB), sinkronisasi pukul ${t.syncedAt}' : 'Belum diunduh',
+                              t.offline ? 'Tersimpan offline${_size(t)}, sinkronisasi pukul ${t.syncedAt}' : 'Belum diunduh',
                               style: AppText.small.muted,
                             ),
                           ],
@@ -65,7 +72,6 @@ class OfflinePage extends StatelessWidget {
                           }
                           t
                             ..offline = v
-                            ..offlineSize = v ? 6 + t.places() : 0
                             ..syncedAt = v ? _now() : null;
                           app.touch();
                         },

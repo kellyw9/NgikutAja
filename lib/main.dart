@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'data/app_state.dart';
+import 'features/service/reminder_service.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -17,5 +18,8 @@ Future<void> main() async {
   } catch (_) {
     prefs = null; // hanya preferensi lokal (onboarding/minat) yang tidak tersimpan; login tetap lewat Firebase
   }
-  runApp(NgikutAjaApp(state: AppState(prefs)));
+  final state = AppState(prefs);
+  // Pengingat jadwal trip (Travel Mode) mengikuti trip dan pengaturan pengingat.
+  ReminderScheduler.start(state);
+  runApp(NgikutAjaApp(state: state));
 }

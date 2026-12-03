@@ -80,6 +80,15 @@ class NotificationService {
     }
   }
 
+  /// Ganti semua pengingat terjadwal dengan [items] (dipakai ReminderScheduler di aplikasi utama).
+  Future<void> replaceAll(List<({int id, DateTime when, String title, String body})> items) async {
+    if (!_ready) return;
+    await _plugin.cancelAll();
+    for (final r in items) {
+      await _schedule(id: r.id, when: r.when, title: r.title, body: r.body);
+    }
+  }
+
   Future<void> scheduleTest() async {
     if (!_ready) return;
     await _schedule(

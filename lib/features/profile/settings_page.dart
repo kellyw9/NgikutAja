@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, FirebaseAuthException;
 import '../service/auth_service.dart';
+import '../service/offline_trips.dart';
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import '../auth/login_page.dart';
@@ -12,6 +13,12 @@ import '../shell/home_shell.dart';
 import '../travel/offline_page.dart';
 
 /// 9.7 Pengaturan (+ konfirmasi logout).
+/// Total ukuran salinan offline di HP ini, misalnya " (1,2 MB)".
+String _offlineBytes(List<Trip> trips) {
+  final total = trips.fold(0, (a, t) => a + (OfflineTrips.bytes[t.id] ?? 0));
+  return total == 0 ? '' : ' (${sizeLabel(total)})';
+}
+
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -126,7 +133,7 @@ class SettingsPage extends StatelessWidget {
                   title: 'Kelola data offline',
                   sub: offline.isEmpty
                       ? 'Belum ada trip tersimpan'
-                      : '${offline.length} trip tersimpan (${offline.fold(0, (a, t) => a + t.offlineSize)} MB)',
+                      : '${offline.length} trip tersimpan${_offlineBytes(offline)}',
                   padH: 14,
                   onTap: () => push(context, const OfflinePage()),
                 ),

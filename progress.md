@@ -1,10 +1,39 @@
 # Progress NgikutAja
 
-Terakhir diperbarui: 30 November 2026
+Terakhir diperbarui: 4 Desember 2026
+
+Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah berisi `main`, `login-firebase`, `create-publish`), `explore-feed`, `itinerary-detail`, `search-filter`, `travelmode-offlinetrip` (berisi semua `travelmode-*`), dan `adopt-customize`. Hasilnya: `flutter analyze` tanpa error, 183 tes lolos.
+
+## Status per anggota
+
+| Anggota | Sudah jalan di aplikasi | Belum |
+|---|---|---|
+| 1. Autentikasi & Profil | Daftar, login email dan Google, reset password, logout, validasi input, profil dan minat liburan di Firestore | Putuskan apakah tamu boleh melihat Explore tanpa login (sekarang AuthWrapper langsung membuka Login) |
+| 2. Create & Publish | Itinerary per hari, detail tempat, draft, terbit gratis atau berbayar | Tempat belum punya titik koordinat, padahal dibutuhkan check-in GPS |
+| 3. Explore, Search & Detail | Feed dari Firestore, pencarian kota, filter, detail dan profil creator, segarkan detail itinerary | |
+| 4. Adopt & Customize | Adopsi, tanggal berangkat, ubah urutan, tambah, hapus, dan pindah tempat, peringatan jadwal padat (tersimpan di Firestore) | Modul `lib/features/adopt_customize/` belum dipakai aplikasi dan fiturnya dobel dengan yang sudah ada. Perlu keputusan tim |
+| 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline | Check-in GPS masih simulasi (menunggu koordinat tempat). Halaman `lib/travel_mode/` belum dipakai, layanan notifikasinya sudah |
+| 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator | Security rules Firebase, uji dengan Firebase asli |
+
+## Integrasi 4 Desember
+
+- **Pengingat jadwal (dari `travelmode-localnotif`).** `ReminderScheduler` menghitung pengingat dari trip yang belum selesai, lalu menjadwalkannya lewat `NotificationService` milik Travel Mode: H-1 pukul 19.00 dan beberapa menit sebelum tiap aktivitas yang belum di-check-in. Mengikuti saklar pengingat di Pengaturan dan di tiap trip. Izin notifikasi baru diminta saat ada trip yang perlu diingatkan.
+- **Simpan offline.** Trip yang ditandai "Simpan untuk offline" disalin ke HP (`offlineTrips_{uid}` di SharedPreferences). Kalau Firestore tidak bisa dihubungi dan cache-nya kosong, trip itu tetap muncul. Kalau server punya versi trip itu, versi server yang dipakai. Ukuran yang ditampilkan sekarang ukuran salinan sebenarnya, bukan angka perkiraan.
+- **Minat liburan** disimpan di `users/{uid}` field `interests`, jadi ikut saat login di HP lain.
+- **Segarkan detail itinerary (dari `itinerary-detail`)** sekarang mengambil data dari Firestore. Itinerary contoh tidak dicek ke server, rating tidak ditimpa, dan kalau gagal menghubungi server, itinerary tidak dianggap terhapus.
+- **Sinkronisasi akun** tidak lagi berjalan dua kali saat login dari halaman Login (halaman Login dan AuthWrapper sama-sama memanggilnya).
+
+### Belum dicek di HP sungguhan
+
+Pengingat dan simpan offline sudah lolos tes otomatis (`reminder_test.dart`, `offline_test.dart`), tapi notifikasi yang benar-benar muncul dan aplikasi yang dibuka tanpa sinyal belum dicoba di HP.
+
+### Catatan izin
+
+Izin kontak diminta setelah login (`home_shell.dart`), tapi belum ada fitur yang memakai kontak. Kalau izin ini syarat tugas, sebaiknya dikaitkan ke fitur yang jelas, misalnya undang anggota trip dari kontak. Izin tanpa kegunaan bisa ditolak Play Store.
 
 ## Anggota 6: Social, Marketplace & Integrasi
 
-Branch: `feature/anggota6-social`, dibuat dari `main` + `feature/create-publish` (Firebase dari tim).
+Dikerjakan di `feature/anggota6-social`, lalu digabung ke `testing-viter`.
 
 | Jobdesk | Status | Catatan |
 |---|---|---|
@@ -15,8 +44,8 @@ Branch: `feature/anggota6-social`, dibuat dari `main` + `feature/create-publish`
 | Rating dan review | Selesai | Tulis, ubah, dan hapus ulasan. Satu ulasan per akun per itinerary. Lihat aturan di bawah. |
 | Simulasi pembayaran | Sudah ada | Alur beli dengan QRIS (simulasi) lolos tes. |
 | Dashboard kreator | Selesai | Ditambah jumlah dilihat, disukai, dan rating rata-rata (sesuai README), plus keterangan saat belum ada penjualan. |
-| Integrasi antarmodul | Sebagian | Fitur sosial sudah tersambung ke login dan data Firebase tim. Branch `travelmode-*` dan `adopt-customize` belum diintegrasikan (proyek terpisah, menunggu keputusan tim). |
-| Pengujian alur utama | Selesai | 162 tes lolos (`flutter test`). |
+| Integrasi antarmodul | Sebagian | Semua branch digabung di `testing-viter`. Pengingat jadwal, simpan offline, minat liburan, dan segarkan detail sudah tersambung (lihat Integrasi 4 Desember). Modul `adopt_customize` belum dipakai. |
+| Pengujian alur utama | Selesai | 183 tes lolos (`flutter test`). |
 | Perbaikan bug | Selesai | Lihat daftar di bawah. |
 
 ### Aturan ulasan
@@ -42,6 +71,7 @@ Branch: `feature/anggota6-social`, dibuat dari `main` + `feature/create-publish`
 | `reviews/{itineraryId}_{uid}` | Ulasan: `itineraryId`, `uid`, `name`, `stars`, `text`, `date`, `verified`, `createdAt` |
 | `itineraries/{id}` | Ditambah field `likes`, `views`, `ratingSum`, `ratingCount` |
 | `sampleStats/{id}` | Sama, untuk itinerary contoh (ditambahkan di atas angka bawaan) |
+| `users/{uid}` | Ditambah field `interests` (minat liburan) |
 
 ### Perlu dicek oleh pemegang proyek Firebase
 
@@ -75,24 +105,6 @@ match /sampleStats/{id} {
 
 ### Berikutnya
 
-- Integrasi branch `travelmode-*` (shellyy032) dan `adopt-customize` (Riz Hum) setelah dibahas tim.
-- Cek dan pasang security rules di atas.
-
-## Status branch tim
-
-Diambil dari git pada 30 November 2026. Isi branch selain `feature/anggota6-social` tidak diubah.
-
-| Branch | Dasar | Commit | Terakhir |
-|---|---|---|---|
-| `main` | | | 15 Nov 2026 |
-| `feature/login-firebase` | main | 4 | Kelly Wong, 29 Nov 2026 |
-| `feature/create-publish` | main (+ login-firebase) | 7 | nepann, 29 Nov 2026 |
-| `feature/anggota6-social` | create-publish | belum di-commit | |
-| `feature/adopt-customize` | commit awal proyek | 1 | Riz Hum, 21 Nov 2026 |
-| `feature/explore-feed` | commit awal proyek | 0 | Riz Hum, 30 Okt 2026 |
-| `feature/travelmode-agenda` | commit README | 2 | shellyy032, 16 Nov 2026 |
-| `feature/travelmode-checkin` | commit README | 4 | shellyy032, 16 Nov 2026 |
-| `feature/travelmode-checkinhistory` | commit README | 5 | shellyy032, 22 Nov 2026 |
-| `feature/travelmode-localnotif` | commit README | 6 | shellyy032, 22 Nov 2026 |
-| `feature/travelmode-offlinetrip` | commit README | 7 | shellyy032, 23 Nov 2026 |
-| `feature/travelmode-stopdetail` | commit README | 3 | shellyy032, 16 Nov 2026 |
+- Keputusan tim soal modul `adopt_customize` dan mode tamu.
+- Titik koordinat tempat di editor itinerary, lalu check-in GPS sungguhan memakai `check_in_service.dart` Travel Mode.
+- Cek dan pasang security rules di atas, lalu uji alur utama dengan Firebase asli.
