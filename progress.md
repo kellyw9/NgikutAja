@@ -13,7 +13,7 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 | 3. Explore, Search & Detail | Feed dari Firestore, pencarian kota, filter, detail dan profil creator, segarkan detail itinerary | |
 | 4. Adopt & Customize | Adopsi, tanggal berangkat, ubah urutan, tambah, hapus, dan pindah tempat, peringatan jadwal padat (tersimpan di Firestore) | Modul `lib/features/adopt_customize/` belum dipakai aplikasi dan fiturnya dobel dengan yang sudah ada. Perlu keputusan tim |
 | 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline | Check-in GPS masih simulasi (menunggu koordinat tempat). Halaman `lib/travel_mode/` belum dipakai, layanan notifikasinya sudah |
-| 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator | Security rules Firebase, uji dengan Firebase asli |
+| 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator, security rules (sudah diuji di emulator) | Pasang rules di Firebase, uji dengan Firebase asli |
 
 ## Integrasi 4 Desember
 
@@ -22,6 +22,8 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 - **Minat liburan** disimpan di `users/{uid}` field `interests`, jadi ikut saat login di HP lain.
 - **Segarkan detail itinerary (dari `itinerary-detail`)** sekarang mengambil data dari Firestore. Itinerary contoh tidak dicek ke server, rating tidak ditimpa, dan kalau gagal menghubungi server, itinerary tidak dianggap terhapus.
 - **Sinkronisasi akun** tidak lagi berjalan dua kali saat login dari halaman Login (halaman Login dan AuthWrapper sama-sama memanggilnya).
+- **Pengaturan** (saklar pengingat, unduh otomatis, dan lainnya) sekarang tersimpan di HP, tidak kembali ke bawaan saat aplikasi dibuka ulang.
+- **Logout dan hapus akun.** Setelah logout, trip tidak lagi disimpan atas nama akun itu. Hapus akun juga menghapus salinan trip offline di HP.
 
 ### Belum dicek di HP sungguhan
 
@@ -73,38 +75,26 @@ Dikerjakan di `feature/anggota6-social`, lalu digabung ke `testing-viter`.
 | `sampleStats/{id}` | Sama, untuk itinerary contoh (ditambahkan di atas angka bawaan) |
 | `users/{uid}` | Ditambah field `interests` (minat liburan) |
 
-### Perlu dicek oleh pemegang proyek Firebase
+### Security rules
 
-Security rules ada di console Firebase dan belum saya lihat. Kalau rules sekarang tidak mengizinkan path di atas, simpan like, komentar, dan ulasan akan gagal, dan aplikasi menampilkan pesan "Gagal menyimpan ke server". Usulan rules berikut **belum diuji**:
+Rules untuk semua koleksi ada di [`firestore.rules`](firestore.rules), dan `firebase.json` sudah menunjuk ke file itu. File ini **menggantikan** rules yang sekarang ada di console Firebase. Pemegang proyek Firebase memasangnya dari folder `NgikutAja`:
 
 ```
-match /users/{uid}/likes/{itineraryId} {
-  allow read, write: if request.auth != null && request.auth.uid == uid;
-}
-match /comments/{id} {
-  allow read: if true;
-  allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
-  allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
-}
-match /reviews/{id} {
-  allow read: if true;
-  allow create, update: if request.auth != null
-    && request.resource.data.uid == request.auth.uid
-    && id == request.resource.data.itineraryId + '_' + request.auth.uid;
-  allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
-}
-// Angka gabungan: akun yang login hanya boleh mengubah field angka ini.
-match /sampleStats/{id} {
-  allow read: if true;
-  allow create, update: if request.auth != null
-    && request.resource.data.keys().hasOnly(['adopted', 'likes', 'views', 'ratingSum', 'ratingCount']);
-}
-// Untuk 'itineraries': tambahkan izin update oleh akun lain khusus field
-// likes, views, ratingSum, ratingCount (dan adopted yang sudah dipakai tim).
+firebase deploy --only firestore:rules --project ngikutaja-f9341
 ```
+
+Ringkasan aturannya:
+
+- Profil (`users/{uid}`, berisi email), draft, trip, like, dan wishlist hanya bisa dibaca dan ditulis pemiliknya.
+- Jumlah follower dan following bisa dibaca akun yang login. Dokumen follower hanya bisa ditulis oleh akun yang mengikuti.
+- Itinerary bisa dibaca siapa saja. Hanya creator yang boleh mengubah isinya; akun lain hanya boleh mengubah angka `adopted`, `likes`, `views`, `ratingSum`, dan `ratingCount`.
+- Komentar dan ulasan hanya bisa ditulis atas nama sendiri. Ulasan: bintang 1 sampai 5, teks paling banyak 500 karakter, satu per akun per itinerary.
+- Pembelian dibaca pembeli dan creator-nya. Setelah dibuat, hanya statusnya yang bisa diubah, dan hanya oleh pembeli.
+
+Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 50 dari 50 skenario sesuai harapan. Yang belum dibatasi: besar perubahan angka gabungan (misalnya `likes` bisa diubah lebih dari 1 sekaligus oleh akun yang login).
 
 ### Berikutnya
 
 - Keputusan tim soal modul `adopt_customize` dan mode tamu.
 - Titik koordinat tempat di editor itinerary, lalu check-in GPS sungguhan memakai `check_in_service.dart` Travel Mode.
-- Cek dan pasang security rules di atas, lalu uji alur utama dengan Firebase asli.
+- Pasang `firestore.rules`, lalu uji alur utama dengan Firebase asli.

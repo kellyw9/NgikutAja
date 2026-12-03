@@ -33,6 +33,17 @@ class OfflineTrips {
     }
   }
 
+  /// Hapus salinan milik [uid] dari HP (dipakai saat akun dihapus).
+  static Future<void> forget(String uid) async {
+    bytes.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_key(uid));
+    } catch (e) {
+      debugPrint('Gagal menghapus salinan offline: $e');
+    }
+  }
+
   static Future<void> write(SharedPreferences prefs, String uid, Map<String, Map<String, dynamic>> trips) async {
     bytes
       ..clear()

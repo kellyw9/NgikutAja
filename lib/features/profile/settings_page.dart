@@ -62,6 +62,8 @@ class SettingsPage extends StatelessWidget {
       // Urutan penting: dokumen Firestore dihapus dulu, selagi masih login.
       await UserService().deleteProfile(user.uid);
       await AuthService().deleteAccount();
+      // Trip yang disimpan offline di HP ini ikut dihapus.
+      await OfflineTrips.forget(user.uid);
     } catch (e) {
       if (!context.mounted) return;
       final msg = e is FirebaseAuthException ? authErrorMessage(e.code) : 'Gagal menghapus akun.';

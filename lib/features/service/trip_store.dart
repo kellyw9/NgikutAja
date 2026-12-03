@@ -87,7 +87,8 @@ class TripStore {
   }
 
   void _save() {
-    if (app.uid != uid) return;
+    // Setelah logout atau hapus akun, jangan menulis apa pun lagi atas nama akun ini.
+    if (app.uid != uid || !app.loggedIn) return;
     final now = <String, _Json>{
       for (final d in app.drafts) 'drafts/${d.id}': _draftTo(d),
       for (final t in app.trips) 'trips/${t.id}': _tripTo(t),

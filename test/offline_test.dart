@@ -92,4 +92,41 @@ void main() {
     expect(OfflineTrips.read(prefs, uid), isEmpty);
     expect(prefs.getString('offlineTrips_$uid'), isNull);
   });
+
+  test('setelah logout tidak ada lagi yang ditulis atas nama akun itu', () async {
+    final db = FakeFirebaseFirestore();
+    final app = account()..trips.add(trip('toba', offline: true));
+    await TripStore.start(app, uid, db: db);
+    await settle();
+    app.logout();
+    app.trips.single.title = 'Diubah setelah logout';
+    app.touch();
+    await settle();
+    final doc = await db.collection('users').doc(uid).collection('trips').doc('toba').get();
+    expect(doc.data()!['title'], 'Trip toba');
+  });
+
+  test('hapus akun menghapus salinan offline di HP', () async {
+    final app = account()..trips.add(trip('toba', offline: true));
+    await TripStore.start(app, uid, db: FakeFirebaseFirestore());
+    await settle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('offlineTrips_$uid'), isNotNull);
+    TripStore.stop();
+    await OfflineTrips.forget(uid);
+    expect(prefs.getString('offlineTrips_$uid'), isNull);
+    expect(OfflineTrips.bytes, isEmpty);
+  });
+
+  test('saklar Pengaturan tersimpan dan terbaca lagi saat aplikasi dibuka ulang', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final first = AppState(prefs, now: DateTime(2026, 11, 4), watchNetwork: false);
+    expect(first.settings['remindEach'], true);
+    first.setSetting('remindEach', false);
+    first.setSetting('social', true);
+    final reopened = AppState(prefs, now: DateTime(2026, 11, 4), watchNetwork: false);
+    expect(reopened.settings['remindEach'], false);
+    expect(reopened.settings['social'], true);
+    expect(reopened.settings['payments'], true);
+  });
 }
