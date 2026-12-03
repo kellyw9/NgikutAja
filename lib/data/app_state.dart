@@ -108,7 +108,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Disambungkan ke Firestore setelah login, supaya minat ikut pindah ke HP lain.
+  void Function(Set<String> picked)? onInterestsChanged;
+
   void setInterests(Set<String> picked) {
+    applyInterests(picked);
+    onInterestsChanged?.call(picked);
+  }
+
+  /// Minat dari profil di server: disimpan di HP tanpa dikirim balik.
+  void applyInterests(Set<String> picked) {
     interests = picked;
     _prefs?.setStringList('interests', picked.toList());
     notifyListeners();
@@ -140,17 +149,24 @@ class AppState extends ChangeNotifier {
 
   /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
   /// Dipanggil setelah login lewat Firebase berhasil.
-  void signInExternal({String? uid, String? name, String? handle, String? bio}) {
+  void signInExternal({String? uid, String? name, String? handle, String? bio, Set<String>? interests}) {
     if (uid != null && uid != _uid) _resetForUser(uid);
     if (name != null && name.trim().isNotEmpty) me.name = name.trim();
     if (handle != null && handle.isNotEmpty) me.handle = handle;
     if (bio != null) me.bio = bio;
+    if (interests != null && interests.isNotEmpty) {
+      this.interests = interests;
+      _prefs?.setStringList('interests', interests.toList());
+    }
     _setLoggedIn(true);
   }
 
   String? _uid;
   String? get uid => _uid;
   Future<void> Function()? onRefreshFeed;
+
+  /// Ambil satu itinerary dari server. Null kalau dokumennya sudah dihapus.
+  Future<Itinerary?> Function(String id)? onFetchItinerary;
 
   /// Tambahkan itinerary dari server yang belum ada di memori.
   void addPublished(String uid, List<Itinerary> list) {
@@ -382,21 +398,28 @@ class AppState extends ChangeNotifier {
   }
 
   /// Segarkan satu itinerary. False hanya kalau dokumennya benar-benar sudah tidak ada.
+  /// Sumber: Firebase tim (onFetchItinerary, dipasang DataService setelah login), lalu [repo].
   Future<bool> refreshItinerary(Itinerary it) async {
+    final fetch = onFetchItinerary;
     final r = repo;
-    if (r == null || it.id.startsWith('draft-')) return true;
+    if (it.id.startsWith('draft-') || (fetch == null && r == null)) return true;
+    // Itinerary contoh tidak ada di koleksi 'itineraries', jadi jangan dianggap sudah dihapus.
+    if (fetch != null && !isRemote(it)) return true;
     try {
-      final fresh = await r.fetchOne(it.id, _creatorFor).timeout(const Duration(seconds: 8));
-      if (fresh == null) return false;
+      final fresh = await (fetch != null ? fetch(it.id) : r!.fetchOne(it.id, _creatorFor)).timeout(const Duration(seconds: 8));
+      if (fresh == null) {
+        itineraries.remove(it);
+        notifyListeners();
+        return false;
+      }
+      // Rating dan jumlah ulasan tidak ditimpa: angkanya dihitung SocialService dari ratingSum/ratingCount.
       it
         ..title = fresh.title
         ..desc = fresh.desc
         ..days = fresh.days
         ..plan = fresh.plan
         ..dayTitles = fresh.dayTitles
-        ..price = fresh.price
-        ..rating = fresh.rating
-        ..reviews = fresh.reviews;
+        ..price = fresh.price;
       notifyListeners();
     } catch (_) {}
     return true;
@@ -735,7 +758,6 @@ class AppState extends ChangeNotifier {
       remindEach: remindEach,
       remindOffset: offset,
       offline: offline,
-      offlineSize: offline ? 6 + it.places : 0,
       syncedAt: offline ? fromMinutes(DateTime.now().hour * 60 + DateTime.now().minute) : null,
     );
     trips.insert(0, t);

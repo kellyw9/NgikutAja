@@ -2,10 +2,12 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs;
 import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
 import 'data_service.dart';
+import 'offline_trips.dart';
 import 'photo_codec.dart';
 
 typedef _Json = Map<String, dynamic>;
@@ -13,28 +15,56 @@ typedef _Json = Map<String, dynamic>;
 /// Simpan draft itinerary dan trip (hasil adopt) di users/{uid}/drafts dan users/{uid}/trips.
 /// Setiap AppState berubah, hanya dokumen yang isinya berbeda yang ditulis ulang.
 class TripStore {
-  TripStore._(this.app, this.uid);
+  TripStore._(this.app, this.uid, this._db);
   final AppState app;
   final String uid;
+  final fs.FirebaseFirestore _db;
 
   /// Isi terakhir tiap dokumen, kunci "koleksi/id".
   final Map<String, String> _saved = {};
 
+  /// Salinan offline di HP (lihat offline_trips.dart). Null kalau penyimpanan lokal tidak tersedia.
+  SharedPreferences? _prefs;
+  String? _offlineSaved;
+
   static TripStore? _active;
   static VoidCallback? _listener;
 
-  fs.CollectionReference<_Json> _col(String name) => fs.FirebaseFirestore.instance.collection('users').doc(uid).collection(name);
+  fs.CollectionReference<_Json> _col(String name) => _db.collection('users').doc(uid).collection(name);
 
   /// Muat dari Firestore, lalu mulai menyimpan otomatis.
-  static Future<void> start(AppState app, String uid) async {
+  static Future<void> start(AppState app, String uid, {fs.FirebaseFirestore? db}) async {
     if (_listener != null) _active?.app.removeListener(_listener!);
-    final store = _active = TripStore._(app, uid);
+    final store = _active = TripStore._(app, uid, db ?? fs.FirebaseFirestore.instance);
+    try {
+      store._prefs = await SharedPreferences.getInstance();
+    } catch (e) {
+      debugPrint('Penyimpanan lokal tidak tersedia: $e');
+    }
+    final local = store._prefs == null ? const <String, _Json>{} : OfflineTrips.read(store._prefs!, uid);
     final drafts = await store._read('drafts', (id, m) => _draftFrom(id, m, app.me));
     final trips = await store._read('trips', (id, m) => _tripFrom(id, m, app));
+    // Trip yang disimpan offline tetap muncul walau Firestore tidak bisa dihubungi dan cache-nya kosong.
+    // Kalau server (atau cache Firestore) punya versinya, versi itu yang dipakai.
+    final known = trips.map((t) => t.id).toSet();
+    for (final e in local.entries.where((e) => !known.contains(e.key))) {
+      try {
+        trips.add(_tripFrom(e.key, e.value, app));
+      } catch (err) {
+        debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
+      }
+    }
     if (_active != store) return; // sudah ganti akun saat masih memuat
     app.applyStored(uid, drafts: drafts, trips: trips);
     app.addListener(_listener = store._save);
     store._save();
+  }
+
+  /// Berhenti menyimpan otomatis (dipakai tes).
+  static void stop() {
+    if (_listener != null) _active?.app.removeListener(_listener!);
+    _listener = null;
+    _active = null;
   }
 
   Future<List<T>> _read<T>(String name, T Function(String id, _Json m) parse) async {
@@ -68,6 +98,7 @@ class TripStore {
       _saved[e.key] = text;
       _write(e.key, _doc(e.key).set(e.value));
     }
+    _saveOffline(now);
     for (final key in _saved.keys.where((k) => !now.containsKey(k)).toList()) {
       _saved.remove(key);
       // Draft yang dipublish dihapus bersama proses publish, supaya tidak hilang kalau publish gagal.
@@ -75,6 +106,19 @@ class TripStore {
       if (key.startsWith('drafts/') && app.itineraries.any((x) => x.id == id)) continue;
       _write(key, _doc(key).delete());
     }
+  }
+
+  void _saveOffline(Map<String, _Json> now) {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final copy = {for (final t in app.trips.where((t) => t.offline)) t.id: now['trips/${t.id}']!};
+    final text = jsonEncode(_sorted(copy));
+    if (text == _offlineSaved) return;
+    _offlineSaved = text;
+    OfflineTrips.write(prefs, uid, copy).catchError((Object e) {
+      _offlineSaved = null;
+      debugPrint('Gagal menyimpan salinan offline: $e');
+    });
   }
 
   fs.DocumentReference<_Json> _doc(String key) {

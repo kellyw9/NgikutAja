@@ -15,9 +15,9 @@ typedef _Doc = fs.DocumentSnapshot<Map<String, dynamic>>;
 
 /// Baca dan tulis data per akun: itinerary, follow, wishlist, dan pembelian.
 class DataService {
-  DataService(this.uid);
+  DataService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
   final String uid;
-  final _db = fs.FirebaseFirestore.instance;
+  final fs.FirebaseFirestore _db;
 
   /// Pemantau angka adopsi. Hanya satu set yang aktif, milik akun yang sedang masuk.
   static final List<StreamSubscription<Object?>> _watchers = [];
@@ -32,6 +32,7 @@ class DataService {
     app.onPaymentChanged = (tx) => _run(savePayment(tx));
     app.onAdopted = (it, sample) => _run(addAdoption(it.id, sample));
     app.onRefreshFeed = () => refreshFeed(app);
+    app.onFetchItinerary = (id) => fetchItinerary(app, id);
   }
 
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan dicatat di console.
@@ -184,8 +185,23 @@ class DataService {
     return [for (final it in loaded) if (it != null) it];
   }
 
-  Future<List<Map<String, dynamic>>> _stops(fs.QueryDocumentSnapshot<Map<String, dynamic>> doc) async {
-    final plan = doc.data()['plan'] as List?;
+  /// Satu itinerary terbaru dari server, untuk halaman detail. Null kalau dokumennya sudah dihapus.
+  Future<Itinerary?> fetchItinerary(AppState app, String id) async {
+    final doc = await _db.collection('itineraries').doc(id).get();
+    if (!doc.exists) {
+      // Offline dan belum ada di cache: belum tentu dihapus.
+      if (doc.metadata.isFromCache) throw StateError('Itinerary $id belum bisa dicek (offline).');
+      return null;
+    }
+    final m = doc.data()!;
+    final creatorId = m['creatorId'] as String? ?? '';
+    final known = app.itineraries.where((x) => x.creator.id == creatorId).firstOrNull?.creator;
+    final creator = creatorId == uid ? app.me : known ?? await _creator(creatorId, m);
+    return _itinerary(doc, creator, await _stops(doc));
+  }
+
+  Future<List<Map<String, dynamic>>> _stops(_Doc doc) async {
+    final plan = doc.data()!['plan'] as List?;
     if (plan != null) {
       return [
         for (var d = 0; d < plan.length; d++)
