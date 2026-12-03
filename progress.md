@@ -31,9 +31,11 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
   - Navigasi: peta asli, posisi HP, dan jarak garis lurus kalau tempat punya titik. Google Maps dibuka ke titik itu, bukan ke nama tempat.
   - `CheckInService.radiusMeters` dan `NotificationService` dari folder itu tetap dipakai langsung.
 
-### Belum dicek di HP sungguhan
+### Uji di HP (4 Desember)
 
-Pengingat, simpan offline, dan check-in GPS sudah lolos tes otomatis (`reminder_test.dart`, `offline_test.dart`, `checkin_test.dart`, dengan posisi palsu untuk GPS), tapi notifikasi yang benar-benar muncul, aplikasi yang dibuka tanpa sinyal, peta, dan pembacaan GPS belum dicoba di HP.
+APK release dicoba di HP Samsung. Semua jalan: login email, peta dan tombol lokasi saya di Pilih titik, check-in terbuka di dekat titik dan tertutup saat jauh, riwayat check-in, navigasi, notifikasi pengingat, dan trip offline saat dibuka tanpa internet.
+
+Belum bisa dicoba: login Google. APK di-build di laptop yang SHA-1-nya belum terdaftar di Firebase, jadi Google menolak login dan aplikasi menampilkan "Login gagal atau dibatalkan". Pemegang proyek Firebase perlu menambahkan SHA-1 laptop itu, lalu `google-services.json` diganti dengan yang baru.
 
 ### Catatan izin
 
@@ -103,6 +105,6 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 ### Berikutnya
 
 - Keputusan tim soal modul `adopt_customize` dan mode tamu.
-- Coba APK di HP: pilih titik saat membuat itinerary, adopsi, lalu check-in, navigasi, dan riwayat di lokasi itu. Cek juga notifikasi pengingat dan buka aplikasi tanpa sinyal.
+- Tambah SHA-1 laptop build di Firebase, lalu coba login Google di APK.
 - Keputusan tim: folder `lib/travel_mode/` dihapus atau disimpan.
 - Pasang `firestore.rules`, lalu uji alur utama dengan Firebase asli.
