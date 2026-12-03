@@ -352,6 +352,8 @@ Map<String, dynamic> stopToMap(Stop s, [PhotoBudget? photos]) => {
   'note': s.note,
   'desc': s.desc,
   'address': s.address,
+  if (s.hasPoint) 'lat': s.lat,
+  if (s.hasPoint) 'lng': s.lng,
 };
 
 Stop stopFromMap(Map<String, dynamic> s) => Stop(
@@ -364,6 +366,8 @@ Stop stopFromMap(Map<String, dynamic> s) => Stop(
   note: s['note'] as String?,
   desc: s['desc'] as String?,
   address: s['address'] as String?,
+  lat: (s['lat'] as num?)?.toDouble(),
+  lng: (s['lng'] as num?)?.toDouble(),
 );
 
 /// Tanggal bisa berupa Timestamp (format sekarang) atau teks ISO (format lama).

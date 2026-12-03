@@ -9,10 +9,10 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 | Anggota | Sudah jalan di aplikasi | Belum |
 |---|---|---|
 | 1. Autentikasi & Profil | Daftar, login email dan Google, reset password, logout, validasi input, profil dan minat liburan di Firestore | Putuskan apakah tamu boleh melihat Explore tanpa login (sekarang AuthWrapper langsung membuka Login) |
-| 2. Create & Publish | Itinerary per hari, detail tempat, draft, terbit gratis atau berbayar | Tempat belum punya titik koordinat, padahal dibutuhkan check-in GPS |
+| 2. Create & Publish | Itinerary per hari, detail tempat, draft, terbit gratis atau berbayar, titik tempat dipilih di peta | Itinerary contoh dan tempat lama belum punya titik, jadi check-in di sana masih manual |
 | 3. Explore, Search & Detail | Feed dari Firestore, pencarian kota, filter, detail dan profil creator, segarkan detail itinerary | |
 | 4. Adopt & Customize | Adopsi, tanggal berangkat, ubah urutan, tambah, hapus, dan pindah tempat, peringatan jadwal padat (tersimpan di Firestore) | Modul `lib/features/adopt_customize/` belum dipakai aplikasi dan fiturnya dobel dengan yang sudah ada. Perlu keputusan tim |
-| 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline | Check-in GPS masih simulasi (menunggu koordinat tempat). Halaman `lib/travel_mode/` belum dipakai, layanan notifikasinya sudah |
+| 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline, check-in GPS radius 100 m | Halaman `lib/travel_mode/` belum dipakai, layanan notifikasi dan radius check-in-nya sudah |
 | 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator, security rules (sudah diuji di emulator) | Pasang rules di Firebase, uji dengan Firebase asli |
 
 ## Integrasi 4 Desember
@@ -24,10 +24,11 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 - **Sinkronisasi akun** tidak lagi berjalan dua kali saat login dari halaman Login (halaman Login dan AuthWrapper sama-sama memanggilnya).
 - **Pengaturan** (saklar pengingat, unduh otomatis, dan lainnya) sekarang tersimpan di HP, tidak kembali ke bawaan saat aplikasi dibuka ulang.
 - **Logout dan hapus akun.** Setelah logout, trip tidak lagi disimpan atas nama akun itu. Hapus akun juga menghapus salinan trip offline di HP.
+- **Titik tempat dan check-in GPS.** Di form tempat, creator memilih titik di peta OpenStreetMap (ketuk peta atau pakai lokasi HP). Titik `lat` dan `lng` ikut tersimpan di draft, itinerary terbit, dan trip hasil adopsi. Saat check-in, posisi HP dibaca lewat `geolocator` dan check-in baru terbuka dalam radius 100 m (`CheckInService.radiusMeters` dari Travel Mode). Kalau lokasi HP mati atau izin ditolak, muncul petunjuk untuk menyalakannya. Tempat tanpa titik tetap bisa check-in manual.
 
 ### Belum dicek di HP sungguhan
 
-Pengingat dan simpan offline sudah lolos tes otomatis (`reminder_test.dart`, `offline_test.dart`), tapi notifikasi yang benar-benar muncul dan aplikasi yang dibuka tanpa sinyal belum dicoba di HP.
+Pengingat, simpan offline, dan check-in GPS sudah lolos tes otomatis (`reminder_test.dart`, `offline_test.dart`, `checkin_test.dart`, dengan posisi palsu untuk GPS), tapi notifikasi yang benar-benar muncul, aplikasi yang dibuka tanpa sinyal, peta, dan pembacaan GPS belum dicoba di HP.
 
 ### Catatan izin
 
@@ -46,8 +47,8 @@ Dikerjakan di `feature/anggota6-social`, lalu digabung ke `testing-viter`.
 | Rating dan review | Selesai | Tulis, ubah, dan hapus ulasan. Satu ulasan per akun per itinerary. Lihat aturan di bawah. |
 | Simulasi pembayaran | Sudah ada | Alur beli dengan QRIS (simulasi) lolos tes. |
 | Dashboard kreator | Selesai | Ditambah jumlah dilihat, disukai, dan rating rata-rata (sesuai README), plus keterangan saat belum ada penjualan. |
-| Integrasi antarmodul | Sebagian | Semua branch digabung di `testing-viter`. Pengingat jadwal, simpan offline, minat liburan, dan segarkan detail sudah tersambung (lihat Integrasi 4 Desember). Modul `adopt_customize` belum dipakai. |
-| Pengujian alur utama | Selesai | 183 tes lolos (`flutter test`). |
+| Integrasi antarmodul | Sebagian | Semua branch digabung di `testing-viter`. Pengingat jadwal, simpan offline, minat liburan, segarkan detail, dan check-in GPS sudah tersambung (lihat Integrasi 4 Desember). Modul `adopt_customize` belum dipakai. |
+| Pengujian alur utama | Selesai | 193 tes lolos (`flutter test`). |
 | Perbaikan bug | Selesai | Lihat daftar di bawah. |
 
 ### Aturan ulasan
@@ -96,5 +97,5 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 50
 ### Berikutnya
 
 - Keputusan tim soal modul `adopt_customize` dan mode tamu.
-- Titik koordinat tempat di editor itinerary, lalu check-in GPS sungguhan memakai `check_in_service.dart` Travel Mode.
+- Coba check-in GPS di HP: pilih titik saat membuat itinerary, adopsi, lalu check-in di lokasi itu.
 - Pasang `firestore.rules`, lalu uji alur utama dengan Firebase asli.
