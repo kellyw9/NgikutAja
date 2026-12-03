@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import '../../widgets/live_map.dart';
 import '../../widgets/ui.dart';
 import '../service/location_service.dart';
+import 'checkin_history_page.dart';
+
+/// Jarak untuk ditampilkan: "40 m" atau "1,2 km".
+String meterText(double m) => m < 1000 ? '${m.round()} m' : '${decimal(m / 1000)} km';
 
 /// 6.4 Check-in GPS. Posisi HP dibandingkan dengan titik tempat; check-in terbuka dalam radius 100 m.
 /// Tempat yang belum punya titik (itinerary lama atau contoh) tetap bisa di-check-in manual.
@@ -44,8 +48,6 @@ class _CheckinPageState extends State<CheckinPage> {
     if (f == null || f.status != LocStatus.ok || !st.hasPoint) return null;
     return distanceMeters(f.lat!, f.lng!, st.lat!, st.lng!);
   }
-
-  static String _meters(double m) => m < 1000 ? '${m.round()} m' : '${decimal(m / 1000)} km';
 
   void _checkIn(AppState app) {
     app.checkIn(widget.trip, widget.day, widget.i);
@@ -122,13 +124,13 @@ class _CheckinPageState extends State<CheckinPage> {
       LocStatus.ok when d! <= checkInRadius => NgBanner(
         kind: BannerKind.success,
         title: 'Kamu sudah di lokasi',
-        text: 'Posisimu ${_meters(d)} dari titik ${st.name}. Batas check-in ${checkInRadius.round()} m.',
+        text: 'Posisimu ${meterText(d)} dari titik ${st.name}. Batas check-in ${checkInRadius.round()} m.',
       ),
       LocStatus.ok => NgBanner(
         title: 'Masih jauh dari lokasi',
         text:
-            'Posisimu ${_meters(d!)} dari titik ${st.name}. Check-in terbuka saat kamu berada dalam ${checkInRadius.round()} m.'
-            '${(f.accuracy ?? 0) > 50 ? ' Sinyal GPS kurang teliti (sekitar ${_meters(f.accuracy!)}).' : ''}',
+            'Posisimu ${meterText(d!)} dari titik ${st.name}. Check-in terbuka saat kamu berada dalam ${checkInRadius.round()} m.'
+            '${(f.accuracy ?? 0) > 50 ? ' Sinyal GPS kurang teliti (sekitar ${meterText(f.accuracy!)}).' : ''}',
         action: 'Cek lagi',
         onAction: _locate,
       ),
@@ -181,7 +183,12 @@ class _CheckinPageState extends State<CheckinPage> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Riwayat check-in hari ini', style: AppText.h2),
+                  SectionHead(
+                    'Riwayat check-in hari ini',
+                    padded: false,
+                    action: 'Semua hari',
+                    onAction: () => push(context, CheckinHistoryPage(trip: t)),
+                  ),
                   const SizedBox(height: 8),
                   if (history.isEmpty)
                     Text('Belum ada check-in hari ini.', style: AppText.body.muted)

@@ -154,6 +154,19 @@ void main() {
       expect((await db.doc('reviews/jogja_$uid').get()).exists, isFalse);
     });
 
+    test('ulasan menyimpan trip penulis untuk dicek security rules', () async {
+      final db = FakeFirebaseFirestore();
+      final app = dinda();
+      SocialService(uid, db: db).connect(app);
+      final it = app.itinerary('jogja');
+      final trip = app.reviewAccess(it).trip!;
+      app.saveReview(it, 5, 'Rutenya hemat dan gampang diikuti.');
+      await settle();
+      final saved = (await db.doc('reviews/jogja_$uid').get()).data()!;
+      expect(saved['tripId'], trip.id);
+      expect(trip.from!.id, 'jogja');
+    });
+
     test('membuka itinerary menambah dilihat dan memuat komentar serta ulasan', () async {
       final db = FakeFirebaseFirestore();
       final app = account(uid);

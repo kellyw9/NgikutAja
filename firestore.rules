@@ -23,6 +23,50 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(counters());
     }
 
+    // Selisih satu angka gabungan pada dokumen yang sedang ditulis (dokumen baru dianggap 0).
+    function delta(k) {
+      return request.resource.data.get(k, 0) - (resource == null ? 0 : resource.data.get(k, 0));
+    }
+
+    // Dokumen angka gabungan sebuah itinerary: 'itineraries' untuk yang diterbitkan pengguna,
+    // 'sampleStats' untuk itinerary contoh bawaan aplikasi.
+    function statsDoc(itId) {
+      return exists(/databases/$(database)/documents/itineraries/$(itId)) ? /databases/$(database)/documents/itineraries/$(itId) : /databases/$(database)/documents/sampleStats/$(itId);
+    }
+
+    function statBefore(itId, k) {
+      return exists(statsDoc(itId)) ? get(statsDoc(itId)).data.get(k, 0) : 0;
+    }
+
+    function statAfter(itId, k) {
+      return existsAfter(statsDoc(itId)) ? getAfter(statsDoc(itId)).data.get(k, 0) : 0;
+    }
+
+    function starsBefore(p) {
+      return exists(p) ? get(p).data.stars : 0;
+    }
+
+    function starsAfter(p) {
+      return existsAfter(p) ? getAfter(p).data.stars : 0;
+    }
+
+    // Angka gabungan hanya boleh berubah selangkah demi selangkah, dan like serta rating
+    // harus berubah bersama dokumen like atau ulasan akun itu (dalam satu batch atau transaksi).
+    function countersValid(itId) {
+      let like = /databases/$(database)/documents/users/$(request.auth.uid)/likes/$(itId);
+      let review = /databases/$(database)/documents/reviews/$(itId + '_' + request.auth.uid);
+      let hadReview = exists(review);
+      let hasReview = existsAfter(review);
+      return delta('views') in [0, 1]
+        && delta('adopted') in [0, 1]
+        && (delta('likes') == 0
+          || (delta('likes') == 1 && !exists(like) && existsAfter(like))
+          || (delta('likes') == -1 && exists(like) && !existsAfter(like)))
+        && ((delta('ratingSum') == 0 && delta('ratingCount') == 0)
+          || (delta('ratingCount') == (hasReview ? 1 : 0) - (hadReview ? 1 : 0)
+            && delta('ratingSum') == starsAfter(review) - starsBefore(review)));
+    }
+
     // ---------- Akun ----------
     // Profil berisi email, jadi hanya pemiliknya yang boleh membaca.
     match /users/{uid} {
@@ -35,8 +79,11 @@ service cloud.firestore {
       match /trips/{id} {
         allow read, write: if isUser(uid);
       }
+      // Like dan angka like itinerary berubah bersama dalam satu batch.
       match /likes/{id} {
-        allow read, write: if isUser(uid);
+        allow read: if isUser(uid);
+        allow create: if isUser(uid) && statAfter(id, 'likes') == statBefore(id, 'likes') + 1;
+        allow delete: if isUser(uid) && statAfter(id, 'likes') == statBefore(id, 'likes') - 1;
       }
       match /wishlist/{id} {
         allow read, write: if isUser(uid);
@@ -57,9 +104,17 @@ service cloud.firestore {
     // ---------- Itinerary ----------
     match /itineraries/{id} {
       allow read: if true;
-      allow create: if signedIn() && request.resource.data.creatorId == request.auth.uid;
-      // Creator boleh mengubah apa saja; akun lain hanya angka gabungan.
+      // Itinerary baru mulai dari angka gabungan 0.
+      allow create: if signedIn()
+        && request.resource.data.creatorId == request.auth.uid
+        && request.resource.data.get('likes', 0) == 0
+        && request.resource.data.get('adopted', 0) == 0
+        && request.resource.data.get('views', 0) == 0
+        && request.resource.data.get('ratingSum', 0) == 0
+        && request.resource.data.get('ratingCount', 0) == 0;
+      // Creator boleh mengubah isinya; akun lain hanya angka gabungan. Angka gabungan selalu dicek.
       allow update: if signedIn()
+        && countersValid(id)
         && (resource.data.creatorId == request.auth.uid || onlyCountersChanged());
       allow delete: if signedIn() && resource.data.creatorId == request.auth.uid;
 
@@ -72,8 +127,8 @@ service cloud.firestore {
     // Angka gabungan untuk itinerary contoh (tidak punya dokumen di 'itineraries').
     match /sampleStats/{id} {
       allow read: if true;
-      allow create: if signedIn() && request.resource.data.keys().hasOnly(counters());
-      allow update: if signedIn() && onlyCountersChanged();
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(counters()) && countersValid(id);
+      allow update: if signedIn() && onlyCountersChanged() && countersValid(id);
     }
 
     // ---------- Sosial ----------
@@ -88,6 +143,23 @@ service cloud.firestore {
     }
 
     // Satu ulasan per akun per itinerary: id dokumen = {itineraryId}_{uid}.
+    // Penulis harus punya trip dari itinerary itu yang sudah dimulai (field tripId),
+    // bukan creator-nya, dan rating gabungan harus ikut berubah dalam transaksi yang sama.
+    function reviewer(itId) {
+      let it = /databases/$(database)/documents/itineraries/$(itId);
+      return !exists(it) || get(it).data.creatorId != request.auth.uid;
+    }
+
+    function startedTrip(itId) {
+      let trip = /databases/$(database)/documents/users/$(request.auth.uid)/trips/$(request.resource.data.tripId);
+      return request.resource.data.tripId is string
+        && exists(trip)
+        && get(trip).data.fromId == itId
+        && get(trip).data.start is int
+        // Toleransi satu hari karena tanggal mulai disimpan sebagai tengah malam waktu HP.
+        && get(trip).data.start <= request.time.toMillis() + 86400000;
+    }
+
     match /reviews/{id} {
       allow read: if true;
       allow create, update: if signedIn()
@@ -97,8 +169,18 @@ service cloud.firestore {
         && request.resource.data.stars >= 1
         && request.resource.data.stars <= 5
         && request.resource.data.text is string
-        && request.resource.data.text.size() <= 500;
-      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+        && request.resource.data.text.size() <= 500
+        && reviewer(request.resource.data.itineraryId)
+        && startedTrip(request.resource.data.itineraryId)
+        && statAfter(request.resource.data.itineraryId, 'ratingCount')
+          == statBefore(request.resource.data.itineraryId, 'ratingCount') + (resource == null ? 1 : 0)
+        && statAfter(request.resource.data.itineraryId, 'ratingSum')
+          == statBefore(request.resource.data.itineraryId, 'ratingSum') + request.resource.data.stars
+            - (resource == null ? 0 : resource.data.stars);
+      allow delete: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && statAfter(resource.data.itineraryId, 'ratingCount') == statBefore(resource.data.itineraryId, 'ratingCount') - 1
+        && statAfter(resource.data.itineraryId, 'ratingSum') == statBefore(resource.data.itineraryId, 'ratingSum') - resource.data.stars;
     }
 
     // ---------- Pembelian (simulasi) ----------

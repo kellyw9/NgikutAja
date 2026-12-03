@@ -67,7 +67,7 @@ class _CustomizePageState extends State<CustomizePage> {
   }
 
   Future<void> _edit(int i) async {
-    final r = await push<StopEditResult>(context, EditStopPage(stop: plan[day][i].copy(), dayLabel: _dayLabel(day)), fullscreen: true);
+    final r = await push<StopEditResult>(context, EditStopPage(stop: plan[day][i].copy(), dayLabel: _dayLabel(day), city: t.city), fullscreen: true);
     if (r == null) return;
     _changed(() => r.deleted ? plan[day].removeAt(i) : plan[day][i] = r.stop!);
   }
@@ -76,7 +76,7 @@ class _CustomizePageState extends State<CustomizePage> {
     final last = plan[day].isEmpty ? null : plan[day].map((s) => s.endMin).reduce((a, b) => a > b ? a : b);
     final r = await push<StopEditResult>(
       context,
-      EditStopPage(dayLabel: _dayLabel(day), defaultStart: last == null ? '09.00' : fromMinutes(last + 15)),
+      EditStopPage(dayLabel: _dayLabel(day), defaultStart: last == null ? '09.00' : fromMinutes(last + 15), city: t.city),
       fullscreen: true,
     );
     if (r?.stop != null) _changed(() => plan[day].add(r!.stop!));

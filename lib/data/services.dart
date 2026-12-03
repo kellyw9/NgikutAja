@@ -41,12 +41,16 @@ Future<void> shareText(String text, {String? subject}) async {
   await SharePlus.instance.share(ShareParams(text: text, subject: subject));
 }
 
-/// Buka Google Maps (aplikasi atau browser) untuk mencari tempat atau rute.
-Future<bool> openMaps(String query, {bool directions = false}) {
-  final q = Uri.encodeComponent(query);
-  final url = directions ? 'https://www.google.com/maps/dir/?api=1&destination=$q' : 'https://www.google.com/maps/search/?api=1&query=$q';
-  return launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+/// Alamat Google Maps untuk mencari tempat atau rute. Kalau titik [lat]/[lng] ada, titik itu yang dipakai
+/// (lebih tepat daripada nama tempat).
+String mapsUrl(String query, {bool directions = false, double? lat, double? lng}) {
+  final q = lat != null && lng != null ? '$lat,$lng' : Uri.encodeComponent(query);
+  return directions ? 'https://www.google.com/maps/dir/?api=1&destination=$q' : 'https://www.google.com/maps/search/?api=1&query=$q';
 }
+
+/// Buka Google Maps (aplikasi atau browser) untuk mencari tempat atau rute.
+Future<bool> openMaps(String query, {bool directions = false, double? lat, double? lng}) =>
+    launchUrl(Uri.parse(mapsUrl(query, directions: directions, lat: lat, lng: lng)), mode: LaunchMode.externalApplication);
 
 /// Status koneksi perangkat. Dipakai untuk banner offline dan simpan ke server.
 ///

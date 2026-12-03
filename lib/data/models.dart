@@ -346,6 +346,7 @@ class Review {
     this.uid,
     this.verified = false,
     this.createdAt,
+    this.tripId,
   });
   final String name;
   final int tint;
@@ -361,6 +362,9 @@ class Review {
   /// Penulis sudah check-in di lebih dari separuh tempat itinerary ini.
   final bool verified;
   final DateTime? createdAt;
+
+  /// Trip penulis yang diadopsi dari itinerary ini. Dicek oleh security rules.
+  final String? tripId;
 }
 
 class Comment {
