@@ -601,6 +601,7 @@ class AppState extends ChangeNotifier {
       date: monthYear(access.trip!.start ?? today),
       verified: access.verified,
       createdAt: DateTime.now(),
+      tripId: access.trip!.id,
     );
     _userReviews.putIfAbsent(it.id, () => [])
       ..removeWhere((x) => x.uid == me.id)

@@ -6,8 +6,12 @@ import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/create/add_stop_page.dart';
 import 'package:ngikutaja/features/service/data_service.dart';
+import 'package:ngikutaja/data/services.dart';
 import 'package:ngikutaja/features/service/location_service.dart';
+import 'package:ngikutaja/features/travel/checkin_history_page.dart';
 import 'package:ngikutaja/features/travel/checkin_page.dart';
+import 'package:ngikutaja/features/travel/travel_mode_page.dart';
+import 'package:ngikutaja/features/trips/trip_forms.dart';
 import 'package:ngikutaja/widgets/basics.dart';
 import 'package:ngikutaja/widgets/feedback.dart';
 
@@ -48,7 +52,7 @@ Trip tripWith(Stop s) => Trip(
 Stop place({bool point = true}) =>
     Stop(start: '10.00', end: '11.00', name: 'Masjid Raya', cat: Category.budaya, lat: point ? lat : null, lng: point ? lng : null);
 
-Future<AppState> pumpCheckin(WidgetTester tester, Trip t) async {
+Future<AppState> pumpPage(WidgetTester tester, Trip t, Widget page) async {
   tester.view.physicalSize = const Size(390 * 3, 844 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -59,12 +63,14 @@ Future<AppState> pumpCheckin(WidgetTester tester, Trip t) async {
   await tester.pumpWidget(
     AppScope(
       state: app,
-      child: MaterialApp(theme: buildTheme(), home: CheckinPage(trip: t, day: 0, i: 0)),
+      child: MaterialApp(theme: buildTheme(), home: page),
     ),
   );
   await tester.pump();
   return app;
 }
+
+Future<AppState> pumpCheckin(WidgetTester tester, Trip t) => pumpPage(tester, t, CheckinPage(trip: t, day: 0, i: 0));
 
 NgButton button(WidgetTester tester, String label) => tester.widget<NgButton>(find.widgetWithText(NgButton, label));
 
@@ -182,6 +188,90 @@ void main() {
       await tester.tap(find.widgetWithText(NgButton, 'Pilih lokasi ini'));
       await tester.pumpAndSettle();
       expect(result, (address: 'Masjid Raya, Medan', lat: lat, lng: lng));
+    });
+  });
+  group('Riwayat, navigasi, dan peta tempat', () {
+    Trip twoDays() {
+      final t = tripWith(place());
+      t.plan.add([Stop(start: '09.00', end: '10.00', name: 'Istana Maimun', cat: Category.budaya)]);
+      t.checkins['0-0'] = '10.05';
+      t.checkins['1-0'] = '09.12';
+      return t;
+    }
+
+    testWidgets('riwayat check-in semua hari, dibuka dari halaman check-in', (tester) async {
+      locationSource = FakeLocation(const LocFix.ok(lat, lng));
+      final t = twoDays();
+      await pumpPage(tester, t, CheckinPage(trip: t, day: 1, i: 0));
+      await tester.tap(find.text('Semua hari'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 dari 2 tempat sudah di-check-in.'), findsOneWidget);
+      expect(find.text('Hari 1, Rabu 4 Nov'), findsOneWidget);
+      expect(find.text('Hari 2, Kamis 5 Nov'), findsOneWidget);
+      expect(find.text('Check-in pukul 09.12'), findsOneWidget);
+    });
+
+    testWidgets('riwayat kosong', (tester) async {
+      final t = tripWith(place());
+      await pumpPage(tester, t, CheckinHistoryPage(trip: t));
+      expect(find.text('Belum ada check-in'), findsOneWidget);
+    });
+
+    testWidgets('navigasi memakai titik tempat dan jarak dari posisi HP', (tester) async {
+      locationSource = FakeLocation(const LocFix.ok(lat + 0.00036, lng));
+      final t = tripWith(place());
+      await pumpPage(tester, t, NavigationPage(trip: t, day: 0, i: 0));
+      await tester.pump();
+      expect(find.text('Jarak garis lurus'), findsOneWidget);
+      expect(find.text('40 m'), findsOneWidget);
+    });
+
+    testWidgets('detail tempat menampilkan peta kalau ada titik', (tester) async {
+      final t = tripWith(place());
+      await pumpPage(tester, t, TravelStopPage(trip: t, day: 0, i: 0));
+      expect(find.text('Lokasi'), findsOneWidget);
+      final noPoint = tripWith(place(point: false));
+      await pumpPage(tester, noPoint, TravelStopPage(trip: noPoint, day: 0, i: 0));
+      expect(find.text('Lokasi'), findsNothing);
+    });
+
+    test('Google Maps memakai titik kalau ada, nama tempat kalau tidak', () {
+      expect(mapsUrl('Masjid Raya, Medan', directions: true, lat: lat, lng: lng), 'https://www.google.com/maps/dir/?api=1&destination=3.5952,98.6722');
+      expect(mapsUrl('Masjid Raya, Medan'), 'https://www.google.com/maps/search/?api=1&query=Masjid%20Raya%2C%20Medan');
+    });
+
+    testWidgets('form ubah trip: titik dipilih di peta ikut tersimpan', (tester) async {
+      locationSource = FakeLocation(const LocFix.ok(lat, lng));
+      final t = tripWith(place(point: false));
+      StopEditResult? result;
+      await pumpPage(
+        tester,
+        t,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await Navigator.push<StopEditResult>(
+              context,
+              MaterialPageRoute(builder: (_) => EditStopPage(stop: t.plan[0][0].copy(), dayLabel: 'Hari 1', city: 'Medan')),
+            ),
+            child: const Text('buka'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('buka'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tanpa titik, check-in di tempat ini tidak dicek GPS.'), findsOneWidget);
+      await tester.ensureVisible(find.text('Pilih titik di peta'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pilih titik di peta'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Pakai lokasi saya sekarang'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NgButton, 'Pilih lokasi ini'));
+      await tester.pumpAndSettle();
+      expect(find.text('Masjid Raya, Medan'), findsOneWidget);
+      await tester.tap(find.widgetWithText(NgButton, 'Simpan perubahan'));
+      await tester.pumpAndSettle();
+      expect((result!.stop!.lat, result!.stop!.lng, result!.stop!.address), (lat, lng, 'Masjid Raya, Medan'));
     });
   });
 }

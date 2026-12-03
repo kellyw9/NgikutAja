@@ -115,7 +115,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
                   icon: 'map',
                   expand: true,
                   onPressed: () {
-                    openMaps('${st.name}, ${st.address ?? t.region}');
+                    openMaps('${st.name}, ${st.address ?? t.region}', lat: st.lat, lng: st.lng);
                   },
                 ),
               ),

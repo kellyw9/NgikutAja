@@ -12,7 +12,7 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 | 2. Create & Publish | Itinerary per hari, detail tempat, draft, terbit gratis atau berbayar, titik tempat dipilih di peta | Itinerary contoh dan tempat lama belum punya titik, jadi check-in di sana masih manual |
 | 3. Explore, Search & Detail | Feed dari Firestore, pencarian kota, filter, detail dan profil creator, segarkan detail itinerary | |
 | 4. Adopt & Customize | Adopsi, tanggal berangkat, ubah urutan, tambah, hapus, dan pindah tempat, peringatan jadwal padat (tersimpan di Firestore) | Modul `lib/features/adopt_customize/` belum dipakai aplikasi dan fiturnya dobel dengan yang sudah ada. Perlu keputusan tim |
-| 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline, check-in GPS radius 100 m | Halaman `lib/travel_mode/` belum dipakai, layanan notifikasi dan radius check-in-nya sudah |
+| 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline, check-in GPS radius 100 m, riwayat check-in, peta tempat | Halaman di `lib/travel_mode/` sudah dibawa ke desain aplikasi (lihat Integrasi 4 Desember). Perlu keputusan tim: folder lamanya dihapus atau disimpan |
 | 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator, security rules (sudah diuji di emulator) | Pasang rules di Firebase, uji dengan Firebase asli |
 
 ## Integrasi 4 Desember
@@ -24,7 +24,12 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 - **Sinkronisasi akun** tidak lagi berjalan dua kali saat login dari halaman Login (halaman Login dan AuthWrapper sama-sama memanggilnya).
 - **Pengaturan** (saklar pengingat, unduh otomatis, dan lainnya) sekarang tersimpan di HP, tidak kembali ke bawaan saat aplikasi dibuka ulang.
 - **Logout dan hapus akun.** Setelah logout, trip tidak lagi disimpan atas nama akun itu. Hapus akun juga menghapus salinan trip offline di HP.
-- **Titik tempat dan check-in GPS.** Di form tempat, creator memilih titik di peta OpenStreetMap (ketuk peta atau pakai lokasi HP). Titik `lat` dan `lng` ikut tersimpan di draft, itinerary terbit, dan trip hasil adopsi. Saat check-in, posisi HP dibaca lewat `geolocator` dan check-in baru terbuka dalam radius 100 m (`CheckInService.radiusMeters` dari Travel Mode). Kalau lokasi HP mati atau izin ditolak, muncul petunjuk untuk menyalakannya. Tempat tanpa titik tetap bisa check-in manual.
+- **Titik tempat dan check-in GPS.** Di form tempat, creator memilih titik di peta OpenStreetMap (ketuk peta atau pakai lokasi HP). Titik `lat` dan `lng` ikut tersimpan di draft, itinerary terbit, dan trip hasil adopsi. Saat check-in, posisi HP dibaca lewat `geolocator` dan check-in baru terbuka dalam radius 100 m (`CheckInService.radiusMeters` dari Travel Mode). Kalau lokasi HP mati atau izin ditolak, muncul petunjuk untuk menyalakannya. Tempat tanpa titik tetap bisa check-in manual. Titik juga bisa dipilih di form tempat saat mengubah trip hasil adopsi.
+- **Halaman Travel Mode dari `travelmode-*`.** Halaman di `lib/travel_mode/` memakai model (`StopModel`) dan gaya (`TravelColors`) sendiri, jadi tidak dipasang langsung. Fiturnya dibawa ke halaman aplikasi:
+  - Riwayat check-in semua hari (`checkin_history_page.dart`), dibuka dari Travel Mode dan halaman check-in.
+  - Peta titik tempat di detail tempat saat perjalanan.
+  - Navigasi: peta asli, posisi HP, dan jarak garis lurus kalau tempat punya titik. Google Maps dibuka ke titik itu, bukan ke nama tempat.
+  - `CheckInService.radiusMeters` dan `NotificationService` dari folder itu tetap dipakai langsung.
 
 ### Belum dicek di HP sungguhan
 
@@ -48,7 +53,7 @@ Dikerjakan di `feature/anggota6-social`, lalu digabung ke `testing-viter`.
 | Simulasi pembayaran | Sudah ada | Alur beli dengan QRIS (simulasi) lolos tes. |
 | Dashboard kreator | Selesai | Ditambah jumlah dilihat, disukai, dan rating rata-rata (sesuai README), plus keterangan saat belum ada penjualan. |
 | Integrasi antarmodul | Sebagian | Semua branch digabung di `testing-viter`. Pengingat jadwal, simpan offline, minat liburan, segarkan detail, dan check-in GPS sudah tersambung (lihat Integrasi 4 Desember). Modul `adopt_customize` belum dipakai. |
-| Pengujian alur utama | Selesai | 193 tes lolos (`flutter test`). |
+| Pengujian alur utama | Selesai | 204 tes lolos (`flutter test`). |
 | Perbaikan bug | Selesai | Lihat daftar di bawah. |
 
 ### Aturan ulasan
@@ -57,7 +62,7 @@ Dikerjakan di `feature/anggota6-social`, lalu digabung ke `testing-viter`.
 - Creator tidak bisa mengulas itinerary miliknya sendiri.
 - Label **Terverifikasi** muncul kalau penulis sudah check-in di lebih dari separuh tempat (README: "sebagian besar tempat").
 - Tombol tulis ulasan ada di halaman Ulasan dan di Trip Recap.
-- Syarat di atas baru dicek di aplikasi, belum di server.
+- Syarat trip juga dicek oleh security rules: ulasan menyimpan `tripId`, dan server memeriksa trip itu milik penulis, berasal dari itinerary yang sama, dan sudah dimulai. Label Terverifikasi masih dihitung di aplikasi.
 
 ### Bug yang diperbaiki
 
@@ -89,13 +94,15 @@ Ringkasan aturannya:
 - Profil (`users/{uid}`, berisi email), draft, trip, like, dan wishlist hanya bisa dibaca dan ditulis pemiliknya.
 - Jumlah follower dan following bisa dibaca akun yang login. Dokumen follower hanya bisa ditulis oleh akun yang mengikuti.
 - Itinerary bisa dibaca siapa saja. Hanya creator yang boleh mengubah isinya; akun lain hanya boleh mengubah angka `adopted`, `likes`, `views`, `ratingSum`, dan `ratingCount`.
-- Komentar dan ulasan hanya bisa ditulis atas nama sendiri. Ulasan: bintang 1 sampai 5, teks paling banyak 500 karakter, satu per akun per itinerary.
+- Angka gabungan dicek untuk semua akun, termasuk creator: itinerary baru mulai dari 0, `views` dan `adopted` hanya naik 1 per tulis, `likes` hanya naik atau turun 1 bersamaan dengan dokumen like akun itu, dan rating hanya berubah bersamaan dengan ulasan akun itu (selisihnya harus sama dengan bintang ulasan).
+- Komentar dan ulasan hanya bisa ditulis atas nama sendiri. Ulasan: bintang 1 sampai 5, teks paling banyak 500 karakter, satu per akun per itinerary, bukan oleh creator-nya, dan harus dari trip yang sudah dimulai.
 - Pembelian dibaca pembeli dan creator-nya. Setelah dibuat, hanya statusnya yang bisa diubah, dan hanya oleh pembeli.
 
-Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 50 dari 50 skenario sesuai harapan. Yang belum dibatasi: besar perubahan angka gabungan (misalnya `likes` bisa diubah lebih dari 1 sekaligus oleh akun yang login).
+Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71 dari 71 skenario sesuai harapan, termasuk upaya curang seperti menambah like tanpa dokumen like, menambah lebih dari 1 sekaligus, dan mengulas tanpa trip. Yang belum bisa dibatasi: `views` dan `adopted` bisa ditambah 1 berulang kali oleh akun yang login, dan trip di `users/{uid}/trips` ditulis pemiliknya sendiri, jadi syarat trip hanya mencegah ulasan dari akun yang tidak pernah mengadopsi lewat aplikasi.
 
 ### Berikutnya
 
 - Keputusan tim soal modul `adopt_customize` dan mode tamu.
-- Coba check-in GPS di HP: pilih titik saat membuat itinerary, adopsi, lalu check-in di lokasi itu.
+- Coba APK di HP: pilih titik saat membuat itinerary, adopsi, lalu check-in, navigasi, dan riwayat di lokasi itu. Cek juga notifikasi pengingat dan buka aplikasi tanpa sinyal.
+- Keputusan tim: folder `lib/travel_mode/` dihapus atau disimpan.
 - Pasang `firestore.rules`, lalu uji alur utama dengan Firebase asli.

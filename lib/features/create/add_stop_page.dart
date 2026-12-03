@@ -249,32 +249,7 @@ class _AddStopPageState extends State<AddStopPage> {
                   ),
                 ],
               ),
-              NgCard(
-                padding: const EdgeInsets.all(12),
-                onTap: _pickPoint,
-                child: Row(
-                  children: [
-                    const IconTile('location_on', size: 40, iconSize: 22, fill: AppColors.tealPale),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Pilih titik di peta', style: AppText.bodyStrong),
-                          const SizedBox(height: 2),
-                          Text(
-                            lat == null ? (address == null ? 'Belum dipilih' : '$address (belum ada titik GPS)') : address ?? 'Titik sudah dipilih',
-                            style: AppText.small.muted,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const AppIcon('chevron_right', size: 20, color: AppColors.muted),
-                  ],
-                ),
-              ),
+              PlacePointCard(address: address, hasPoint: lat != null, onTap: _pickPoint),
               if (editing)
                 NgButton(
                   'Hapus stop',
@@ -311,6 +286,46 @@ class _AddStopPageState extends State<AddStopPage> {
 
 /// Hasil Pilih Titik di Peta.
 typedef PickedPoint = ({String address, double lat, double lng});
+
+/// Kartu "Pilih titik di peta" di form tempat (buat itinerary dan ubah trip).
+class PlacePointCard extends StatelessWidget {
+  const PlacePointCard({super.key, required this.address, required this.hasPoint, required this.onTap});
+  final String? address;
+  final bool hasPoint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => NgCard(
+    padding: const EdgeInsets.all(12),
+    onTap: onTap,
+    child: Row(
+      children: [
+        const IconTile('location_on', size: 40, iconSize: 22, fill: AppColors.tealPale),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Pilih titik di peta', style: AppText.bodyStrong),
+              const SizedBox(height: 2),
+              Text(
+                hasPoint ? address ?? 'Titik sudah dipilih' : (address == null ? 'Belum dipilih' : '$address (belum ada titik GPS)'),
+                style: AppText.small.muted,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (!hasPoint) ...[
+                const SizedBox(height: 2),
+                Text('Tanpa titik, check-in di tempat ini tidak dicek GPS.', style: AppText.small.muted),
+              ],
+            ],
+          ),
+        ),
+        const AppIcon('chevron_right', size: 20, color: AppColors.muted),
+      ],
+    ),
+  );
+}
 
 /// Pusat kota untuk tampilan awal peta (bukan titik check-in).
 const _cityCenters = {

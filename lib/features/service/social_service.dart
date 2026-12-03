@@ -142,6 +142,7 @@ class SocialService {
       'text': r.text,
       'date': r.date,
       'verified': r.verified,
+      'tripId': r.tripId,
       'createdAt': fs.FieldValue.serverTimestamp(),
     });
     tx.set(statsRef, {
