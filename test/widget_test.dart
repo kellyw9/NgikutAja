@@ -6,12 +6,10 @@ import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/trips/schedule_logic.dart';
 
 void main() {
-  testWidgets('Splash lalu onboarding untuk pengguna baru', (tester) async {
+  testWidgets('Pengguna baru langsung melihat onboarding', (tester) async {
+    // Aplikasi dibuka lewat AuthWrapper; onboarding tampil sebelum pengecekan login Firebase.
     final state = AppState(null, now: DateTime(2026, 11, 4), watchNetwork: false);
     await tester.pumpWidget(NgikutAjaApp(state: state));
-    expect(find.text('Liburan tinggal ngikut.'), findsOneWidget);
-
-    await tester.pump(const Duration(milliseconds: 1500));
     await tester.pumpAndSettle();
     expect(find.text('Rencana liburan dari orang yang sudah ke sana'), findsOneWidget);
   });

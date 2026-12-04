@@ -78,6 +78,23 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
   bool more = false;
 
   @override
+  void initState() {
+    super.initState();
+    final app = AppScope.read(context);
+    // Hitung dilihat (untuk Creator dashboard) dan mulai muat komentar serta ulasan.
+    app.openItinerary(widget.it);
+    // Segarkan isi itinerary dari sumber data; kalau sudah dihapus, kembali ke halaman sebelumnya.
+    app.refreshItinerary(widget.it).then((ada) {
+      if (!ada && mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Itinerary ini sudah tidak tersedia.')),
+        );
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final it = widget.it;
@@ -237,9 +254,22 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
 }
 
 /// 2.5 Preview Itinerary Berbayar: Hari 1 terbuka, hari lain terkunci.
-class PaidPreviewPage extends StatelessWidget {
+class PaidPreviewPage extends StatefulWidget {
   const PaidPreviewPage({super.key, required this.it});
   final Itinerary it;
+
+  @override
+  State<PaidPreviewPage> createState() => _PaidPreviewPageState();
+}
+
+class _PaidPreviewPageState extends State<PaidPreviewPage> {
+  Itinerary get it => widget.it;
+
+  @override
+  void initState() {
+    super.initState();
+    AppScope.read(context).openItinerary(it);
+  }
 
   void _locked(BuildContext context, int d) => showNgSnack(context, 'Hari ${d + 1} terbuka setelah itinerary dibeli.');
 

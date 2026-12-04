@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/live_map.dart';
 import '../../widgets/ui.dart';
+import '../service/location_service.dart';
 import '../trips/trip_forms.dart';
 
 export '../trips/trip_forms.dart' show StopEditResult;
@@ -26,6 +28,7 @@ class _AddStopPageState extends State<AddStopPage> {
   late String end = s?.end ?? fromMinutes(toMinutes(widget.defaultStart) + 60);
   late String? photo = s?.photo;
   late String? address = s?.address;
+  late double? lat = s?.lat, lng = s?.lng;
   bool tried = false;
 
   String? get timeErr => toMinutes(end) <= toMinutes(start) ? 'Jam selesai harus setelah jam mulai' : null;
@@ -41,13 +44,25 @@ class _AddStopPageState extends State<AddStopPage> {
       ..cost = parseRupiah(cost.text)
       ..note = note.text.trim().isEmpty ? null : note.text.trim()
       ..photo = photo
-      ..address = address;
+      ..address = address
+      ..lat = lat
+      ..lng = lng;
     Navigator.pop(context, StopEditResult(stop: out));
   }
 
   Future<void> _pickPoint() async {
-    final r = await push<String>(context, PickLocationPage(query: name.text.trim(), city: widget.city, photo: photo), fullscreen: true);
-    if (r != null) setState(() => address = r);
+    final r = await push<PickedPoint>(
+      context,
+      PickLocationPage(query: name.text.trim(), city: widget.city, photo: photo, lat: lat, lng: lng),
+      fullscreen: true,
+    );
+    if (r != null) {
+      setState(() {
+        address = r.address;
+        lat = r.lat;
+        lng = r.lng;
+      });
+    }
   }
 
   @override
@@ -234,27 +249,7 @@ class _AddStopPageState extends State<AddStopPage> {
                   ),
                 ],
               ),
-              NgCard(
-                padding: const EdgeInsets.all(12),
-                onTap: _pickPoint,
-                child: Row(
-                  children: [
-                    const IconTile('location_on', size: 40, iconSize: 22, fill: AppColors.tealPale),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Pilih titik di peta', style: AppText.bodyStrong),
-                          const SizedBox(height: 2),
-                          Text(address ?? 'Belum dipilih', style: AppText.small.muted, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        ],
-                      ),
-                    ),
-                    const AppIcon('chevron_right', size: 20, color: AppColors.muted),
-                  ],
-                ),
-              ),
+              PlacePointCard(address: address, hasPoint: lat != null, onTap: _pickPoint),
               if (editing)
                 NgButton(
                   'Hapus stop',
@@ -289,12 +284,67 @@ class _AddStopPageState extends State<AddStopPage> {
   }
 }
 
-/// Langkah 4: Pilih Titik di Peta. Peta masih gambar sementara: ketuk peta untuk memindah pin.
+/// Hasil Pilih Titik di Peta.
+typedef PickedPoint = ({String address, double lat, double lng});
+
+/// Kartu "Pilih titik di peta" di form tempat (buat itinerary dan ubah trip).
+class PlacePointCard extends StatelessWidget {
+  const PlacePointCard({super.key, required this.address, required this.hasPoint, required this.onTap});
+  final String? address;
+  final bool hasPoint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => NgCard(
+    padding: const EdgeInsets.all(12),
+    onTap: onTap,
+    child: Row(
+      children: [
+        const IconTile('location_on', size: 40, iconSize: 22, fill: AppColors.tealPale),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Pilih titik di peta', style: AppText.bodyStrong),
+              const SizedBox(height: 2),
+              Text(
+                hasPoint ? address ?? 'Titik sudah dipilih' : (address == null ? 'Belum dipilih' : '$address (belum ada titik GPS)'),
+                style: AppText.small.muted,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (!hasPoint) ...[
+                const SizedBox(height: 2),
+                Text('Tanpa titik, check-in di tempat ini tidak dicek GPS.', style: AppText.small.muted),
+              ],
+            ],
+          ),
+        ),
+        const AppIcon('chevron_right', size: 20, color: AppColors.muted),
+      ],
+    ),
+  );
+}
+
+/// Pusat kota untuk tampilan awal peta (bukan titik check-in).
+const _cityCenters = {
+  'Medan': LatLng(3.5952, 98.6722),
+  'Samosir': LatLng(2.6274, 98.7922),
+  'Yogyakarta': LatLng(-7.7956, 110.3695),
+  'Bandung': LatLng(-6.9175, 107.6191),
+  'Jakarta': LatLng(-6.2088, 106.8456),
+  'Denpasar': LatLng(-8.6705, 115.2126),
+};
+
+/// Langkah 4: Pilih Titik di Peta. Ketuk peta, atau pakai lokasi HP saat ini.
+/// Titik ini dipakai check-in GPS di Travel Mode. Alamat diisi dari nama tempat dan kota.
 class PickLocationPage extends StatefulWidget {
-  const PickLocationPage({super.key, required this.query, required this.city, this.photo});
+  const PickLocationPage({super.key, required this.query, required this.city, this.photo, this.lat, this.lng});
   final String query;
   final String city;
   final String? photo;
+  final double? lat, lng;
 
   @override
   State<PickLocationPage> createState() => _PickLocationPageState();
@@ -302,63 +352,66 @@ class PickLocationPage extends StatefulWidget {
 
 class _PickLocationPageState extends State<PickLocationPage> {
   late final q = TextEditingController(text: widget.query);
-  Offset pin = const Offset(.5, .45);
+  final map = MapController();
+  late LatLng? pin = widget.lat != null && widget.lng != null ? LatLng(widget.lat!, widget.lng!) : null;
+  bool locating = false;
+
+  LatLng get _start => pin ?? _cityCenters[widget.city] ?? const LatLng(-2.5, 118);
+  double get _zoom => pin != null ? 17 : (_cityCenters.containsKey(widget.city) ? 13 : 5);
+
+  Future<void> _useMyLocation() async {
+    setState(() => locating = true);
+    final fix = await locationSource.current();
+    if (!mounted) return;
+    setState(() => locating = false);
+    if (fix.status != LocStatus.ok) {
+      showNgSnack(
+        context,
+        switch (fix.status) {
+          LocStatus.serviceOff => 'Lokasi HP sedang mati. Nyalakan dulu, lalu coba lagi.',
+          LocStatus.denied || LocStatus.deniedForever => 'Izin lokasi ditolak. Ketuk peta untuk memilih titik.',
+          _ => 'Lokasi belum terbaca. Coba lagi di tempat terbuka.',
+        },
+        kind: SnackKind.error,
+        action: fix.status == LocStatus.deniedForever ? 'Pengaturan' : null,
+        onAction: fix.status == LocStatus.deniedForever ? locationSource.openAppSettings : null,
+      );
+      return;
+    }
+    final p = LatLng(fix.lat!, fix.lng!);
+    setState(() => pin = p);
+    map.move(p, 17);
+  }
 
   @override
   void dispose() {
     q.dispose();
+    map.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final online = AppScope.of(context).online;
     final label = q.text.trim().isEmpty ? 'Titik terpilih' : q.text.trim();
+    final p = pin;
     return Scaffold(
       backgroundColor: AppColors.mapLand,
       body: Stack(
         children: [
-          Positioned.fill(child: MapView(height: null, radius: 0, label: false, onTapPoint: (p) => setState(() => pin = p))),
           Positioned.fill(
-            child: LayoutBuilder(
-              builder: (context, c) {
-                final x = pin.dx * c.maxWidth, y = pin.dy * c.maxHeight;
-                return Stack(
-                  children: [
-                    Positioned(
-                      left: x - 80,
-                      top: y - 84,
-                      width: 160,
-                      child: IgnorePointer(
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(color: AppColors.ink, borderRadius: BorderRadius.circular(AppRadius.chip)),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: const BoxDecoration(color: AppColors.yellow, shape: BoxShape.circle),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(label, style: AppText.smallStrong.white, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: x - 24,
-                      top: y - 46,
-                      child: const IgnorePointer(child: AppIcon('location_on', size: 48, filled: true)),
-                    ),
-                  ],
-                );
-              },
+            child: LiveMap(center: _start, zoom: _zoom, target: p, controller: map, onTap: (x) => setState(() => pin = x)),
+          ),
+          Positioned(
+            right: kMargin,
+            bottom: 16,
+            child: Material(
+              color: AppColors.surface,
+              shape: const CircleBorder(),
+              elevation: 2,
+              child: locating
+                  ? const SizedBox.square(dimension: 48, child: Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2)))
+                  : IconBtn('my_location', label: 'Pakai lokasi saya sekarang', size: 48, onTap: _useMyLocation),
             ),
           ),
           Positioned(
@@ -419,6 +472,14 @@ class _PickLocationPageState extends State<PickLocationPage> {
                   decoration: BoxDecoration(color: AppColors.control, borderRadius: BorderRadius.circular(2)),
                 ),
                 const SizedBox(height: 14),
+                if (!online) ...[
+                  const NgBanner(
+                    kind: BannerKind.offline,
+                    title: 'Peta butuh internet',
+                    text: 'Kamu tetap bisa memakai lokasimu sekarang lewat tombol di kanan bawah peta.',
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 Row(
                   children: [
                     if (widget.photo != null) ...[Photo(widget.photo, width: 76, height: 76, radius: AppRadius.card), const SizedBox(width: 12)],
@@ -429,7 +490,9 @@ class _PickLocationPageState extends State<PickLocationPage> {
                           Text(label, style: AppText.h2),
                           const SizedBox(height: 4),
                           Text(
-                            'Ketuk peta untuk memindah pin. Peta masih gambar sementara, alamat diisi dari nama tempat dan kota.',
+                            p == null
+                                ? 'Ketuk peta di posisi tempat ini. Titiknya dipakai untuk check-in GPS saat trip berjalan.'
+                                : 'Titik ${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}. Ketuk peta untuk memindahkannya.',
                             style: AppText.small.muted,
                           ),
                         ],
@@ -442,9 +505,13 @@ class _PickLocationPageState extends State<PickLocationPage> {
                   'Pilih lokasi ini',
                   trailingIcon: 'arrow_forward',
                   expand: true,
-                  onPressed: () {
-                    Navigator.pop(context, widget.city.isEmpty ? label : '$label, ${widget.city}');
-                  },
+                  onPressed: p == null
+                      ? null
+                      : () => Navigator.pop<PickedPoint>(context, (
+                          address: widget.city.isEmpty ? label : '$label, ${widget.city}',
+                          lat: p.latitude,
+                          lng: p.longitude,
+                        )),
                 ),
               ],
             ),

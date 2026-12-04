@@ -1,0 +1,232 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart' as fs;
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/material.dart' show SnackBar, Text;
+
+import '../../core/format.dart';
+import '../../data/app_state.dart';
+import '../../data/models.dart';
+import 'data_service.dart' show syncMessengerKey, tintOf;
+
+/// Fitur sosial yang tersimpan di Firestore: like, jumlah dilihat, komentar, serta rating dan ulasan.
+///
+/// Struktur data:
+/// - users/{uid}/likes/{itineraryId}         itinerary yang disukai akun ini
+/// - comments/{commentId}                     komentar (field itineraryId)
+/// - reviews/{itineraryId}_{uid}              satu ulasan per akun per itinerary
+/// - itineraries/{id}  (itinerary pengguna)   angka gabungan: likes, views, ratingSum, ratingCount
+/// - sampleStats/{id}  (itinerary contoh)     angka tambahan di atas angka bawaan
+class SocialService {
+  SocialService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
+  final String uid;
+  final fs.FirebaseFirestore _db;
+
+  /// Pemantau angka gabungan. Hanya satu set aktif, milik akun yang sedang masuk.
+  static final List<StreamSubscription<Object?>> _statWatchers = [];
+
+  /// Pemantau komentar dan ulasan per itinerary yang pernah dibuka (dibatasi [_maxOpen]).
+  static final Map<String, List<StreamSubscription<Object?>>> _openWatchers = {};
+  static const _maxOpen = 5;
+
+  /// Hentikan semua pemantau (dipakai saat ganti akun dan di tes).
+  static void stopAll() {
+    for (final w in [..._statWatchers, ..._openWatchers.values.expand((x) => x)]) {
+      w.cancel();
+    }
+    _statWatchers.clear();
+    _openWatchers.clear();
+  }
+
+  fs.DocumentReference<Map<String, dynamic>> _stats(String itineraryId, bool remote) =>
+      _db.collection(remote ? 'itineraries' : 'sampleStats').doc(itineraryId);
+
+  /// Sambungkan aksi di aplikasi ke Firestore.
+  void connect(AppState app) {
+    stopAll();
+    app.onLikeChanged = (it, on) => _run(setLike(it.id, on, remote: app.isRemote(it)));
+    app.onCommentAdded = (it, c) => _run(addComment(it.id, c));
+    app.onCommentDeleted = (it, c) => _run(deleteComment(c));
+    app.onReviewSaved = (it, r, old) => _run(saveReview(it.id, r, old, remote: app.isRemote(it)));
+    app.onReviewDeleted = (it, old) => _run(deleteReview(it.id, old, remote: app.isRemote(it)));
+    app.onItineraryOpened = (it, countView) => open(app, it, countView: countView);
+  }
+
+  /// Muat like milik akun ini lalu pantau angka gabungan semua itinerary.
+  Future<void> load(AppState app) async {
+    try {
+      final snap = await _db.collection('users').doc(uid).collection('likes').get().timeout(const Duration(seconds: 15));
+      app.applyLiked(uid, snap.docs.map((d) => d.id).toSet());
+    } catch (e) {
+      _notify('Gagal memuat itinerary yang kamu sukai: $e');
+    }
+    watchStats(app);
+  }
+
+  /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
+  void _run(Future<void> job) {
+    job.catchError((Object e) => _notify('Gagal menyimpan ke server: $e'));
+  }
+
+  void _notify(String message) {
+    debugPrint(message);
+    syncMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 6)));
+  }
+
+  // ---------------- like ----------------
+  Future<void> setLike(String itineraryId, bool on, {required bool remote}) {
+    final batch = _db.batch();
+    final mine = _db.collection('users').doc(uid).collection('likes').doc(itineraryId);
+    if (on) {
+      batch.set(mine, {'createdAt': fs.FieldValue.serverTimestamp()});
+    } else {
+      batch.delete(mine);
+    }
+    batch.set(_stats(itineraryId, remote), {'likes': fs.FieldValue.increment(on ? 1 : -1)}, fs.SetOptions(merge: true));
+    return batch.commit();
+  }
+
+  // ---------------- dilihat, komentar, dan ulasan per itinerary ----------------
+  /// Hitung satu kali dilihat (kalau perlu), lalu pantau komentar dan ulasan itinerary ini.
+  void open(AppState app, Itinerary it, {required bool countView}) {
+    if (countView) {
+      _run(_stats(it.id, app.isRemote(it)).set({'views': fs.FieldValue.increment(1)}, fs.SetOptions(merge: true)));
+    }
+    if (_openWatchers.containsKey(it.id)) return;
+    if (_openWatchers.length >= _maxOpen) {
+      final oldest = _openWatchers.keys.first;
+      for (final w in _openWatchers.remove(oldest)!) {
+        w.cancel();
+      }
+    }
+    // Hanya filter itineraryId (tanpa orderBy) supaya tidak butuh indeks gabungan; diurutkan di HP.
+    _openWatchers[it.id] = [
+      _db
+          .collection('comments')
+          .where('itineraryId', isEqualTo: it.id)
+          .snapshots()
+          .listen((s) => app.applyComments(it.id, commentsFrom(s.docs)), onError: (Object e) => debugPrint('Gagal memuat komentar: $e')),
+      _db
+          .collection('reviews')
+          .where('itineraryId', isEqualTo: it.id)
+          .snapshots()
+          .listen((s) => app.applyReviews(it.id, reviewsFrom(s.docs)), onError: (Object e) => debugPrint('Gagal memuat ulasan: $e')),
+    ];
+  }
+
+  Future<void> addComment(String itineraryId, Comment c) => _db.collection('comments').doc(c.id).set({
+    'itineraryId': itineraryId,
+    'uid': uid,
+    'name': c.name,
+    'text': c.text,
+    'replyTo': c.replyTo,
+    'creator': c.creator,
+    'createdAt': fs.FieldValue.serverTimestamp(),
+  });
+
+  Future<void> deleteComment(Comment c) => _db.collection('comments').doc(c.id).delete();
+
+  /// Transaksi: bintang lama dan angka gabungan dibaca dari server, bukan dari memori HP,
+  /// supaya ratingSum/ratingCount tetap benar walau ulasan lama belum sempat dimuat.
+  Future<void> saveReview(String itineraryId, Review r, Review? old, {required bool remote}) => _db.runTransaction((tx) async {
+    final ref = _db.collection('reviews').doc('${itineraryId}_$uid');
+    final statsRef = _stats(itineraryId, remote);
+    final prev = await tx.get(ref);
+    final stats = (await tx.get(statsRef)).data();
+    final prevStars = prev.exists ? _int(prev.data()?['stars']) : null;
+    tx.set(ref, {
+      'itineraryId': itineraryId,
+      'uid': uid,
+      'name': r.name,
+      'stars': r.stars,
+      'text': r.text,
+      'date': r.date,
+      'verified': r.verified,
+      'tripId': r.tripId,
+      'createdAt': fs.FieldValue.serverTimestamp(),
+    });
+    tx.set(statsRef, {
+      'ratingSum': _int(stats?['ratingSum']) + r.stars - (prevStars ?? 0),
+      'ratingCount': _int(stats?['ratingCount']) + (prevStars == null ? 1 : 0),
+    }, fs.SetOptions(merge: true));
+  });
+
+  Future<void> deleteReview(String itineraryId, Review old, {required bool remote}) => _db.runTransaction((tx) async {
+    final ref = _db.collection('reviews').doc('${itineraryId}_$uid');
+    final statsRef = _stats(itineraryId, remote);
+    final prev = await tx.get(ref);
+    final stats = (await tx.get(statsRef)).data();
+    if (!prev.exists) return;
+    tx.delete(ref);
+    tx.set(statsRef, {
+      'ratingSum': _int(stats?['ratingSum']) - _int(prev.data()?['stars']),
+      'ratingCount': (_int(stats?['ratingCount']) - 1).clamp(0, 1 << 30),
+    }, fs.SetOptions(merge: true));
+  });
+
+  // ---------------- angka gabungan ----------------
+  /// Like, dilihat, dan rating ikut berubah langsung, termasuk dari akun lain.
+  void watchStats(AppState app) {
+    for (final w in _statWatchers) {
+      w.cancel();
+    }
+    _statWatchers.clear();
+    for (final remote in [true, false]) {
+      _statWatchers.add(
+        _db
+            .collection(remote ? 'itineraries' : 'sampleStats')
+            .snapshots()
+            .listen(
+              (s) => app.syncSocialStats({for (final d in s.docs) d.id: statsFrom(d.data())}, remote: remote),
+              onError: (Object e) => debugPrint('Gagal memantau angka sosial: $e'),
+            ),
+      );
+    }
+  }
+}
+
+DateTime? _time(Object? v) => v is fs.Timestamp ? v.toDate() : null;
+
+int _int(Object? v) => (v as num?)?.toInt() ?? 0;
+
+SocialStats statsFrom(Map<String, dynamic> m) =>
+    SocialStats(likes: _int(m['likes']), views: _int(m['views']), ratingSum: _int(m['ratingSum']), ratingCount: _int(m['ratingCount']));
+
+List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs, {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  final list = [
+    for (final d in docs)
+      () {
+        final m = d.data();
+        // createdAt bisa masih kosong sesaat setelah ditulis (jam server belum terisi).
+        final created = _time(m['createdAt']) ?? at;
+        final author = m['uid'] as String? ?? '';
+        return Comment(
+          id: d.id,
+          uid: author,
+          name: m['name'] as String? ?? 'Pengguna',
+          tint: tintOf(author),
+          time: timeAgo(created, at),
+          text: m['text'] as String? ?? '',
+          creator: m['creator'] == true,
+          replyTo: m['replyTo'] as String?,
+          createdAt: created,
+        );
+      }(),
+  ];
+  return list..sort((a, b) => a.createdAt!.compareTo(b.createdAt!));
+}
+
+List<Review> reviewsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs) => [
+  for (final d in docs)
+    Review(
+      uid: d.data()['uid'] as String?,
+      name: d.data()['name'] as String? ?? 'Pengguna',
+      tint: tintOf(d.data()['uid'] as String? ?? ''),
+      stars: _int(d.data()['stars']).clamp(1, 5),
+      date: d.data()['date'] as String? ?? '',
+      text: d.data()['text'] as String? ?? '',
+      verified: d.data()['verified'] == true,
+      createdAt: _time(d.data()['createdAt']),
+    ),
+];

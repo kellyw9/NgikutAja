@@ -47,6 +47,8 @@ class Stop {
     this.note,
     this.desc,
     this.address,
+    this.lat,
+    this.lng,
   });
 
   String start;
@@ -59,11 +61,17 @@ class Stop {
   String? desc;
   String? address;
 
+  /// Titik lokasi untuk check-in GPS. Null untuk tempat yang belum dipilih di peta.
+  double? lat;
+  double? lng;
+  bool get hasPoint => lat != null && lng != null;
+
   int get startMin => toMinutes(start);
   int get endMin => toMinutes(end);
   int get duration => (endMin - startMin).clamp(0, 24 * 60);
 
-  Stop copy() => Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address);
+  Stop copy() =>
+      Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address, lat: lat, lng: lng);
 }
 
 List<List<Stop>> copyPlan(List<List<Stop>> plan) => [
@@ -109,6 +117,9 @@ class Itinerary {
   int likes;
   double? rating;
   int? reviews;
+
+  /// Berapa kali halaman itinerary dibuka akun lain (untuk Creator dashboard).
+  int views = 0;
   List<String> tags;
   String desc;
   List<String> dayTitles;
@@ -326,22 +337,86 @@ class Trip {
 }
 
 class Review {
-  Review({required this.name, required this.tint, required this.stars, required this.date, required this.text});
+  Review({
+    required this.name,
+    required this.tint,
+    required this.stars,
+    required this.date,
+    required this.text,
+    this.uid,
+    this.verified = false,
+    this.createdAt,
+    this.tripId,
+  });
   final String name;
   final int tint;
   final int stars;
+
+  /// Bulan trip, misalnya "Okt 2026".
   final String date;
   final String text;
+
+  /// Akun penulis. Null untuk ulasan contoh bawaan.
+  final String? uid;
+
+  /// Penulis sudah check-in di lebih dari separuh tempat itinerary ini.
+  final bool verified;
+  final DateTime? createdAt;
+
+  /// Trip penulis yang diadopsi dari itinerary ini. Dicek oleh security rules.
+  final String? tripId;
 }
 
 class Comment {
-  Comment({required this.name, required this.tint, required this.time, required this.text, this.creator = false, this.replyTo});
+  Comment({
+    required this.name,
+    required this.tint,
+    required this.time,
+    required this.text,
+    this.creator = false,
+    this.replyTo,
+    this.id,
+    this.uid,
+    this.createdAt,
+  });
   final String name;
   final int tint;
   final String time;
   final String text;
   final bool creator;
   final String? replyTo;
+
+  /// Id dokumen dan akun penulis. Null untuk komentar contoh bawaan.
+  final String? id;
+  final String? uid;
+  final DateTime? createdAt;
+}
+
+/// Angka gabungan satu itinerary yang disimpan di server (like, dilihat, rating).
+class SocialStats {
+  const SocialStats({this.likes = 0, this.views = 0, this.ratingSum = 0, this.ratingCount = 0});
+  final int likes;
+  final int views;
+  final int ratingSum;
+  final int ratingCount;
+}
+
+/// Apakah akun ini boleh menulis ulasan untuk sebuah itinerary.
+class ReviewAccess {
+  const ReviewAccess({this.trip, this.reason, this.visited = 0, this.places = 0});
+
+  /// Trip yang diadopsi dari itinerary ini dan sudah dijalankan. Null = belum boleh menulis.
+  final Trip? trip;
+
+  /// Alasan belum boleh menulis ulasan (untuk ditampilkan).
+  final String? reason;
+  final int visited;
+  final int places;
+
+  bool get allowed => trip != null;
+
+  /// Label "Terverifikasi": sudah check-in di lebih dari separuh tempat (README: "sebagian besar tempat").
+  bool get verified => places > 0 && visited * 2 > places;
 }
 
 enum TxStatus {
@@ -400,7 +475,8 @@ class LocalTip {
 }
 
 class Person {
-  Person(this.name, this.handle, this.tint);
+  Person(this.name, this.handle, this.tint, [this.id = '']);
+  final String id; // uid akun
   final String name;
   final String handle;
   final int tint;

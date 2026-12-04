@@ -115,7 +115,18 @@ void showNgSnack(BuildContext context, String text, {SnackKind kind = SnackKind.
 }
 
 /// Bottom sheet: pegangan, judul kiri + tombol tutup, isi dengan jarak 16.
-Future<T?> showNgSheet<T>(BuildContext context, {String? title, String? sub, required WidgetBuilder builder, bool scroll = false}) {
+///
+/// [dispose]: controller milik isi sheet. Dibuang setelah sheet benar-benar hilang dari layar
+/// (animasi tutup selesai), bukan saat Future-nya selesai, supaya TextField tidak memakai
+/// controller yang sudah dibuang.
+Future<T?> showNgSheet<T>(
+  BuildContext context, {
+  String? title,
+  String? sub,
+  required WidgetBuilder builder,
+  bool scroll = false,
+  List<ChangeNotifier> dispose = const [],
+}) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -125,7 +136,8 @@ Future<T?> showNgSheet<T>(BuildContext context, {String? title, String? sub, req
     elevation: 0,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet))),
     builder: (ctx) {
-      final content = Padding(padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 8), child: builder(ctx));
+      final body = dispose.isEmpty ? builder(ctx) : _DisposeWith(controllers: dispose, child: builder(ctx));
+      final content = Padding(padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 8), child: body);
       return Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
         child: SafeArea(
@@ -179,6 +191,29 @@ Future<T?> showNgSheet<T>(BuildContext context, {String? title, String? sub, req
       );
     },
   );
+}
+
+/// Membuang [controllers] saat widget ini keluar dari pohon widget.
+class _DisposeWith extends StatefulWidget {
+  const _DisposeWith({required this.controllers, required this.child});
+  final List<ChangeNotifier> controllers;
+  final Widget child;
+
+  @override
+  State<_DisposeWith> createState() => _DisposeWithState();
+}
+
+class _DisposeWithState extends State<_DisposeWith> {
+  @override
+  void dispose() {
+    for (final c in widget.controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class DialogAction {
