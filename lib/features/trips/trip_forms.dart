@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../create/add_stop_page.dart' show PickLocationPage, PickedPoint, PlacePointCard;
 
 class StopEditResult {
   StopEditResult({this.stop, this.deleted = false});
@@ -25,9 +26,12 @@ Future<String?> pickTime(BuildContext context, String current) async {
 
 /// 5.5 Tambah / Edit aktivitas pada trip.
 class EditStopPage extends StatefulWidget {
-  const EditStopPage({super.key, this.stop, required this.dayLabel, this.defaultStart = '09.00'});
+  const EditStopPage({super.key, this.stop, required this.dayLabel, this.defaultStart = '09.00', this.city = ''});
   final Stop? stop;
   final String dayLabel;
+
+  /// Kota trip, untuk tampilan awal peta dan alamat.
+  final String city;
   final String defaultStart;
 
   @override
@@ -44,6 +48,8 @@ class _EditStopPageState extends State<EditStopPage> {
   late String start = s?.start ?? widget.defaultStart;
   late int duration = s?.duration ?? 60;
   late String? photo = s?.photo;
+  late String? address = s?.address;
+  late double? lat = s?.lat, lng = s?.lng;
   bool tried = false;
 
   String get end => fromMinutes(toMinutes(start) + duration);
@@ -59,8 +65,26 @@ class _EditStopPageState extends State<EditStopPage> {
       ..cost = parseRupiah(cost.text)
       ..desc = desc.text.trim().isEmpty ? null : desc.text.trim()
       ..note = note.text.trim().isEmpty ? null : note.text.trim()
-      ..photo = photo;
+      ..photo = photo
+      ..address = address
+      ..lat = lat
+      ..lng = lng;
     Navigator.pop(context, StopEditResult(stop: out));
+  }
+
+  Future<void> _pickPoint() async {
+    final r = await push<PickedPoint>(
+      context,
+      PickLocationPage(query: name.text.trim(), city: widget.city, photo: photo, lat: lat, lng: lng),
+      fullscreen: true,
+    );
+    if (r != null) {
+      setState(() {
+        address = r.address;
+        lat = r.lat;
+        lng = r.lng;
+      });
+    }
   }
 
   Future<void> _delete() async {
@@ -205,6 +229,7 @@ class _EditStopPageState extends State<EditStopPage> {
                   ),
                 ],
               ),
+              PlacePointCard(address: address, hasPoint: lat != null, onTap: _pickPoint),
               NgButton(editing ? 'Simpan perubahan' : 'Tambah aktivitas', expand: true, onPressed: _save),
               if (editing) NgButton('Hapus aktivitas', kind: BtnKind.dangerText, icon: 'delete', expand: true, onPressed: _delete),
             ],

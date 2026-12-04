@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/live_map.dart';
 import '../../widgets/ui.dart';
+import '../service/location_service.dart';
+import 'checkin_history_page.dart';
 import 'checkin_page.dart';
 import 'expenses_page.dart';
 import 'photo_pages.dart';
@@ -141,6 +144,18 @@ class TravelModePage extends StatelessWidget {
                       onTap: () => push(context, TravelStopPage(trip: t, day: day, i: i)),
                       extra: t.isChecked(day, i) ? Text('Check-in ${t.checkins['$day-$i']}', style: AppText.smallStrong.c(AppColors.positive)) : null,
                     ),
+                  const SizedBox(height: 16),
+                  BoxList(
+                    children: [
+                      ListRow(
+                        icon: 'history',
+                        title: 'Riwayat check-in',
+                        sub: '$done dari $total tempat di semua hari',
+                        padH: 14,
+                        onTap: () => push(context, CheckinHistoryPage(trip: t)),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -310,6 +325,7 @@ class TravelStopPage extends StatelessWidget {
                       ],
                     ),
                   ),
+                if (st.hasPoint) _PlaceMap(stop: st),
                 if (photos.isNotEmpty)
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,34 +374,123 @@ class TravelStopPage extends StatelessWidget {
   }
 }
 
-/// 6.3 Navigasi.
-class NavigationPage extends StatelessWidget {
+/// Peta kecil titik tempat (dari halaman detail stop Travel Mode). Saat offline cukup koordinatnya.
+class _PlaceMap extends StatelessWidget {
+  const _PlaceMap({required this.stop});
+  final Stop stop;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final p = LatLng(stop.lat!, stop.lng!);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Lokasi', style: AppText.h2),
+        const SizedBox(height: 8),
+        if (app.online)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.card),
+            child: SizedBox(height: 180, child: LiveMap(center: p, target: p)),
+          )
+        else
+          Text(
+            'Peta butuh internet. Titik ${stop.lat!.toStringAsFixed(5)}, ${stop.lng!.toStringAsFixed(5)}.',
+            style: AppText.small.muted,
+          ),
+      ],
+    );
+  }
+}
+
+/// 6.3 Navigasi. Kalau tempat punya titik, peta asli dan jarak dari posisi HP dipakai.
+class NavigationPage extends StatefulWidget {
   const NavigationPage({super.key, required this.trip, required this.day, required this.i});
   final Trip trip;
   final int day;
   final int i;
 
   @override
+  State<NavigationPage> createState() => _NavigationPageState();
+}
+
+class _NavigationPageState extends State<NavigationPage> {
+  LocFix? fix;
+
+  Stop get st => widget.trip.plan[widget.day][widget.i];
+
+  @override
+  void initState() {
+    super.initState();
+    if (st.hasPoint) {
+      locationSource.current().then((f) {
+        if (mounted) setState(() => fix = f);
+      });
+    }
+  }
+
+  LatLng? get _me {
+    final f = fix;
+    return f != null && f.status == LocStatus.ok ? LatLng(f.lat!, f.lng!) : null;
+  }
+
+  Widget _box(List<(String, String)> cells) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    decoration: BoxDecoration(color: AppColors.ground, borderRadius: BorderRadius.circular(AppRadius.card)),
+    child: IntrinsicHeight(
+      child: Row(
+        children: [
+          for (var k = 0; k < cells.length; k++) ...[
+            if (k > 0) Container(width: 1, color: AppColors.line),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(cells[k].$1, style: AppText.small.muted),
+                    const SizedBox(height: 2),
+                    Text(cells[k].$2, style: AppText.h2),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
-    final st = trip.plan[day][i];
+    final app = AppScope.of(context);
+    final trip = widget.trip;
+    final day = widget.day;
+    final i = widget.i;
     final info = travelInfo[st.name];
     final prev = i > 0 ? i - 1 : null;
+    final me = _me;
+    final live = st.hasPoint && app.online;
+    final target = st.hasPoint ? LatLng(st.lat!, st.lng!) : null;
+    final straight = me != null && target != null ? distanceMeters(me.latitude, me.longitude, target.latitude, target.longitude) : null;
     return Scaffold(
       backgroundColor: AppColors.mapLand,
       body: Stack(
         children: [
           Positioned.fill(
-            child: MapView(
-              height: null,
-              kind: MapKind.lake,
-              radius: 0,
-              pins: [
-                if (prev != null) MapPin(.8, .33, n: prev + 1, state: trip.isChecked(day, prev) ? MarkerState.done : MarkerState.todo),
-                MapPin(.55, .5, n: i + 1, state: MarkerState.next),
-              ],
-              me: const Offset(.72, .38),
-              label: false,
-            ),
+            child: live
+                ? LiveMap(center: target!, zoom: 15, target: target, me: me)
+                : MapView(
+                    height: null,
+                    kind: MapKind.lake,
+                    radius: 0,
+                    pins: [
+                      if (prev != null) MapPin(.8, .33, n: prev + 1, state: trip.isChecked(day, prev) ? MarkerState.done : MarkerState.todo),
+                      MapPin(.55, .5, n: i + 1, state: MarkerState.next),
+                    ],
+                    me: const Offset(.72, .38),
+                    label: false,
+                  ),
           ),
           Positioned(
             left: 0,
@@ -428,52 +533,24 @@ class NavigationPage extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (info != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: BoxDecoration(color: AppColors.ground, borderRadius: BorderRadius.circular(AppRadius.card)),
-                    child: IntrinsicHeight(
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Jarak', style: AppText.small.muted),
-                                  const SizedBox(height: 2),
-                                  Text(info.$1, style: AppText.h2),
-                                ],
-                              ),
-                            ),
-                          ),
-                          Container(width: 1, color: AppColors.line),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(info.$3, style: AppText.small.muted),
-                                  const SizedBox(height: 2),
-                                  Text('± ${info.$2}', style: AppText.h2),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
+                if (straight != null) ...[
+                  _box([('Jarak garis lurus', meterText(straight))]),
+                  Text('Rute dan waktu tempuh dibuka di Google Maps.', style: AppText.small.muted),
+                ] else if (info != null)
+                  _box([('Jarak', info.$1), (info.$3, '± ${info.$2}')])
                 else
-                  Text('Peta di atas masih gambar sementara. Rute dan jarak asli dibuka di Google Maps.', style: AppText.small.muted),
+                  Text(
+                    st.hasPoint
+                        ? 'Rute dan jarak tempuh dibuka di Google Maps.'
+                        : 'Peta di atas masih gambar sementara. Rute dan jarak asli dibuka di Google Maps.',
+                    style: AppText.small.muted,
+                  ),
                 NgButton(
                   'Buka Google Maps',
                   icon: 'map',
                   expand: true,
                   onPressed: () async {
-                    final ok = await openMaps('${st.name}, ${st.address ?? trip.region}', directions: true);
+                    final ok = await openMaps('${st.name}, ${st.address ?? trip.region}', directions: true, lat: st.lat, lng: st.lng);
                     if (!ok && context.mounted) showNgSnack(context, 'Google Maps tidak bisa dibuka.', kind: SnackKind.error);
                   },
                 ),

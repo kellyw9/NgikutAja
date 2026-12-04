@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:path_parsing/path_parsing.dart';
-
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
+import '../service/user_service.dart';
 import '../../widgets/ui.dart';
+import '../service/auth_service.dart';
 import '../shell/home_shell.dart';
 import 'register_page.dart';
 import 'reset_password_page.dart';
@@ -32,7 +34,36 @@ class _LoginPageState extends State<LoginPage> {
   String? emailErr;
   String? passErr;
 
-  Future<void> _submit() async {
+  // Login Google lewat Firebase (AuthService). Dibuat saat pertama dipakai, supaya halaman
+  // tetap bisa dirender tanpa Firebase (misalnya di tes tampilan).
+  late final _authService = AuthService();
+  bool googleLoading = false;
+
+  Future<void> _handleGoogleLogin() async {
+    if (googleLoading) return;
+    setState(() => googleLoading = true);
+    final user = await _authService.loginWithGoogle();
+    if (!mounted) return;
+    setState(() => googleLoading = false);
+
+    if (user == null) {
+      showNgSnack(context, 'Login gagal atau dibatalkan');
+      return;
+    }
+
+    final app = AppScope.read(context);
+    await syncAccount(app, user);
+    if (!mounted) return;
+    FocusScope.of(context).unfocus();
+    if (widget.popOnSuccess) {
+      Navigator.pop(context);
+      showNgSnack(context, 'Kamu sudah masuk sebagai ${app.me.name}.', kind: SnackKind.success);
+    } else {
+      resetTo(context, const HomeShell());
+    }
+  }
+
+   Future<void> _submit() async {
     setState(() {
       emailErr = validateEmail(email.text);
       passErr = pass.text.isEmpty ? 'Isi password dulu' : null;
@@ -40,12 +71,27 @@ class _LoginPageState extends State<LoginPage> {
     });
     if (emailErr != null || passErr != null) return;
     setState(() => loading = true);
-    final ok = await AppScope.read(context).login(email.text, pass.text);
+
+    var ok = false, bad = false;
+    try {
+      final user = await _authService.loginWithEmail(email.text, pass.text);
+      if (user != null && mounted) {
+        await syncAccount(AppScope.read(context), user);
+        ok = true;
+      }
+    } on FirebaseAuthException catch (e) {
+      const wrongCodes = {'invalid-credential', 'wrong-password', 'user-not-found'};
+      if (wrongCodes.contains(e.code)) {
+        bad = true;
+      } else if (mounted) {
+        showNgSnack(context, authErrorMessage(e.code), kind: SnackKind.error);
+      }
+    }
     if (!mounted) return;
     setState(() {
       loading = false;
-      wrong = !ok;
-      passErr = ok ? null : 'Password tidak cocok dengan email ini';
+      wrong = bad;
+      passErr = bad ? 'Password tidak cocok dengan email ini' : null;
     });
     if (ok) {
       FocusScope.of(context).unfocus();
@@ -144,8 +190,8 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                         const SizedBox(height: 24),
                         GoogleButton(
-                          label: 'Masuk dengan Google',
-                          onTap: () => showNgSnack(context, 'Masuk dengan Google belum tersedia. Pakai email dan password dulu.'),
+                          label: googleLoading ? 'Sedang masuk...' : 'Masuk dengan Google',
+                          onTap: _handleGoogleLogin,
                         ),
                         const Spacer(),
                         const SizedBox(height: 24),

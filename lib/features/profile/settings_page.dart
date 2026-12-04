@@ -2,13 +2,23 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, FirebaseAuthException;
+import '../service/auth_service.dart';
+import '../service/offline_trips.dart';
+import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import '../auth/login_page.dart';
+import '../auth/terms_page.dart';
 import '../shell/home_shell.dart';
 import '../travel/offline_page.dart';
 
 /// 9.7 Pengaturan (+ konfirmasi logout).
+/// Total ukuran salinan offline di HP ini, misalnya " (1,2 MB)".
+String _offlineBytes(List<Trip> trips) {
+  final total = trips.fold(0, (a, t) => a + (OfflineTrips.bytes[t.id] ?? 0));
+  return total == 0 ? '' : ' (${sizeLabel(total)})';
+}
+
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -24,10 +34,47 @@ class SettingsPage extends StatelessWidget {
       ],
     );
     if (r == true && context.mounted) {
+      await AuthService().logout();          
+      if (!context.mounted) return;
       AppScope.read(context).logout();
       shellTab.value = tabExplore;
       resetTo(context, const LoginPage());
     }
+  }
+
+  Future<void> _deleteAccount(BuildContext context) async {
+    final r = await showNgDialog(
+      context,
+      icon: 'delete',
+      title: 'Hapus akun?',
+      body: 'Profil dan akunmu dihapus permanen dan tidak bisa dikembalikan.',
+      actions: const [
+        DialogAction('Hapus akun', kind: BtnKind.danger, value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    if (r != true || !context.mounted) return;
+
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      // Urutan penting: dokumen Firestore dihapus dulu, selagi masih login.
+      await UserService().deleteProfile(user.uid);
+      await AuthService().deleteAccount();
+      // Trip yang disimpan offline di HP ini ikut dihapus.
+      await OfflineTrips.forget(user.uid);
+    } catch (e) {
+      if (!context.mounted) return;
+      final msg = e is FirebaseAuthException ? authErrorMessage(e.code) : 'Gagal menghapus akun.';
+      showNgSnack(context, msg, kind: SnackKind.error);
+      return;
+    }
+
+    if (!context.mounted) return;
+    AppScope.read(context).logout();
+    shellTab.value = tabExplore;
+    resetTo(context, const LoginPage());
   }
 
   @override
@@ -88,7 +135,7 @@ class SettingsPage extends StatelessWidget {
                   title: 'Kelola data offline',
                   sub: offline.isEmpty
                       ? 'Belum ada trip tersimpan'
-                      : '${offline.length} trip tersimpan (${offline.fold(0, (a, t) => a + t.offlineSize)} MB)',
+                      : '${offline.length} trip tersimpan${_offlineBytes(offline)}',
                   padH: 14,
                   onTap: () => push(context, const OfflinePage()),
                 ),
@@ -101,8 +148,10 @@ class SettingsPage extends StatelessWidget {
                   padH: 14,
                   onTap: () => push(context, const AboutPage()),
                 ),
+                ListRow(icon: 'info', title: 'Syarat & Ketentuan', padH: 14, onTap: () => push(context, const TermsPage())),
               ]),
               NgButton('Keluar dari akun', kind: BtnKind.dangerText, icon: 'logout', expand: true, onPressed: () => _logout(context)),
+              NgButton('Hapus akun', kind: BtnKind.dangerText, icon: 'delete', expand: true, onPressed: () => _deleteAccount(context)),
             ],
           ),
         ],

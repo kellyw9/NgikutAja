@@ -31,6 +31,7 @@ import 'package:ngikutaja/features/profile/settings_page.dart';
 import 'package:ngikutaja/features/profile/wishlist_page.dart';
 import 'package:ngikutaja/features/purchase/purchase_pages.dart';
 import 'package:ngikutaja/features/shell/home_shell.dart';
+import 'package:ngikutaja/features/travel/checkin_history_page.dart';
 import 'package:ngikutaja/features/travel/checkin_page.dart';
 import 'package:ngikutaja/features/travel/expenses_page.dart';
 import 'package:ngikutaja/features/travel/offline_page.dart';
@@ -74,6 +75,8 @@ final Map<String, PageFor> pages = {
   'navigation': (s) => NavigationPage(trip: s.trips[0], day: 0, i: 2),
   'checkin': (s) => CheckinPage(trip: s.trips[0], day: 0, i: 2),
   'checkin jauh': (s) => CheckinPage(trip: s.trips[0], day: 0, i: 3),
+  'riwayat check-in': (s) => CheckinHistoryPage(trip: s.trips[0]),
+  'riwayat check-in kosong': (s) => CheckinHistoryPage(trip: s.trips[2]),
   'permission': (s) => PermissionDeniedPage(place: 'Bukit Holbung', onOpenSettings: () {}),
   'expenses': (s) => ExpensesPage(trip: s.trips[0]),
   'add expense': (s) => AddExpensePage(trip: s.trips[0]),

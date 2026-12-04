@@ -12,21 +12,10 @@ class PeoplePage extends StatefulWidget {
 }
 
 class _PeoplePageState extends State<PeoplePage> {
-  // Yang saling mengikuti (dari data contoh) dan perubahan selama sesi ini.
-  final Set<String> following = {'@kevintbn', '@sarilubis', '@yohanapdd'};
-
-  @override
-  void initState() {
-    super.initState();
-    if (!widget.followers) {
-      following.addAll(AppScope.read(context).seed.followingPeople.map((p) => p.handle));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final list = widget.followers ? app.seed.followers : app.seed.followingPeople;
+    final list = widget.followers ? app.myFollowers : app.myFollowing;
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
@@ -63,10 +52,10 @@ class _PeoplePageState extends State<PeoplePage> {
               ),
             ),
           ],
-          if (list.length < (widget.followers ? app.me.followers : app.me.following))
+          if (list.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(kMargin, 16, kMargin, 0),
-              child: Text('Menampilkan ${list.length} akun dari data contoh.', style: AppText.small.muted),
+              padding: const EdgeInsets.all(kMargin),
+              child: Text(widget.followers ? 'Belum ada pengikut.' : 'Belum mengikuti siapa pun.', style: AppText.body.muted),
             ),
         ],
       ),
@@ -74,17 +63,17 @@ class _PeoplePageState extends State<PeoplePage> {
   }
 
   Widget _btn(AppState app, Person p) {
-    final on = following.contains(p.handle);
+    final on = app.following.contains(p.id);
     final label = on ? 'Mengikuti' : (widget.followers ? 'Ikuti balik' : 'Ikuti');
     return NgButton(
       label,
       kind: on ? BtnKind.ghost : BtnKind.secondary,
       size: BtnSize.md,
-      onPressed: () {
-        setState(() => on ? following.remove(p.handle) : following.add(p.handle));
-        app.me.following += on ? -1 : 1;
-        app.touch();
-      },
+      onPressed: () => app.toggleFollow(
+        // Pakai objek creator yang sudah dimuat supaya angka pengikutnya ikut berubah.
+        app.itineraries.where((x) => x.creator.id == p.id).firstOrNull?.creator ??
+            Creator(id: p.id, name: p.name, handle: p.handle, tint: p.tint, bio: '', followers: 0, following: 0),
+      ),
     );
   }
 }
