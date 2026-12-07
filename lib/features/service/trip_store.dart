@@ -68,7 +68,10 @@ class TripStore {
     final known = trips.map((t) => t.id).toSet();
     for (final e in local.entries.where((e) => !known.contains(e.key))) {
       try {
-        trips.add(_tripFrom(e.key, e.value, app));
+        // Format sekarang sama dengan dokumen trips/{id} (ada memberIds), jadi peran ikut pulih.
+        // Salinan format lama (field 'members' tanpa UID) hanya berisi trip milik akun ini.
+        final m = e.value;
+        trips.add(m.containsKey('memberIds') ? _tripFromDoc(e.key, m, app) : _tripFrom(e.key, m, app));
       } catch (err) {
         debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
       }
@@ -244,10 +247,14 @@ class TripStore {
   }
 
   /// Salinan offline di HP untuk trip yang ditandai "Simpan untuk offline" (semua peran, termasuk viewer).
+  /// Formatnya sama dengan dokumen trips/{id}: isi + data anggota + version, supaya trip bersama
+  /// yang dipulihkan dari salinan ini tetap punya pemilik dan peran yang benar.
   void _saveOffline() {
     final prefs = _prefs;
     if (prefs == null) return;
-    final copy = {for (final t in app.trips.where((t) => t.offline)) t.id: _tripContent(t)};
+    final copy = {
+      for (final t in app.trips.where((t) => t.offline)) t.id: {..._tripContent(t), ..._membership(t), 'version': t.version},
+    };
     final text = jsonEncode(_sorted(copy));
     if (text == _offlineSaved) return;
     _offlineSaved = text;

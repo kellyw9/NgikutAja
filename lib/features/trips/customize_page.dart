@@ -101,9 +101,31 @@ class _CustomizePageState extends State<CustomizePage> {
     }
   }
 
+  /// True jika hari [d] sudah punya check-in. Check-in disimpan per urutan aktivitas ("hari-urutan"),
+  /// jadi menggeser, memindahkan, atau menghapus aktivitas di hari itu akan memindahkan tanda check-in
+  /// ke tempat yang salah. Hari [d] di sini sama dengan hari di trip: hari hanya bisa dihapus kalau
+  /// hari itu dan sesudahnya belum punya check-in (lihat [_hasDataFrom]).
+  bool _hasCheckins(int d) => t.checkins.keys.any((k) => k.split('-').first == '$d');
+
+  /// Tampilkan alasan penolakan dan kembalikan true kalau hari [d] sudah punya check-in.
+  bool _blockedByCheckins(int d, String action) {
+    if (!_hasCheckins(d)) return false;
+    showNgDialog(
+      context,
+      icon: 'lock',
+      title: '$action belum bisa dilakukan',
+      body: 'Hari ${d + 1} sudah punya check-in, jadi urutan aktivitasnya tidak bisa diubah. '
+          'Menggeser, memindahkan, atau menghapus aktivitas akan membuat tanda check-in pindah ke tempat yang salah. '
+          'Jam dan isi aktivitas tetap bisa diubah lewat Edit.',
+      actions: const [DialogAction('Mengerti', kind: BtnKind.primary)],
+    );
+    return true;
+  }
+
   Future<void> _edit(int i) async {
     final r = await push<StopEditResult>(context, EditStopPage(stop: plan[day][i].copy(), dayLabel: _dayLabel(day), city: t.city), fullscreen: true);
-    if (r == null) return;
+    if (r == null || !mounted) return;
+    if (r.deleted && _blockedByCheckins(day, 'Hapus aktivitas')) return;
     _changed(() => r.deleted ? plan[day].removeAt(i) : plan[day][i] = r.stop!);
   }
 
@@ -120,6 +142,7 @@ class _CustomizePageState extends State<CustomizePage> {
   /// Drag and drop: jam aktivitas ikut urutan baru (lihat [reorderWithTimes]).
   void _reorder(int from, int to) {
     if (from == to) return;
+    if (_blockedByCheckins(day, 'Ubah urutan')) return;
     final r = reorderWithTimes(plan[day], from, to);
     if (r == null) {
       showNgSnack(context, 'Jadwal tidak muat, akan melewati pukul 23.59.', kind: SnackKind.error);
@@ -136,6 +159,7 @@ class _CustomizePageState extends State<CustomizePage> {
   }
 
   Future<void> _delete(int i) async {
+    if (_blockedByCheckins(day, 'Hapus aktivitas')) return;
     final st = plan[day][i];
     final r = await showNgDialog(
       context,
@@ -151,6 +175,8 @@ class _CustomizePageState extends State<CustomizePage> {
   }
 
   Future<void> _move(int i) async {
+    // Hari tujuan tidak dicek: aktivitas masuk di urutan terakhir, urutan yang sudah ada tidak bergeser.
+    if (_blockedByCheckins(day, 'Pindahkan aktivitas')) return;
     final st = plan[day][i];
     final target = await showNgSheet<int>(
       context,
@@ -412,6 +438,15 @@ class _CustomizePageState extends State<CustomizePage> {
                     size: BtnSize.md,
                     onPressed: () {
                       Navigator.pop(ctx);
+                      // Saran "Pindahkan ..." mengeluarkan aktivitas dari harinya: coba dulu di salinan.
+                      final trial = copyPlan(plan);
+                      s.apply(trial);
+                      for (var d = 0; d < plan.length; d++) {
+                        final same = d < trial.length &&
+                            trial[d].length == plan[d].length &&
+                            [for (var k = 0; k < plan[d].length; k++) trial[d][k].name == plan[d][k].name].every((x) => x);
+                        if (!same && _blockedByCheckins(d, 'Saran ini')) return;
+                      }
                       _changed(() => s.apply(plan));
                       showNgSnack(context, 'Saran diterapkan. Jangan lupa simpan.');
                     },

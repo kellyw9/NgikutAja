@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/service/trip_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Akun Firebase kosong dengan uid [uid].
 AppState account(String uid, {String name = 'Uji Trip', String handle = '@ujitrip'}) =>
@@ -259,6 +262,50 @@ void main() {
       await settle();
 
       expect((await db.doc('trips/t1').get()).exists, isTrue);
+    });
+  });
+
+  group('Salinan offline', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('trip bersama yang dipulihkan dari salinan offline tetap punya peran yang benar', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set({...sharedTrip('Liburan bareng'), 'offline': true});
+      final first = account(member);
+      await TripStore.start(first, member, db: db);
+      await settle();
+      TripStore.stop();
+
+      // Firestore tidak bisa dihubungi dan cache-nya kosong: hanya salinan di HP yang tersisa.
+      final empty = FakeFirebaseFirestore();
+      final again = account(member);
+      await TripStore.start(again, member, db: empty);
+      await settle();
+
+      final t = again.trips.single;
+      expect(t.title, 'Liburan bareng');
+      expect(t.ownerId, owner);
+      expect(t.version, 3);
+      expect(again.roleOf(t), MemberRole.viewer);
+      expect(again.isShared(t), isTrue);
+      expect(t.members.map((m) => m.uid), [owner, member]);
+      // Bukan dianggap owner: tidak ada yang ditulis atas nama anggota.
+      expect((await empty.collection('trips').get()).docs, isEmpty);
+    });
+
+    test('salinan offline format lama (members tanpa UID) tetap bisa dibaca', () async {
+      SharedPreferences.setMockInitialValues({
+        'offlineTrips_$owner': jsonEncode({
+          'toba': {...legacyTrip('Toba offline lama'), 'offline': true},
+        }),
+      });
+      final app = account(owner);
+      await TripStore.start(app, owner, db: FakeFirebaseFirestore());
+
+      final t = app.trips.single;
+      expect(t.title, 'Toba offline lama');
+      expect(t.offline, isTrue);
+      expect(app.roleOf(t), MemberRole.owner);
     });
   });
 }

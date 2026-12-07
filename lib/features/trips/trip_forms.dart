@@ -95,6 +95,9 @@ class _EditStopPageState extends State<EditStopPage> {
     duration,
     badEnd,
     photo,
+    address,
+    lat,
+    lng,
   );
 
   bool get _dirty => _snapshot() != _initial;
