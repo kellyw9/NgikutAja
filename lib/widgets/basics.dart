@@ -185,7 +185,7 @@ class TextLink extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(label, style: (style ?? AppText.bodyStrong).c(color)),
+              Flexible(child: Text(label, style: (style ?? AppText.bodyStrong).c(color))),
               if (icon != null) ...[const SizedBox(width: 4), AppIcon(icon!, size: 18, color: color)],
             ],
           ),
@@ -336,7 +336,7 @@ class DashedAction extends StatelessWidget {
           children: [
             AppIcon(icon, size: 20),
             const SizedBox(width: 8),
-            Text(label, style: AppText.bodyStrong),
+            Flexible(child: Text(label, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
         ),
       ),
@@ -410,27 +410,6 @@ class Pill extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Harga berbayar: label putih dengan ikon label harga.
-class PriceTag extends StatelessWidget {
-  const PriceTag(this.text, {super.key});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    height: 28,
-    padding: const EdgeInsets.only(left: 6, right: 10),
-    decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.tag)),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const AppIcon('sell', size: 16),
-        const SizedBox(width: 4),
-        Text(text, style: AppText.smallStrong),
-      ],
-    ),
-  );
 }
 
 /// Item metadata: ikon 16 + teks kecil.

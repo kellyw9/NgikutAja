@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../widgets/ui.dart';
 import '../explore/creator_profile_page.dart';
 import '../explore/itinerary_detail_page.dart';
+import '../friends/friends_pages.dart';
 import '../purchase/purchase_pages.dart';
 import 'dashboard_page.dart';
 import 'edit_profile_page.dart';
@@ -44,6 +45,14 @@ class ProfilePage extends StatelessWidget {
           child: BoxList(
             children: [
               ListRow(
+                icon: 'group',
+                title: 'Teman',
+                sub: app.requestsIn.isEmpty
+                    ? '${app.friends.length} teman'
+                    : '${app.friends.length} teman, ${app.requestsIn.length} permintaan baru',
+                onTap: () => push(context, FriendsPage(requests: app.requestsIn.isNotEmpty)),
+              ),
+              ListRow(
                 icon: 'bookmark',
                 title: 'Wishlist',
                 sub: '${app.wishlist.length} itinerary tersimpan',
@@ -52,13 +61,13 @@ class ProfilePage extends StatelessWidget {
               ListRow(
                 icon: 'bar_chart',
                 title: 'Creator dashboard',
-                sub: 'Pendapatan ${rp(app.revenue)} (simulasi)',
+                sub: '${thousands(app.totalAdopt)} adopsi dari ${app.mine.length} itinerary',
                 onTap: () => push(context, const DashboardPage()),
               ),
               ListRow(
-                icon: 'receipt_long',
-                title: 'Riwayat pembelian',
-                sub: '${app.transactions.length} transaksi',
+                icon: 'local_activity',
+                title: 'Pesanan saya',
+                sub: '${app.transactions.length} pesanan tiket',
                 onTap: () => push(context, const PurchaseHistoryPage()),
               ),
             ],

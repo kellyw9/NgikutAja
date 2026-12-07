@@ -121,29 +121,32 @@ class ExpensesPage extends StatelessWidget {
                     for (final e in list)
                       Tap(
                         onTap: () => _detail(context, e),
-                        child: SizedBox(
-                          height: 60,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            child: Row(
-                              children: [
-                                AppIcon(e.cat.icon, size: 22, color: AppColors.muted),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(e.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                      const SizedBox(height: 2),
-                                      Text('Dibayar ${e.by}, Hari ${e.day + 1} pukul ${e.time}', style: AppText.small.muted),
-                                    ],
-                                  ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AppIcon(e.cat.icon, size: 22, color: AppColors.muted),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    // Nominal sejajar judul; judul panjang membungkus, tidak dipotong.
+                                    Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(child: Text(e.name, style: AppText.bodyStrong)),
+                                        const SizedBox(width: 12),
+                                        Text(rp(e.amount), style: AppText.bodyStrong),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text('Dibayar ${e.by}, Hari ${e.day + 1} pukul ${e.time}', style: AppText.small.muted),
+                                  ],
                                 ),
-                                const SizedBox(width: 12),
-                                Text(rp(e.amount), style: AppText.bodyStrong),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -265,18 +268,14 @@ class _AddExpensePageState extends State<AddExpensePage> {
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: [
-                      for (final c in ExpenseCat.values) NgChip(c.label, icon: c.icon, selected: c == cat, onTap: () => setState(() => cat = c)),
-                    ],
+                    children: [for (final c in ExpenseCat.values) NgChip(c.label, icon: c.icon, selected: c == cat, onTap: () => setState(() => cat = c))],
                   ),
                 ],
               ),
               NgField(
                 label: 'Hari',
                 icon: 'event',
-                value: date == null
-                    ? 'Hari ${day + 1}'
-                    : 'Hari ${day + 1}, ${weekdaysLong[date.weekday - 1]} ${date.day} ${monthsShort[date.month - 1]}',
+                value: date == null ? 'Hari ${day + 1}' : 'Hari ${day + 1}, ${weekdaysLong[date.weekday - 1]} ${date.day} ${monthsShort[date.month - 1]}',
                 trailing: 'expand_more',
                 onTap: () async {
                   final d = await showNgSheet<int>(

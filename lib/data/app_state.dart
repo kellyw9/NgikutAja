@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/format.dart';
 import 'models.dart';
 import 'itinerary_repository.dart';
+import 'places.dart';
 import 'seed.dart';
 import 'services.dart';
 
@@ -39,9 +40,22 @@ class AppState extends ChangeNotifier {
     };
     transactions = [...seed.transactions];
     notifications = [...seed.notifications];
+    friends = [...seed.friends];
+    requestsIn = [...seed.friendRequests];
+    myFollowers = [...seed.followers];
+    myFollowing = [...seed.followingPeople];
+    following.addAll(myFollowing.map((p) => p.id));
+    me
+      ..followers = myFollowers.length
+      ..following = myFollowing.length;
+    chats = {
+      for (final e in seed.chats.entries) e.key: [...e.value],
+    };
     recentSearches = _prefs?.getStringList('recentSearches') ?? [...Seed.recentSearches];
     onboarded = _prefs?.getBool('onboarded') ?? false;
     loggedIn = _prefs?.getBool('loggedIn') ?? false;
+    guest = !loggedIn && (_prefs?.getBool('guest') ?? false);
+    if (guest) _becomeGuest();
     interests = (_prefs?.getStringList('interests') ?? ['Kuliner', 'Budaya']).toSet();
     for (final key in settings.keys.toList()) {
       final v = _prefs?.getBool('setting_$key');
@@ -93,6 +107,24 @@ class AppState extends ChangeNotifier {
   // ---------------- akun ----------------
   late bool onboarded;
   late bool loggedIn;
+
+  /// Tamu: melihat Explore, pencarian, dan detail itinerary tanpa akun.
+  /// Fitur akun (adopt, like, komentar, trip, profil) tetap meminta login lewat requireLogin.
+  late bool guest;
+
+  void browseAsGuest() {
+    guest = true;
+    _prefs?.setBool('guest', true);
+    _becomeGuest();
+    _setLoggedIn(false);
+  }
+
+  /// Data contoh milik akun demo tidak boleh terlihat sebagai milik tamu.
+  void _becomeGuest() {
+    _uid = null;
+    me = Creator(id: 'tamu', name: 'Tamu', handle: '', tint: 0, bio: '', followers: 0, following: 0);
+    _clearPersonal();
+  }
   late Set<String> interests;
 
   /// Akun demo: dinda.saragi@gmail.com / ngikutaja. Akun baru dari Register ikut tersimpan di perangkat.
@@ -154,6 +186,10 @@ class AppState extends ChangeNotifier {
   /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
   /// Dipanggil setelah login lewat Firebase berhasil.
   void signInExternal({String? uid, String? name, String? handle, String? bio, Set<String>? interests}) {
+    if (guest) {
+      guest = false;
+      _prefs?.setBool('guest', false);
+    }
     if (uid != null && uid != _uid) _resetForUser(uid);
     if (name != null && name.trim().isNotEmpty) me.name = name.trim();
     if (handle != null && handle.isNotEmpty) me.handle = handle;
@@ -174,7 +210,7 @@ class AppState extends ChangeNotifier {
 
   /// Tambahkan itinerary dari server yang belum ada di memori.
   void addPublished(String uid, List<Itinerary> list) {
-    if (uid != _uid) return;
+    if (uid != (_uid ?? '')) return;
     final known = itineraries.map((x) => x.id).toSet();
     final fresh = list.where((x) => !known.contains(x.id)).toList();
     if (fresh.isEmpty) return;
@@ -221,26 +257,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Penjualan itinerary milik akun ini (untuk Creator dashboard).
-  List<Transaction> sales = [];
-
   /// Ganti data contoh (Dinda Saragi) dengan akun kosong milik [uid].
   void _resetForUser(String uid) {
     _uid = uid;
     me = Creator(id: uid, name: 'Pengguna', handle: '@user${uid.substring(0, 5)}', tint: 0, bio: '', followers: 0, following: 0);
     itineraries.removeWhere((x) => _remoteIds.contains(x.id) || x.creator == seed.me);
     _remoteIds.clear();
+    _clearPersonal();
+  }
+
+  void _clearPersonal() {
     drafts = [];
     trips = [];
     wishlist.clear();
     following.clear();
     liked.clear();
-    purchased.clear();
     transactions = [];
-    sales = [];
     notifications = [];
     myFollowers = [];
     myFollowing = [];
+    friends = [];
+    requestsIn = [];
+    requestsOut.clear();
+    chats = {};
+    phone = null;
     _userReviews.clear();
     _viewed.clear();
     comments = {
@@ -256,7 +296,6 @@ class AppState extends ChangeNotifier {
     List<Person>? following,
     Set<String>? wishlist,
     List<Transaction>? bought,
-    List<Transaction>? sold,
   }) {
     if (uid != _uid) return; // sudah ganti akun saat data masih dimuat
     if (posted != null) {
@@ -283,13 +322,7 @@ class AppState extends ChangeNotifier {
         ..clear()
         ..addAll(wishlist);
     }
-    if (bought != null) {
-      transactions = bought;
-      purchased
-        ..clear()
-        ..addAll(bought.where((t) => t.status == TxStatus.berhasil).map((t) => t.item.id));
-    }
-    if (sold != null) sales = sold.where((t) => t.status == TxStatus.berhasil).toList();
+    if (bought != null) transactions = bought;
     notifyListeners();
   }
 
@@ -302,11 +335,15 @@ class AppState extends ChangeNotifier {
   // ---------------- profil ----------------
   late Creator me;
 
+  /// Disambungkan FriendService: profil publik (nama, username) ikut diperbarui untuk pencarian teman.
+  void Function(Creator me)? onProfileChanged;
+
   void updateProfile({required String name, required String username, required String bio}) {
     me
       ..name = name.trim()
       ..handle = '@${username.trim()}'
       ..bio = bio.trim();
+    onProfileChanged?.call(me);
     notifyListeners();
   }
 
@@ -422,8 +459,7 @@ class AppState extends ChangeNotifier {
         ..desc = fresh.desc
         ..days = fresh.days
         ..plan = fresh.plan
-        ..dayTitles = fresh.dayTitles
-        ..price = fresh.price;
+        ..dayTitles = fresh.dayTitles;
       notifyListeners();
     } catch (_) {}
     return true;
@@ -466,12 +502,12 @@ class AppState extends ChangeNotifier {
     final on = !following.contains(c.id);
     if (on) {
       following.add(c.id);
-      c.followers++;
+      if (c.followers >= 0) c.followers++;
       me.following++;
       myFollowing = [...myFollowing, Person(c.name, c.handle, c.tint, c.id)];
     } else {
       following.remove(c.id);
-      c.followers--;
+      if (c.followers > 0) c.followers--;
       me.following--;
       myFollowing = myFollowing.where((p) => p.id != c.id).toList();
     }
@@ -664,21 +700,23 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---------------- pembelian ----------------
-  final Set<String> purchased = {};
+  // ---------------- pembelian tiket tempat wisata ----------------
   late List<Transaction> transactions;
 
-  bool canOpen(Itinerary it) => !it.isPaid || purchased.contains(it.id) || it.creator == me;
-
-  /// Buat transaksi baru berstatus pending (pembayaran simulasi).
-  Transaction startPayment(Itinerary it, String method) {
+  /// Buat pesanan baru berstatus pending (pembayaran simulasi).
+  Transaction startPayment(Place p, List<OrderLine> lines, {required String method, DateTime? visitDate, Trip? trip}) {
     final now = DateTime.now();
     final tx = Transaction(
       id: Seed.trxId(now, (1000 + transactions.length * 37 % 9000).toString().padLeft(4, '0')),
-      item: it,
+      placeId: p.id,
+      placeName: p.name,
+      city: p.city,
+      photo: p.photo,
+      lines: [for (final l in lines) if (l.qty > 0) l],
+      visitDate: visitDate,
+      tripId: trip?.id,
       date: now,
       method: method,
-      amount: it.price,
       status: TxStatus.pending,
     );
     transactions.insert(0, tx);
@@ -689,24 +727,27 @@ class AppState extends ChangeNotifier {
 
   void completePayment(Transaction tx, {bool success = true}) {
     tx.status = success ? TxStatus.berhasil : TxStatus.gagal;
-    if (success) purchased.add(tx.item.id);
     onPaymentChanged?.call(tx);
     notifyListeners();
   }
 
-  int get revenue => sales.fold(0, (a, t) => a + t.amount);
-  int salesOf(Itinerary x) => sales.where((t) => t.item.id == x.id).length;
-  int revenueOf(Itinerary x) => sales.where((t) => t.item.id == x.id).fold(0, (a, t) => a + t.amount);
+  /// Pesanan berhasil untuk satu tempat, misalnya untuk ditunjukkan saat check-in.
+  List<Transaction> paidAt(String placeId, {DateTime? on}) => transactions
+      .where((t) => t.status == TxStatus.berhasil && t.placeId == placeId && (on == null || t.visitDate == null || sameDay(t.visitDate!, on)))
+      .toList();
 
-  /// Jumlah penjualan 5 bulan terakhir, bulan berjalan paling kanan.
-  List<(String, int)> get monthlySales => [
-    for (var back = 4; back >= 0; back--)
-      () {
-        final month = DateTime(today.year, today.month - back);
-        final n = sales.where((t) => t.date.year == month.year && t.date.month == month.month).length;
-        return (monthsShort[month.month - 1], n);
-      }(),
-  ];
+  /// Trip mendatang atau berjalan yang memuat tempat ini: (trip, indeks hari). Dipakai untuk mengisi tanggal kunjungan.
+  (Trip, int)? tripVisit(String placeId) {
+    for (final t in trips) {
+      final s = statusOf(t);
+      if (s != TripStatus.diadopsi && s != TripStatus.berjalan) continue;
+      for (var d = 0; d < t.plan.length; d++) {
+        if (t.plan[d].any((st) => placeForStop(st)?.id == placeId)) return (t, d);
+      }
+    }
+    return null;
+  }
+
   int get totalAdopt => mine.fold(0, (a, x) => a + x.adopted);
   int get totalViews => mine.fold(0, (a, x) => a + x.views);
   int get totalLikes => mine.fold(0, (a, x) => a + x.likes);
@@ -716,6 +757,144 @@ class AppState extends ChangeNotifier {
   double? get averageRating {
     final n = totalReviews;
     return n == 0 ? null : mine.fold<double>(0, (a, x) => a + (x.rating ?? 0) * (x.reviews ?? 0)) / n;
+  }
+
+  // ---------------- teman dan chat ----------------
+  // Pertemanan dua arah (perlu diterima), terpisah dari follow creator yang satu arah.
+  // Disimpan ke Firestore oleh FriendService lewat hook di bawah. Tanpa login, semuanya di memori.
+  late List<Person> friends;
+  late List<FriendRequest> requestsIn;
+  final Set<String> requestsOut = {};
+  late Map<String, List<ChatMessage>> chats;
+
+  void Function(Person to)? onFriendRequest;
+  void Function(Person to)? onFriendRequestCanceled;
+  void Function(FriendRequest r, bool accept)? onFriendAnswered;
+  void Function(Person p)? onUnfriend;
+  void Function(Person to, ChatMessage m)? onMessageSent;
+
+  /// Pesan dari server untuk satu percakapan. Dipasang FriendService setelah login.
+  Stream<List<ChatMessage>> Function(String friendId)? onWatchChat;
+
+  /// Cari akun dari username atau nama. Dipasang FriendService; tanpa login mencari di data contoh.
+  Future<List<Person>> Function(String q)? onSearchPeople;
+
+  /// Cocokkan nomor HP dari kontak dengan akun NgikutAja. Null = belum tersambung ke server.
+  Future<List<Person>> Function(List<String> phones)? onMatchContacts;
+
+  bool isFriend(String id) => friends.any((p) => p.id == id);
+
+  FriendState friendState(String id) {
+    if (isFriend(id)) return FriendState.friend;
+    if (requestsIn.any((r) => r.from.id == id)) return FriendState.incoming;
+    if (requestsOut.contains(id)) return FriendState.sent;
+    return FriendState.none;
+  }
+
+  void sendFriendRequest(Person to) {
+    if (to.id.isEmpty || to.id == me.id || friendState(to.id) != FriendState.none) return;
+    requestsOut.add(to.id);
+    onFriendRequest?.call(to);
+    notifyListeners();
+  }
+
+  void cancelFriendRequest(Person to) {
+    if (!requestsOut.remove(to.id)) return;
+    onFriendRequestCanceled?.call(to);
+    notifyListeners();
+  }
+
+  void answerFriend(FriendRequest r, {required bool accept}) {
+    if (!requestsIn.remove(r)) return;
+    if (accept && !isFriend(r.from.id)) friends = [...friends, r.from];
+    onFriendAnswered?.call(r, accept);
+    notifyListeners();
+  }
+
+  void unfriend(Person p) {
+    friends = friends.where((x) => x.id != p.id).toList();
+    chats.remove(p.id);
+    onUnfriend?.call(p);
+    notifyListeners();
+  }
+
+  /// Kirim pesan. Hanya ke teman.
+  ChatMessage? sendMessage(Person to, String text) {
+    final t = text.trim();
+    if (t.isEmpty || !isFriend(to.id)) return null;
+    final now = DateTime.now();
+    final m = ChatMessage(id: 'c${now.microsecondsSinceEpoch}', from: me.id, text: t, at: now);
+    chats.putIfAbsent(to.id, () => []).add(m);
+    onMessageSent?.call(to, m);
+    notifyListeners();
+    return m;
+  }
+
+  List<ChatMessage> chatWith(String id) => chats[id] ?? const [];
+
+  /// Teman diurutkan dari percakapan terbaru. Teman tanpa pesan di bawah, urut nama.
+  List<Person> get friendsByChat {
+    DateTime? last(Person p) => chats[p.id]?.lastOrNull?.at;
+    return [...friends]..sort((a, b) {
+      final la = last(a), lb = last(b);
+      if (la != null && lb != null) return lb.compareTo(la);
+      if (la != null) return -1;
+      if (lb != null) return 1;
+      return a.name.compareTo(b.name);
+    });
+  }
+
+  /// Pesan dari server (menggantikan yang ada di memori untuk percakapan itu).
+  void applyChat(String friendId, List<ChatMessage> list) {
+    chats[friendId] = [...list]..sort((a, b) => a.at.compareTo(b.at));
+    notifyListeners();
+  }
+
+  /// Teman dan permintaan dari server. Bagian yang null dibiarkan.
+  void applyFriends(String uid, {List<Person>? friends, List<FriendRequest>? incoming, Set<String>? outgoing}) {
+    if (uid != _uid) return;
+    if (friends != null) this.friends = friends;
+    if (incoming != null) requestsIn = incoming;
+    if (outgoing != null) {
+      requestsOut
+        ..clear()
+        ..addAll(outgoing);
+    }
+    notifyListeners();
+  }
+
+  /// Pencarian akun di data contoh (tanpa server): username atau nama.
+  List<Person> searchLocal(String q) {
+    final t = q.trim().toLowerCase().replaceFirst('@', '');
+    if (t.isEmpty) return const [];
+    final people = <String, Person>{
+      for (final p in seed.followers) p.id: p,
+      for (final c in seed.creators.values) c.id: Person(c.name, c.handle, c.tint, c.id),
+    };
+    return people.values.where((p) => p.id != me.id && (p.handle.toLowerCase().contains(t) || p.name.toLowerCase().contains(t))).toList();
+  }
+
+  Future<List<Person>> searchPeople(String q) {
+    final remote = onSearchPeople;
+    return remote != null ? remote(q) : Future.value(searchLocal(q));
+  }
+
+  /// Nomor HP untuk dicocokkan dengan kontak teman. Disimpan oleh FriendService (tidak tampil di profil).
+  String? phone;
+  void Function(String? phone)? onPhoneChanged;
+
+  /// Nomor dari server, tanpa dikirim balik.
+  void applyPhone(String uid, String? v) {
+    if (uid != _uid) return;
+    phone = v;
+    notifyListeners();
+  }
+
+  void setPhone(String? v) {
+    final t = v?.trim();
+    phone = t == null || t.isEmpty ? null : t;
+    onPhoneChanged?.call(phone);
+    notifyListeners();
   }
 
   // ---------------- trip ----------------

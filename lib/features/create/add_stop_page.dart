@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/live_map.dart';
+import '../../data/places.dart';
 import '../../widgets/ui.dart';
+import '../places/place_page.dart';
 import '../service/location_service.dart';
 import '../trips/trip_forms.dart';
 
@@ -9,9 +11,12 @@ export '../trips/trip_forms.dart' show StopEditResult;
 
 /// Langkah 3: Tambah Stop.
 class AddStopPage extends StatefulWidget {
-  const AddStopPage({super.key, this.stop, required this.city, this.defaultStart = '08.00'});
+  const AddStopPage({super.key, this.stop, required this.city, this.defaultStart = '08.00', this.dayStops = const []});
   final Stop? stop;
   final String city;
+
+  /// Stop lain di hari yang sama: katalog diurutkan dari yang terdekat dengan tempat-tempat ini.
+  final List<Stop> dayStops;
   final String defaultStart;
 
   @override
@@ -29,7 +34,22 @@ class _AddStopPageState extends State<AddStopPage> {
   late String? photo = s?.photo;
   late String? address = s?.address;
   late double? lat = s?.lat, lng = s?.lng;
+  late String? placeId = s?.placeId;
+  late String? desc = s?.desc;
   bool tried = false;
+
+  /// Isi form dari katalog. Jam tidak diubah.
+  void _fromCatalog(Place p) => setState(() {
+    name.text = p.name;
+    cat = p.cat;
+    cost.text = p.entryPrice == 0 ? '' : thousands(p.entryPrice);
+    photo = p.photo ?? photo;
+    address = p.address ?? '${p.name}, ${p.city}';
+    lat = p.lat;
+    lng = p.lng;
+    desc = p.desc;
+    placeId = p.id;
+  });
 
   String? get timeErr => toMinutes(end) <= toMinutes(start) ? 'Jam selesai harus setelah jam mulai' : null;
 
@@ -46,7 +66,10 @@ class _AddStopPageState extends State<AddStopPage> {
       ..photo = photo
       ..address = address
       ..lat = lat
-      ..lng = lng;
+      ..lng = lng
+      ..desc = desc
+      // Nama diganti setelah memilih dari katalog: tidak lagi dianggap tempat katalog itu.
+      ..placeId = placeById(placeId)?.name == name.text.trim() ? placeId : null;
     Navigator.pop(context, StopEditResult(stop: out));
   }
 
@@ -85,6 +108,7 @@ class _AddStopPageState extends State<AddStopPage> {
           Gap(
             16,
             children: [
+              CatalogButton(city: widget.city, day: widget.dayStops, onPicked: _fromCatalog),
               NgField(
                 label: 'Nama tempat',
                 icon: 'storefront',

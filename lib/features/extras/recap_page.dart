@@ -63,7 +63,7 @@ class _RecapPageState extends State<RecapPage> {
               ),
               FactStrip([
                 ('Tempat dikunjungi', '${t.visited()} dari ${t.places()}'),
-                ('Total pengeluaran', rp(t.spending())),
+                ('Pengeluaran', rp(t.spending())),
                 ('Foto memori', '${photos.length} foto'),
               ]),
               Column(

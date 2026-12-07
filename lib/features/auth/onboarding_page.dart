@@ -19,7 +19,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   static const flow = [
     ('Create', 'Susun itinerary per hari: tempat, jam, dan biaya.'),
-    ('Publish', 'Terbitkan gratis atau berbayar.'),
+    ('Publish', 'Terbitkan supaya orang lain bisa menemukannya.'),
     ('Adopt', 'Salin itinerary orang lain ke Trip Saya.'),
     ('Customize', 'Geser jam, tambah, atau pindahkan tempat.'),
     ('Travel', 'Jalankan dengan Travel Mode saat liburan.'),

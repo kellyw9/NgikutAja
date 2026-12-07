@@ -29,8 +29,8 @@ Aplikasi ini menggabungkan perencana perjalanan, media sosial, dan marketplace t
 
 1. **Autentikasi & Profil**: Daftar dan masuk akun, memilih minat liburan (kuliner, alam, budaya), serta mengelola profil.
 2. **Buat Itinerary (Create)**: Menyusun itinerary per hari. Setiap tempat (stop) berisi nama, kategori, jam, durasi, biaya, catatan, foto, dan titik lokasi di peta. Itinerary bisa disimpan sebagai draft.
-3. **Publish Itinerary**: Menerbitkan itinerary secara gratis atau berbayar agar bisa ditemukan pengguna lain.
-4. **Explore & Pencarian**: Feed itinerary trending, terbaru, dan dari creator yang diikuti. Pencarian berdasarkan kota dengan filter durasi, budget, rating, dan harga.
+3. **Publish Itinerary**: Menerbitkan itinerary agar bisa ditemukan dan diadopsi pengguna lain secara gratis.
+4. **Explore & Pencarian**: Feed itinerary trending, terbaru, dan dari creator yang diikuti. Pencarian berdasarkan kota dengan filter durasi, budget, dan rating. Tempat wisata di katalog ikut muncul di hasil pencarian.
 5. **Detail Itinerary**: Menampilkan timeline per hari, peta rute antar tempat, info creator, rating, review, dan jumlah adopsi.
 6. **Adopt Itinerary**: Menyalin itinerary orang lain ke "Trip Saya" dengan satu tombol, lalu menentukan tanggal keberangkatan. Asal salinan dan kredit untuk creator tetap tercatat.
 7. **Customize Trip**: Mengubah urutan tempat dengan drag & drop, menambah, menghapus, atau memindahkan tempat ke hari lain, disertai peringatan jika jadwal terlalu padat.
@@ -43,9 +43,9 @@ Aplikasi ini menggabungkan perencana perjalanan, media sosial, dan marketplace t
 
 ### Fitur Marketplace
 
-11. **Itinerary Berbayar & Preview**: Itinerary berbayar bisa dilihat sebagian (misalnya hari pertama) sebelum dibeli. Pembayaran disimulasikan.
-12. **Wishlist**: Menyimpan itinerary yang ingin dibeli atau dipakai nanti.
-13. **Creator Dashboard**: Statistik untuk creator: jumlah dilihat, diadopsi, pendapatan, dan rating.
+11. **Tempat Wisata dan Tiket**: Katalog tempat wisata yang disusun tim (info, jam buka, titik peta). Yang bisa dibeli hanya tiket masuk; sewa, pemandu, dan souvenir ditulis sebagai keterangan di halaman tempat. Tanggal tiket mengikuti hari kunjungan di trip. Pembayaran disimulasikan.
+12. **Wishlist**: Menyimpan itinerary yang ingin dipakai nanti.
+13. **Creator Dashboard**: Statistik untuk creator: jumlah dilihat, diadopsi, disukai, dan rating.
 
 ### Fitur Mobile
 

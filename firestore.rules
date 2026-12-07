@@ -183,14 +183,91 @@ service cloud.firestore {
         && statAfter(resource.data.itineraryId, 'ratingSum') == statBefore(resource.data.itineraryId, 'ratingSum') - resource.data.stars;
     }
 
-    // ---------- Pembelian (simulasi) ----------
-    // Dibaca pembeli (riwayat) dan creator (dashboard penjualan).
-    match /purchases/{id} {
+    // ---------- Teman dan chat ----------
+    // Profil publik untuk pencarian akun. Tanpa email: users/{uid} tetap privat.
+    match /profiles/{uid} {
+      allow read: if signedIn();
+      allow write: if isUser(uid)
+        && request.resource.data.keys().hasOnly(['name', 'handle', 'handleLower', 'bio'])
+        && request.resource.data.handleLower == request.resource.data.handle.lower();
+    }
+
+    // Nomor HP (hash) ke uid. Hanya bisa dibuka per dokumen, tidak bisa didaftar semua.
+    match /phoneIndex/{key} {
+      allow get: if signedIn();
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && (resource == null || resource.data.uid == request.auth.uid);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Permintaan pertemanan {dari}_{ke}. Dibuat pengirim, dibaca dan dihapus oleh kedua pihak.
+    match /friendRequests/{id} {
+      allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.to != request.auth.uid
+        && id == request.resource.data.from + '_' + request.resource.data.to
+        && request.resource.data.keys().hasOnly(['from', 'to', 'fromName', 'fromHandle', 'at']);
+      allow delete: if signedIn() && request.auth.uid in [resource.data.from, resource.data.to];
+    }
+
+    // Pertemanan {a}_{b} dengan a < b. Dibuat oleh yang menerima, dan hanya kalau akun lain
+    // memang sudah mengirim permintaan. Selain putus teman, hanya ringkasan pesan terakhir yang boleh berubah.
+    function pairOf(id) {
+      return id.split('_');
+    }
+
+    match /friendships/{id} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn()
+        && request.resource.data.members.size() == 2
+        && request.auth.uid in request.resource.data.members
+        && id == request.resource.data.members[0] + '_' + request.resource.data.members[1]
+        && request.resource.data.members[0] < request.resource.data.members[1]
+        && exists(/databases/$(database)/documents/friendRequests/$(
+          (request.resource.data.members[0] == request.auth.uid ? request.resource.data.members[1] : request.resource.data.members[0])
+          + '_' + request.auth.uid));
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastText', 'lastFrom', 'lastAt'])
+        && request.resource.data.lastFrom == request.auth.uid;
+      allow delete: if signedIn() && request.auth.uid in resource.data.members;
+    }
+
+    // Chat hanya untuk dua akun yang berteman. Pesan tidak bisa diubah.
+    match /chats/{id}/messages/{msg} {
       allow read: if signedIn()
-        && (resource.data.buyerId == request.auth.uid || resource.data.creatorId == request.auth.uid);
-      allow create: if signedIn() && request.resource.data.buyerId == request.auth.uid;
+        && request.auth.uid in pairOf(id)
+        && exists(/databases/$(database)/documents/friendships/$(id));
+      allow create: if signedIn()
+        && request.auth.uid in pairOf(id)
+        && exists(/databases/$(database)/documents/friendships/$(id))
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 1000;
+      allow delete: if signedIn() && resource.data.from == request.auth.uid;
+    }
+
+    // ---------- Pesanan tiket dan souvenir (pembayaran simulasi) ----------
+    // Hanya pembeli yang bisa membaca. Pesanan baru selalu pending; sesudah itu hanya status
+    // yang boleh berubah, sekali, dari pending ke berhasil atau gagal.
+    match /purchases/{id} {
+      allow read: if signedIn() && resource.data.buyerId == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.buyerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.placeId is string
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.amount is int
+        && request.resource.data.amount >= 0;
       allow update: if signedIn()
         && resource.data.buyerId == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['berhasil', 'gagal']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
     }
   }

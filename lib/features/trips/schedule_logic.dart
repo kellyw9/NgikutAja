@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import '../../core/format.dart';
 import '../../data/models.dart';
+import '../../data/places.dart';
 
 /// Pasangan aktivitas yang jamnya tumpang tindih dalam satu hari (indeks).
 List<(int, int)> conflictsIn(List<Stop> day) {
@@ -157,4 +160,93 @@ int appendToDay(List<Stop> day, Stop s) {
     ..end = fromMinutes(ns + dur);
   day.add(s);
   return ns;
+}
+
+// ---------------- peringatan wilayah dan perjalanan ----------------
+// Hanya peringatan: jadwal tetap bisa disimpan dan dipublish.
+
+/// Stop yang lebih jauh dari ini (km, garis lurus) dari pusat tempat-tempat lain di hari yang sama
+/// dianggap di luar wilayah hari itu.
+const regionKm = 40.0;
+
+/// Perkiraan perjalanan darat: jalan berkelok sekitar 1,3 kali garis lurus, rata-rata 30 km/jam.
+const roadFactor = 1.3;
+const roadKmh = 30.0;
+
+double kmBetween(double lat1, double lng1, double lat2, double lng2) {
+  const r = 6371.0;
+  double rad(double d) => d * math.pi / 180;
+  final dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+  final a = math.pow(math.sin(dLat / 2), 2) + math.cos(rad(lat1)) * math.cos(rad(lat2)) * math.pow(math.sin(dLng / 2), 2);
+  return 2 * r * math.asin(math.sqrt(a));
+}
+
+double _km(Stop a, Stop b) => kmBetween(a.lat!, a.lng!, b.lat!, b.lng!);
+
+/// Menit perjalanan darat perkiraan untuk jarak garis lurus [km].
+int travelMinutes(double km) => (km * roadFactor / roadKmh * 60).round();
+
+/// Pusat wilayah satu hari: median lintang dan bujur titik-titik stop (tidak terseret satu stop yang jauh).
+(double, double)? dayCenter(List<Stop> day) {
+  final pts = day.where((s) => s.hasPoint).toList();
+  if (pts.isEmpty) return null;
+  double median(List<double> v) {
+    v.sort();
+    final m = v.length ~/ 2;
+    return v.length.isOdd ? v[m] : (v[m - 1] + v[m]) / 2;
+  }
+
+  return (median([for (final s in pts) s.lat!]), median([for (final s in pts) s.lng!]));
+}
+
+/// Peringatan per stop dalam satu hari, kunci = indeks stop di [day].
+Map<int, List<String>> dayWarnings(List<Stop> day) {
+  final out = <int, List<String>>{};
+  void add(int i, String w) => out.putIfAbsent(i, () => []).add(w);
+
+  // Jam buka dari katalog.
+  for (var i = 0; i < day.length; i++) {
+    final h = placeForStop(day[i])?.hours;
+    if (h == null) continue;
+    if (day[i].startMin < toMinutes(h.$1)) {
+      add(i, 'Baru buka pukul ${h.$1}.');
+    } else if (day[i].endMin > toMinutes(h.$2)) {
+      add(i, 'Tutup pukul ${h.$2}, jadwal sampai ${day[i].end}.');
+    }
+  }
+
+  // Wilayah hari ini: minimal 3 titik supaya jelas mana yang menyimpang.
+  final withPoint = [for (var i = 0; i < day.length; i++) if (day[i].hasPoint) i];
+  if (withPoint.length >= 3) {
+    for (final i in withPoint) {
+      final others = [for (final k in withPoint) if (k != i) day[k]];
+      final c = dayCenter(others)!;
+      final km = kmBetween(day[i].lat!, day[i].lng!, c.$1, c.$2);
+      if (km > regionKm) add(i, 'Sekitar ${km.round()} km dari tempat lain di hari ini.');
+    }
+  }
+
+  // Jarak antar stop berurutan menurut jam dibanding jedanya.
+  final order = [for (var i = 0; i < day.length; i++) i]..sort((a, b) => day[a].startMin.compareTo(day[b].startMin));
+  for (var k = 1; k < order.length; k++) {
+    final a = day[order[k - 1]], b = day[order[k]];
+    if (!a.hasPoint || !b.hasPoint) continue;
+    final gap = b.startMin - a.endMin;
+    if (gap < 0) continue; // sudah ditandai sebagai jam bentrok
+    final km = _km(a, b);
+    final need = travelMinutes(km);
+    // Toleransi 10 menit; jarak di bawah 2 km dianggap jalan kaki sebentar.
+    if (km >= 2 && need > gap + 10) {
+      add(order[k], 'Dari ${a.name} sekitar ${(km * roadFactor).round()} km (kira-kira ${durationText(need)} perjalanan), jedanya ${durationText(gap)}.');
+    }
+  }
+  return out;
+}
+
+/// Urutkan tempat katalog dari yang paling dekat dengan stop di hari itu. Tanpa titik: urutan tetap.
+List<Place> nearestFirst(List<Place> places, List<Stop> day) {
+  final c = dayCenter(day);
+  if (c == null) return places;
+  double d(Place p) => p.hasPoint ? kmBetween(p.lat!, p.lng!, c.$1, c.$2) : double.infinity;
+  return [...places]..sort((a, b) => d(a).compareTo(d(b)));
 }

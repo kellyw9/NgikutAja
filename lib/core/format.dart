@@ -38,6 +38,8 @@ String timeAgo(DateTime t, DateTime now) {
   return '${t.day} ${monthsShort[t.month - 1]}${t.year == now.year ? '' : ' ${t.year}'}';
 }
 
+bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+
 /// "Sab, 12 Des"
 String dateShort(DateTime d) => '${weekdaysShort[d.weekday - 1]}, ${d.day} ${monthsShort[d.month - 1]}';
 

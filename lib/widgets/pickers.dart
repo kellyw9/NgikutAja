@@ -204,13 +204,14 @@ Future<String?> pickPhotoSheet(BuildContext context, {String title = 'Tambah fot
 }
 
 /// Fitur akun (Wishlist, adopt, komentar, dll.) butuh login. Mengembalikan true kalau sudah login.
-bool requireLogin(BuildContext context) {
+/// [reason] mengganti penjelasan bawaan di sheet, misalnya saat tamu membuka detail itinerary.
+bool requireLogin(BuildContext context, {String? reason}) {
   final app = AppScope.read(context);
   if (app.loggedIn) return true;
   showNgSheet<void>(
     context,
     title: 'Masuk dulu ke akunmu',
-    sub: 'Fitur Wishlist, adopt trip, dan komentar membutuhkan akun agar tersimpan di semua perangkat.',
+    sub: reason ?? 'Fitur Wishlist, adopt trip, dan komentar membutuhkan akun agar tersimpan di semua perangkat.',
     builder: (ctx) => Gap(
       12,
       children: [

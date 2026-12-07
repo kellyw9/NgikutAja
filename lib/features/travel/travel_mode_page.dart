@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/live_map.dart';
 import '../../widgets/ui.dart';
+import '../places/place_page.dart';
 import '../service/location_service.dart';
 import 'checkin_history_page.dart';
 import 'checkin_page.dart';
@@ -116,10 +117,7 @@ class TravelModePage extends StatelessWidget {
                           const AppIcon('task_alt', color: AppColors.positive),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              stops.isEmpty ? 'Tidak ada aktivitas hari ini.' : 'Semua aktivitas hari ini sudah selesai.',
-                              style: AppText.bodyStrong,
-                            ),
+                            child: Text(stops.isEmpty ? 'Tidak ada aktivitas hari ini.' : 'Semua aktivitas hari ini sudah selesai.', style: AppText.bodyStrong),
                           ),
                         ],
                       ),
@@ -281,6 +279,8 @@ class TravelStopPage extends StatelessWidget {
     final photos = [?st.photo, if (trip.cover != null && trip.cover != st.photo) trip.cover!];
     return Scaffold(
       backgroundColor: AppColors.ground,
+      appBar: const HeroScrim(),
+      extendBodyBehindAppBar: true,
       body: ListView(
         padding: EdgeInsets.zero,
         children: [
@@ -325,6 +325,7 @@ class TravelStopPage extends StatelessWidget {
                       ],
                     ),
                   ),
+                PlaceTickets(stop: st, trip: trip, day: day),
                 if (st.hasPoint) _PlaceMap(stop: st),
                 if (photos.isNotEmpty)
                   Column(
@@ -391,13 +392,13 @@ class _PlaceMap extends StatelessWidget {
         if (app.online)
           ClipRRect(
             borderRadius: BorderRadius.circular(AppRadius.card),
-            child: SizedBox(height: 180, child: LiveMap(center: p, target: p)),
+            child: SizedBox(
+              height: 180,
+              child: LiveMap(center: p, target: p),
+            ),
           )
         else
-          Text(
-            'Peta butuh internet. Titik ${stop.lat!.toStringAsFixed(5)}, ${stop.lng!.toStringAsFixed(5)}.',
-            style: AppText.small.muted,
-          ),
+          Text('Peta butuh internet. Titik ${stop.lat!.toStringAsFixed(5)}, ${stop.lng!.toStringAsFixed(5)}.', style: AppText.small.muted),
       ],
     );
   }

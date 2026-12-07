@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import '../../data/app_state.dart';
 import '../../data/user_profile.dart';
 import 'data_service.dart';
+import 'friend_service.dart';
 import 'social_service.dart';
 import 'trip_store.dart';
 
@@ -103,12 +104,23 @@ void _syncData(AppState app, String uid) {
   };
   final data = DataService(uid)..connect(app);
   final social = SocialService(uid)..connect(app);
+  final friends = FriendService(uid)..connect(app);
+  friends.publishProfile(app.me).catchError((Object e) => debugPrint('Gagal menyimpan profil publik: $e'));
+  friends.watch(app);
   // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.
   // Angka sosial juga menunggu itinerary, supaya itinerary pengguna dan contoh bisa dibedakan.
   data.load(app).then((_) {
     TripStore.start(app, uid);
     social.load(app);
   });
+}
+
+/// Tamu: muat itinerary yang diterbitkan pengguna dan angka sosialnya (koleksi yang boleh dibaca tanpa login).
+void startGuest(AppState app) {
+  if (app.loggedIn) return;
+  _syncedUid = null;
+  DataService('').refreshFeed(app);
+  SocialService('').watchStats(app);
 }
 
 /// Dipanggil saat aplikasi dibuka dengan sesi lama: hanya membaca, tidak menulis.

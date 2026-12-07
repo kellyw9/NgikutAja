@@ -30,7 +30,6 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
   late final title = TextEditingController(text: d.title);
   late final desc = TextEditingController(text: d.desc);
   late final city = TextEditingController(text: d.region);
-  late bool paid = d.price > 0;
   bool tried = false;
   bool touched = false;
 
@@ -42,8 +41,6 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
       ..desc = desc.text.trim()
       ..region = city.text.trim()
       ..city = city.text.split(',').first.trim();
-    if (!paid) d.price = 0;
-    if (paid && d.price == 0) d.price = 25000;
   }
 
   void _setDays(int n) {
@@ -213,21 +210,6 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
                         const SizedBox(width: 6),
                         Expanded(child: Text('Budget dihitung otomatis dari biaya tiap stop', style: AppText.small.muted)),
                       ],
-                    ),
-                  ],
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Tipe publikasi', style: AppText.bodyStrong),
-                    const SizedBox(height: 8),
-                    Segmented(
-                      items: const ['Gratis', 'Berbayar'],
-                      active: paid ? 'Berbayar' : 'Gratis',
-                      onChanged: (v) => setState(() {
-                        paid = v == 'Berbayar';
-                        touched = true;
-                      }),
                     ),
                   ],
                 ),

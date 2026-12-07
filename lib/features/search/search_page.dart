@@ -1,7 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../../data/places.dart';
 import '../explore/itinerary_detail_page.dart';
+import '../places/place_page.dart';
+
+/// Tempat di katalog yang namanya, kotanya, atau provinsinya cocok dengan kata kunci.
+List<Place> placesMatching(String q) {
+  final t = q.trim().toLowerCase();
+  if (t.isEmpty) return const [];
+  return placeCatalog
+      .where((p) => p.name.toLowerCase().contains(t) || p.city.toLowerCase().contains(t) || p.region.toLowerCase().contains(t) || t.contains(p.city.toLowerCase()))
+      .toList();
+}
 
 class SearchRequest {
   SearchRequest(this.query);
@@ -14,22 +25,20 @@ final searchRequest = ValueNotifier<SearchRequest?>(null);
 const _maxBudget = 5000000.0;
 const _durations = ['1 hari', '2–3 hari', '4–5 hari', '> 5 hari'];
 const _ratings = ['3+', '4+', '4,5+'];
-const _sorts = ['Relevan', 'Rating tertinggi', 'Paling banyak diadopsi', 'Harga terendah'];
+const _sorts = ['Relevan', 'Rating tertinggi', 'Paling banyak diadopsi', 'Estimasi termurah'];
 
 class SearchFilter {
   String? duration;
   RangeValues budget = const RangeValues(0, _maxBudget);
   String? rating;
-  String price = 'Semua';
 
   bool get budgetOn => budget.start > 0 || budget.end < _maxBudget;
-  int get count => [duration != null, budgetOn, rating != null, price != 'Semua'].where((x) => x).length;
+  int get count => [duration != null, budgetOn, rating != null].where((x) => x).length;
 
   SearchFilter copy() => SearchFilter()
     ..duration = duration
     ..budget = budget
-    ..rating = rating
-    ..price = price;
+    ..rating = rating;
 
   bool match(Itinerary it) {
     final d = it.days;
@@ -48,8 +57,6 @@ class SearchFilter {
       _ => null,
     };
     if (min != null && (it.rating ?? 0) < min) return false;
-    if (price == 'Gratis' && it.isPaid) return false;
-    if (price == 'Berbayar' && !it.isPaid) return false;
     return true;
   }
 }
@@ -126,8 +133,9 @@ class _SearchPageState extends State<SearchPage> {
         list.sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
       case 'Paling banyak diadopsi':
         list.sort((a, b) => b.adopted.compareTo(a.adopted));
-      case 'Harga terendah':
-        list.sort((a, b) => a.price.compareTo(b.price));
+      case 'Estimasi termurah':
+        // Itinerary tanpa estimasi ditaruh paling bawah.
+        list.sort((a, b) => (a.estimate ?? 1 << 40).compareTo(b.estimate ?? 1 << 40));
       default:
         // relevan: judul yang memuat kata kunci didahulukan, lalu yang paling banyak diadopsi
         int score(Itinerary x) => (x.title.toLowerCase().contains(q.toLowerCase()) ? 10000 : 0) + x.adopted;
@@ -286,6 +294,8 @@ class _SearchPageState extends State<SearchPage> {
       if (mode == 'Kota')
         for (final c in cities) _suggest('location_on', c.name, 'Kota, ${app.cityCount(c)} itinerary', () => _submit(c.name)),
       for (final it in itins) _suggest('map', it.title, 'Itinerary oleh ${it.creator.handle}', () => openItinerary(context, it)),
+      for (final p in placeCatalog.where((p) => p.name.toLowerCase().contains(q)).take(3))
+        _suggest('local_activity', p.name, 'Tempat wisata di ${p.city}', () => openPlace(context, p)),
       if (mode == 'Itinerary')
         for (final c in cities) _suggest('location_on', c.name, 'Kota, ${app.cityCount(c)} itinerary', () => _submit(c.name)),
     ];
@@ -342,6 +352,24 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _results(AppState app, String q) {
     final list = results(app, q);
+    final places = placesMatching(q);
+    final oneCity = places.map((p) => p.city).toSet().length == 1 ? places.first.city : '';
+    final placeSection = places.isEmpty
+        ? const <Widget>[]
+        : [
+            const SizedBox(height: 24),
+            SectionHead(
+              'Tempat wisata',
+              sub: 'Info tempat dan tiket masuk',
+              action: places.length > 4 ? 'Lihat semua' : null,
+              onAction: () => push(context, PlacesPage(city: oneCity)),
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: kMargin),
+              child: BoxList(inset: 78, children: [for (final p in places.take(4)) PlaceRow(p, onTap: () => openPlace(context, p))]),
+            ),
+          ];
     final chips = <Widget>[
       if (filter.duration != null) NgChip(filter.duration!, selected: true, close: true, onTap: () => setState(() => filter.duration = null)),
       if (filter.budgetOn)
@@ -352,7 +380,6 @@ class _SearchPageState extends State<SearchPage> {
           onTap: () => setState(() => filter.budget = const RangeValues(0, _maxBudget)),
         ),
       if (filter.rating != null) NgChip('Rating ${filter.rating}', selected: true, close: true, onTap: () => setState(() => filter.rating = null)),
-      if (filter.price != 'Semua') NgChip(filter.price, selected: true, close: true, onTap: () => setState(() => filter.price = 'Semua')),
     ];
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
@@ -369,7 +396,7 @@ class _SearchPageState extends State<SearchPage> {
               icon: 'travel_explore',
               title: 'Itinerary tidak ditemukan',
               text: filter.count > 0
-                  ? 'Belum ada itinerary $q yang cocok dengan filter ini. Coba hapus filter durasi atau harga.'
+                  ? 'Belum ada itinerary $q yang cocok dengan filter ini. Coba hapus filter durasi, budget, atau rating.'
                   : 'Belum ada itinerary untuk "$q". Coba nama kota lain.',
               action: filter.count > 0
                   ? NgButton('Reset filter', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => setState(() => filter = SearchFilter()))
@@ -409,6 +436,7 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ),
         ],
+        ...placeSection,
       ],
     );
   }
@@ -501,16 +529,6 @@ class _SearchPageState extends State<SearchPage> {
                   ],
                 ),
               ),
-              group(
-                'Harga itinerary',
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final p in const ['Semua', 'Gratis', 'Berbayar'])
-                      NgChip(p, selected: draft.price == p, onTap: () => set(() => draft.price = p)),
-                  ],
-                ),
-              ),
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Row(
@@ -522,8 +540,7 @@ class _SearchPageState extends State<SearchPage> {
                         draft
                           ..duration = null
                           ..budget = const RangeValues(0, _maxBudget)
-                          ..rating = null
-                          ..price = 'Semua';
+                          ..rating = null;
                       }),
                     ),
                     const SizedBox(width: 12),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../widgets/ui.dart';
 import '../explore/itinerary_detail_page.dart';
 import '../extras/journal_page.dart';
+import '../places/place_page.dart';
 import '../extras/memory_pages.dart';
 import '../extras/packing_page.dart';
 import '../extras/recap_page.dart';
@@ -12,6 +13,7 @@ import '../travel/offline_page.dart';
 import '../travel/travel_mode_page.dart';
 import 'customize_page.dart';
 import 'members_page.dart';
+import 'schedule_logic.dart';
 
 /// 5.3 Detail Trip.
 class TripDetailPage extends StatefulWidget {
@@ -133,6 +135,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
     final status = app.statusOf(t);
     final day = (_day ?? (status == TripStatus.berjalan ? app.currentDay(t) : 0)).clamp(0, t.days - 1);
     final stops = t.plan[day];
+    final warns = dayWarnings(stops);
     final it = t.from;
     final tips = app.seed.tips[t.city] ?? const [];
     final next = status == TripStatus.berjalan ? app.nextIndex(t, day) : null;
@@ -146,12 +149,13 @@ class _TripDetailPageState extends State<TripDetailPage> {
       'tips' => tips.isEmpty ? 'Belum ada tips untuk ${t.city}' : '${tips.length} tips untuk ${t.city}',
       'journal' => t.journal.isEmpty ? 'Ditulis saat trip berjalan' : '${t.journal.length} catatan harian',
       'photo' => t.photos.isEmpty ? 'Belum ada foto' : '${t.photos.length} foto',
-      _ =>
-        status == TripStatus.selesai ? 'Ringkasan trip sudah siap' : 'Tersedia setelah ${t.end != null ? dateRange(t.end!, t.end!) : 'trip selesai'}',
+      _ => status == TripStatus.selesai ? 'Ringkasan trip sudah siap' : 'Tersedia setelah ${t.end != null ? dateRange(t.end!, t.end!) : 'trip selesai'}',
     };
 
     return Scaffold(
       backgroundColor: AppColors.ground,
+      appBar: const HeroScrim(),
+      extendBodyBehindAppBar: true,
       body: ListView(
         padding: EdgeInsets.zero,
         children: [
@@ -308,6 +312,13 @@ class _TripDetailPageState extends State<TripDetailPage> {
                           note: false,
                           state: t.isChecked(day, i) ? MarkerState.done : (i == next ? MarkerState.next : MarkerState.todo),
                           onTap: () => _stopSheet(t, day, i),
+                          extra: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final w in warns[i] ?? const <String>[]) WarningNote(w),
+                              PlaceLink(stops[i], trip: t, day: day),
+                            ],
+                          ),
                         ),
                     ],
                   ),

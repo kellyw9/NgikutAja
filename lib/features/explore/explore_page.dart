@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../friends/friends_pages.dart';
 import '../notifications/notifications_page.dart';
+import '../../data/places.dart';
+import '../places/place_page.dart';
 import '../search/search_page.dart';
 import '../shell/home_shell.dart';
 import 'itinerary_detail_page.dart';
@@ -105,7 +108,20 @@ class _ExplorePageState extends State<ExplorePage> {
 
     return Column(
       children: [
-        TabHeader('Explore', actions: [Bell(onTap: () => push(context, const NotificationsPage()))]),
+        TabHeader(
+          'Explore',
+          actions: [
+            Bell(
+              icon: 'chat_bubble',
+              label: 'Chat',
+              dot: AppScope.of(context).requestsIn.isNotEmpty,
+              onTap: () {
+                if (requireLogin(context)) push(context, const ChatListPage());
+              },
+            ),
+            Bell(onTap: () => push(context, const NotificationsPage())),
+          ],
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: kMargin),
           child: Segmented(items: const ['Trending', 'Terbaru', 'Following'], active: tab, onChanged: _switch),
@@ -128,6 +144,32 @@ class _ExplorePageState extends State<ExplorePage> {
                       itemCount: AppState.cities.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 12),
                       itemBuilder: (_, i) => CityCard(AppState.cities[i]),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: kMargin),
+                    child: NgCard(
+                      padding: const EdgeInsets.all(12),
+                      onTap: () => push(context, const PlacesPage()),
+                      child: Row(
+                        children: [
+                          const IconTile('local_activity', size: 44, iconSize: 22, fill: AppColors.tealPale),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Tempat wisata', style: AppText.bodyStrong),
+                                const SizedBox(height: 2),
+                                Text('Jam buka, info, dan tiket masuk di ${placeCatalog.length} tempat', style: AppText.small.muted),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const AppIcon('chevron_right', color: AppColors.muted),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -172,15 +214,20 @@ class CityCard extends StatelessWidget {
 
 /// Lonceng notifikasi dengan titik merah saat ada yang belum dibaca.
 class Bell extends StatelessWidget {
-  const Bell({super.key, required this.onTap});
+  const Bell({super.key, required this.onTap, this.icon = 'notifications', this.label = 'Notifikasi', this.dot});
   final VoidCallback onTap;
+  final String icon;
+  final String label;
+
+  /// Titik merah. Null = ikut notifikasi yang belum dibaca.
+  final bool? dot;
 
   @override
   Widget build(BuildContext context) {
-    final unread = AppScope.of(context).hasUnread;
+    final unread = dot ?? AppScope.of(context).hasUnread;
     return Stack(
       children: [
-        IconBtn('notifications', label: unread ? 'Notifikasi, ada yang belum dibaca' : 'Notifikasi', onTap: onTap),
+        IconBtn(icon, label: unread ? '$label, ada yang baru' : label, onTap: onTap),
         if (unread)
           Positioned(
             left: 25,
