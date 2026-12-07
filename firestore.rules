@@ -150,14 +150,23 @@ service cloud.firestore {
       return !exists(it) || get(it).data.creatorId != request.auth.uid;
     }
 
-    function startedTrip(itId) {
-      let trip = /databases/$(database)/documents/users/$(request.auth.uid)/trips/$(request.resource.data.tripId);
-      return request.resource.data.tripId is string
-        && exists(trip)
-        && get(trip).data.fromId == itId
+    // Trip dari itinerary itu yang sudah dimulai.
+    function tripStartedFrom(trip, itId) {
+      return get(trip).data.fromId == itId
         && get(trip).data.start is int
         // Toleransi satu hari karena tanggal mulai disimpan sebagai tengah malam waktu HP.
         && get(trip).data.start <= request.time.toMillis() + 86400000;
+    }
+
+    // Trip dicari di trips/{tripId} (Shared Trip, penulis harus anggotanya), lalu di folder lama
+    // users/{uid}/trips/{tripId} sebagai cadangan selama masa transisi.
+    // TODO(SHARED_TRIP-CLEANUP): hapus cabang folder lama bersama blok users/{uid}/trips.
+    function startedTrip(itId) {
+      let shared = /databases/$(database)/documents/trips/$(request.resource.data.tripId);
+      let legacy = /databases/$(database)/documents/users/$(request.auth.uid)/trips/$(request.resource.data.tripId);
+      return request.resource.data.tripId is string
+        && ((exists(shared) && request.auth.uid in get(shared).data.memberIds && tripStartedFrom(shared, itId))
+          || (exists(legacy) && tripStartedFrom(legacy, itId)));
     }
 
     match /reviews/{id} {
@@ -192,6 +201,72 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.buyerId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
+
+    // =====================================================================
+    // Shared Trip (Tahap 1): trip di koleksi atas trips/{tripId}.
+    // Dokumen: ownerId, memberIds [uid, pemilik di urutan pertama], roles {uid: owner/editor/viewer},
+    // memberInfo {uid: tampilan}, legacyMembers, version (int), updatedAt (jam server), isi trip.
+    // Peran: owner (Pemilik), editor (Bisa edit), viewer (Hanya lihat).
+    // Folder lama users/{uid}/trips (di atas) tetap dibuka selama masa transisi (migrasi menyalin dari sana).
+    // =====================================================================
+
+    // Data anggota yang sah: pemilik selalu anggota pertama dan berperan owner,
+    // memberIds dan kunci roles berisi UID yang sama, paling banyak 20 anggota.
+    function validMembers(d) {
+      return d.memberIds is list
+          && d.memberIds.size() >= 1 && d.memberIds.size() <= 20
+          && d.memberIds[0] == d.ownerId
+          && d.roles is map
+          && d.roles.keys().hasAll(d.memberIds)
+          && d.memberIds.hasAll(d.roles.keys())
+          && d.roles[d.ownerId] == 'owner';
+    }
+
+    // Setiap simpan menaikkan version tepat +1 (deteksi bentrok) dan updatedAt diisi jam server.
+    function versionUp() {
+      return request.resource.data.version == resource.data.get('version', 0) + 1
+          && request.resource.data.updatedAt == request.time;
+    }
+
+    match /trips/{tripId} {
+      // Baca satu dokumen: anggota. `resource == null` (dokumen belum ada) diizinkan supaya
+      // migrasi bisa memeriksa apakah trips/{id} sudah ada sebelum menyalin.
+      allow get: if signedIn()
+                 && (resource == null || request.auth.uid in resource.data.memberIds);
+      // Daftar: hanya lewat query where('memberIds', arrayContains: uid).
+      allow list: if signedIn()
+                  && request.auth.uid in resource.data.memberIds;
+
+      // Buat: hanya oleh pemiliknya sendiri, dengan dirinya sebagai satu-satunya anggota.
+      // version 0 (hasil migrasi) atau 1 (trip baru hasil adopt).
+      allow create: if signedIn()
+                    && request.resource.data.ownerId == request.auth.uid
+                    && request.resource.data.memberIds == [request.auth.uid]
+                    && validMembers(request.resource.data)
+                    && request.resource.data.version in [0, 1]
+                    && request.resource.data.updatedAt == request.time;
+
+      // Ubah oleh pemilik: semua isi. Pemilik boleh menghapus anggota dan mengubah peran,
+      // tapi TIDAK bisa menambah anggota langsung (anggota baru lewat undangan, Tahap 3).
+      allow update: if signedIn()
+                    && resource.data.ownerId == request.auth.uid
+                    && request.resource.data.ownerId == resource.data.ownerId
+                    && validMembers(request.resource.data)
+                    && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+                    && versionUp();
+
+      // Ubah oleh editor: hanya isi trip, data anggota tidak boleh disentuh.
+      allow update: if signedIn()
+                    && resource.data.roles.get(request.auth.uid, '') == 'editor'
+                    && !request.resource.data.diff(resource.data).affectedKeys()
+                        .hasAny(['ownerId', 'memberIds', 'roles', 'memberInfo', 'legacyMembers'])
+                    && versionUp();
+
+      // Viewer: tidak ada izin tulis.
+
+      allow delete: if signedIn()
+                    && resource.data.ownerId == request.auth.uid;
     }
   }
 }

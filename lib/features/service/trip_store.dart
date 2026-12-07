@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs;
 import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
+import 'package:flutter/material.dart' show SnackBar, Text;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/app_state.dart';
@@ -12,16 +13,32 @@ import 'photo_codec.dart';
 
 typedef _Json = Map<String, dynamic>;
 
-/// Simpan draft itinerary dan trip (hasil adopt) di users/{uid}/drafts dan users/{uid}/trips.
+/// Simpan draft itinerary di users/{uid}/drafts dan trip (hasil adopt) di trips/{tripId}.
 /// Setiap AppState berubah, hanya dokumen yang isinya berbeda yang ditulis ulang.
+///
+/// Trip (Shared Trip):
+/// - trips/{tripId} berisi ownerId, memberIds (UID, untuk query dan rules), roles {uid: owner/editor/viewer},
+///   memberInfo {uid: nama, handle, ...}, legacyMembers (anggota lama tanpa UID), version, updatedAt.
+/// - Dimuat dengan satu query: trips where memberIds array-contains uid (milik sendiri + dibagikan).
+/// - Owner menulis isi + data anggota. Editor hanya menulis isi. Viewer tidak pernah menulis.
+/// - Trip bersama ditulis lewat transaksi: ditolak kalau `version` di server sudah bukan versi yang dimuat
+///   (diubah orang lain), lalu naik tepat +1. updatedAt diisi jam server, tidak dipakai untuk cek bentrok.
+/// - Trip pribadi (hanya pemilik) ditulis dengan set biasa supaya tetap bisa antre saat offline.
 class TripStore {
   TripStore._(this.app, this.uid, this._db);
   final AppState app;
   final String uid;
   final fs.FirebaseFirestore _db;
 
-  /// Isi terakhir tiap dokumen, kunci "koleksi/id".
+  /// Isi terakhir tiap dokumen yang diketahui sama dengan server, kunci "drafts/id" atau "trips/id".
   final Map<String, String> _saved = {};
+
+  /// Trip milik akun ini (hanya ini yang boleh dihapus dari server).
+  final Set<String> _owned = {};
+
+  /// Tulisan trip yang sedang berjalan. Tulisan berikutnya untuk trip yang sama menunggu,
+  /// supaya version naik berurutan dan tidak bentrok dengan tulisan sendiri.
+  final Map<String, Future<void>> _writing = {};
 
   /// Salinan offline di HP (lihat offline_trips.dart). Null kalau penyimpanan lokal tidak tersedia.
   SharedPreferences? _prefs;
@@ -30,11 +47,12 @@ class TripStore {
   static TripStore? _active;
   static VoidCallback? _listener;
 
-  fs.CollectionReference<_Json> _col(String name) => _db.collection('users').doc(uid).collection(name);
+  fs.CollectionReference<_Json> get _trips => _db.collection('trips');
+  fs.CollectionReference<_Json> _userCol(String name) => _db.collection('users').doc(uid).collection(name);
 
-  /// Muat dari Firestore, lalu mulai menyimpan otomatis.
+  /// Muat dari Firestore, lalu mulai menyimpan otomatis. [db] untuk tes (fake_cloud_firestore).
   static Future<void> start(AppState app, String uid, {fs.FirebaseFirestore? db}) async {
-    if (_listener != null) _active?.app.removeListener(_listener!);
+    stop();
     final store = _active = TripStore._(app, uid, db ?? fs.FirebaseFirestore.instance);
     try {
       store._prefs = await SharedPreferences.getInstance();
@@ -42,8 +60,9 @@ class TripStore {
       debugPrint('Penyimpanan lokal tidak tersedia: $e');
     }
     final local = store._prefs == null ? const <String, _Json>{} : OfflineTrips.read(store._prefs!, uid);
-    final drafts = await store._read('drafts', (id, m) => _draftFrom(id, m, app.me));
-    final trips = await store._read('trips', (id, m) => _tripFrom(id, m, app));
+    final drafts = await store._readDrafts();
+    await store._migrate();
+    final trips = await store._readTrips();
     // Trip yang disimpan offline tetap muncul walau Firestore tidak bisa dihubungi dan cache-nya kosong.
     // Kalau server (atau cache Firestore) punya versinya, versi itu yang dipakai.
     final known = trips.map((t) => t.id).toSet();
@@ -55,64 +74,180 @@ class TripStore {
       }
     }
     if (_active != store) return; // sudah ganti akun saat masih memuat
+    app
+      ..onSaveTripNow = store.saveNow
+      ..onReloadTrip = store.reload;
     app.applyStored(uid, drafts: drafts, trips: trips);
     app.addListener(_listener = store._save);
     store._save();
   }
 
-  /// Berhenti menyimpan otomatis (dipakai tes).
+  /// Berhenti menyimpan otomatis (ganti akun, tes).
   static void stop() {
-    if (_listener != null) _active?.app.removeListener(_listener!);
-    _listener = null;
+    final a = _active;
+    if (a != null && _listener != null) a.app.removeListener(_listener!);
     _active = null;
+    _listener = null;
   }
 
-  Future<List<T>> _read<T>(String name, T Function(String id, _Json m) parse) async {
-    final result = <T>[];
+  // ---------------------------------------------------------------- MUAT
+
+  Future<List<Itinerary>> _readDrafts() async {
+    final result = <Itinerary>[];
     try {
-      final snap = await _col(name).get().timeout(const Duration(seconds: 15));
+      final snap = await _userCol('drafts').get().timeout(const Duration(seconds: 15));
       // Id memuat waktu pembuatan, jadi urutan terbalik = terbaru di atas.
       for (final d in snap.docs.reversed) {
         try {
-          result.add(parse(d.id, d.data()));
-          _saved['$name/${d.id}'] = jsonEncode(_sorted(d.data()));
+          result.add(_draftFrom(d.id, d.data(), app.me));
+          _saved['drafts/${d.id}'] = jsonEncode(_sorted(d.data()));
         } catch (e) {
-          debugPrint('Dokumen $name/${d.id} tidak bisa dibaca: $e');
+          debugPrint('Dokumen drafts/${d.id} tidak bisa dibaca: $e');
         }
       }
     } catch (e) {
-      debugPrint('Gagal memuat $name: $e');
+      debugPrint('Gagal memuat drafts: $e');
     }
     return result;
   }
 
-  void _save() {
-    // Setelah logout atau hapus akun, jangan menulis apa pun lagi atas nama akun ini.
-    if (app.uid != uid || !app.loggedIn) return;
-    final now = <String, _Json>{
-      for (final d in app.drafts) 'drafts/${d.id}': _draftTo(d),
-      for (final t in app.trips) 'trips/${t.id}': _tripTo(t),
-    };
-    for (final e in now.entries) {
-      final text = jsonEncode(_sorted(e.value));
-      if (_saved[e.key] == text) continue;
-      _saved[e.key] = text;
-      _write(e.key, _doc(e.key).set(e.value));
+  /// MASA TRANSISI: salin trip dari folder lama users/{uid}/trips ke trips/{id}.
+  /// Hanya MENYALIN: folder lama tidak dihapus (anggota tim yang masih memakai kode lama menulis ke sana).
+  /// Trip yang sudah ada di trips/{id} dilewati, tidak ditimpa.
+  ///
+  /// TODO(SHARED_TRIP-CLEANUP): setelah SEMUA anggota tim memakai kode baru, hapus folder lama
+  /// users/{uid}/trips (dan blok rules-nya), lalu hapus fungsi ini. Selama masa transisi, perubahan
+  /// yang dibuat kode lama di folder lama SETELAH trip disalin tidak ikut pindah.
+  Future<void> _migrate() async {
+    final List<fs.QueryDocumentSnapshot<_Json>> docs;
+    try {
+      docs = (await _userCol('trips').get().timeout(const Duration(seconds: 15))).docs;
+    } catch (e) {
+      debugPrint('Gagal memeriksa trip lama: $e');
+      return;
     }
-    _saveOffline(now);
-    for (final key in _saved.keys.where((k) => !now.containsKey(k)).toList()) {
-      _saved.remove(key);
-      // Draft yang dipublish dihapus bersama proses publish, supaya tidak hilang kalau publish gagal.
-      final id = key.split('/').last;
-      if (key.startsWith('drafts/') && app.itineraries.any((x) => x.id == id)) continue;
-      _write(key, _doc(key).delete());
+    for (final d in docs) {
+      try {
+        final t = _tripFrom(d.id, d.data(), app)..ownerId = uid;
+        // Data lama: pemilik = anggota berperan owner tanpa UID.
+        t.members = [
+          for (final m in t.members)
+            m.uid == null && m.role == MemberRole.owner
+                ? Member(name: m.name, handle: m.handle, role: m.role, tint: m.tint, joined: m.joined, uid: uid)
+                : m,
+        ];
+        final ref = _trips.doc(d.id);
+        await _db.runTransaction((tx) async {
+          if ((await tx.get(ref)).exists) return; // sudah pernah disalin (atau id dipakai): jangan ditimpa
+          tx.set(ref, {..._tripContent(t), ..._membership(t), 'version': 0, 'updatedAt': fs.FieldValue.serverTimestamp()});
+        });
+      } catch (e) {
+        debugPrint('Trip lama ${d.id} tidak bisa disalin: $e');
+      }
     }
   }
 
-  void _saveOffline(Map<String, _Json> now) {
+  Future<List<Trip>> _readTrips() async {
+    final result = <Trip>[];
+    try {
+      final snap = await _trips.where('memberIds', arrayContains: uid).get().timeout(const Duration(seconds: 15));
+      // Id memuat waktu pembuatan, jadi urutan menurun = terbaru di atas.
+      final docs = [...snap.docs]..sort((a, b) => b.id.compareTo(a.id));
+      for (final d in docs) {
+        try {
+          final t = _tripFromDoc(d.id, d.data(), app);
+          result.add(t);
+          _remember(t);
+        } catch (e) {
+          debugPrint('Dokumen trips/${d.id} tidak bisa dibaca: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('Gagal memuat trips: $e');
+    }
+    return result;
+  }
+
+  /// Catat isi trip yang sama dengan server (supaya tidak ditulis ulang tanpa perubahan).
+  void _remember(Trip t) {
+    final role = app.roleOf(t);
+    if (role == MemberRole.owner) _owned.add(t.id);
+    final text = _text(t, role);
+    text == null ? _saved.remove('trips/${t.id}') : _saved['trips/${t.id}'] = text;
+  }
+
+  /// Muat ulang satu trip dari server; isi [t] diganti di tempat (referensi di layar tetap berlaku).
+  Future<void> reload(Trip t) async {
+    final snap = await _trips.doc(t.id).get();
+    final m = snap.data();
+    if (m == null) return;
+    _assign(t, _tripFromDoc(snap.id, m, app));
+    _remember(t);
+  }
+
+  // ---------------------------------------------------------------- SIMPAN
+
+  /// Isi yang akan ditulis akun ini, sebagai teks pembanding. Null = akun ini tidak menulis (viewer).
+  String? _text(Trip t, MemberRole role) => switch (role) {
+    MemberRole.owner => jsonEncode(_sorted({..._tripContent(t), ..._membership(t)})),
+    MemberRole.editor => jsonEncode(_sorted(_tripContent(t))),
+    MemberRole.viewer => null,
+  };
+
+  void _save() {
+    // Setelah logout atau hapus akun, jangan menulis apa pun lagi atas nama akun ini.
+    if (app.uid != uid || !app.loggedIn) return;
+
+    // Draft: tetap di users/{uid}/drafts.
+    final drafts = {for (final d in app.drafts) 'drafts/${d.id}': _draftTo(d)};
+    for (final e in drafts.entries) {
+      final text = jsonEncode(_sorted(e.value));
+      if (_saved[e.key] == text) continue;
+      _saved[e.key] = text;
+      _run(e.key, _userCol('drafts').doc(e.key.split('/').last).set(e.value));
+    }
+
+    // Trip: hanya yang boleh ditulis akun ini. Viewer tidak pernah menulis, jadi trip bersama
+    // tidak pernah tersalin ke tempat lain.
+    final seen = <String>{};
+    for (final t in app.trips) {
+      final key = 'trips/${t.id}';
+      seen.add(key);
+      final role = app.roleOf(t);
+      if (role == MemberRole.owner) {
+        t.ownerId ??= uid;
+        _owned.add(t.id);
+      }
+      final text = _text(t, role);
+      if (text == null || _saved[key] == text) continue;
+      _saved[key] = text;
+      _queue(t, role).catchError((Object e) {
+        if (e is TripConflictException) return _onConflict(t);
+        if (_saved[key] == text) _saved.remove(key); // coba lagi pada perubahan berikutnya
+        debugPrint('Gagal menyimpan $key: $e');
+      });
+    }
+    _saveOffline();
+
+    // Yang hilang dari memori. Trip hanya dihapus dari server kalau milik akun ini.
+    for (final key in _saved.keys.where((k) => !drafts.containsKey(k) && !seen.contains(k)).toList()) {
+      _saved.remove(key);
+      final id = key.split('/').last;
+      if (key.startsWith('drafts/')) {
+        // Draft yang dipublish dihapus bersama proses publish, supaya tidak hilang kalau publish gagal.
+        if (app.itineraries.any((x) => x.id == id)) continue;
+        _run(key, _userCol('drafts').doc(id).delete());
+      } else if (_owned.remove(id)) {
+        _run(key, _trips.doc(id).delete());
+      }
+    }
+  }
+
+  /// Salinan offline di HP untuk trip yang ditandai "Simpan untuk offline" (semua peran, termasuk viewer).
+  void _saveOffline() {
     final prefs = _prefs;
     if (prefs == null) return;
-    final copy = {for (final t in app.trips.where((t) => t.offline)) t.id: now['trips/${t.id}']!};
+    final copy = {for (final t in app.trips.where((t) => t.offline)) t.id: _tripContent(t)};
     final text = jsonEncode(_sorted(copy));
     if (text == _offlineSaved) return;
     _offlineSaved = text;
@@ -122,17 +257,179 @@ class TripStore {
     });
   }
 
-  fs.DocumentReference<_Json> _doc(String key) {
-    final parts = key.split('/');
-    return _col(parts.first).doc(parts.last);
+  /// Tulis trip sekarang juga dan tunggu hasil server (dipakai Customize lewat AppState.saveTripPlan).
+  /// Melempar [TripConflictException] kalau trip sudah diubah orang lain.
+  Future<void> saveNow(Trip t) async {
+    final role = app.roleOf(t);
+    final text = _text(t, role);
+    if (text == null) throw StateError('Akun ini hanya bisa melihat trip ini.');
+    final key = 'trips/${t.id}';
+    final before = _saved[key];
+    _saved[key] = text;
+    try {
+      await _queue(t, role);
+    } catch (_) {
+      // Jadwal di memori dikembalikan oleh pemanggil, jadi catatan pembanding juga dikembalikan.
+      if (_saved[key] == text) before == null ? _saved.remove(key) : _saved[key] = before;
+      rethrow;
+    }
   }
 
-  void _write(String key, Future<void> job) {
+  /// Antre per trip: tulisan berikutnya menunggu tulisan sebelumnya selesai.
+  Future<void> _queue(Trip t, MemberRole role) {
+    final job = (_writing[t.id] ?? Future<void>.value()).catchError((_) {}).then((_) => _write(t, role));
+    _writing[t.id] = job;
+    job.then((_) {}, onError: (_) {}).whenComplete(() {
+      if (identical(_writing[t.id], job)) _writing.remove(t.id);
+    });
+    return job;
+  }
+
+  Future<void> _write(Trip t, MemberRole role) async {
+    final ref = _trips.doc(t.id);
+    final data = role == MemberRole.owner ? {..._tripContent(t), ..._membership(t)} : _tripContent(t);
+
+    if (role == MemberRole.owner && !app.isShared(t)) {
+      // Trip pribadi: set biasa (tetap antre di SDK saat offline). Version tetap naik +1.
+      final next = t.version + 1;
+      t.version = next;
+      try {
+        await ref.set({...data, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
+      } catch (_) {
+        if (t.version == next) t.version = next - 1;
+        rethrow;
+      }
+      return;
+    }
+
+    // Trip bersama (owner atau editor): tolak kalau server sudah di versi lain.
+    var next = t.version;
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      final current = (snap.data()?['version'] as num?)?.toInt();
+      if (current == null || current != t.version) throw const TripConflictException();
+      next = current + 1;
+      tx.update(ref, {...data, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
+    });
+    t.version = next;
+  }
+
+  /// Simpan otomatis (di luar Customize) ditolak karena bentrok: beri tahu, lalu muat versi terbaru.
+  Future<void> _onConflict(Trip t) async {
+    syncMessengerKey.currentState?.showSnackBar(
+      SnackBar(
+        content: Text('Perubahan di trip "${t.title}" belum tersimpan karena trip baru saja diubah anggota lain. Trip dimuat ulang ke versi terbaru, silakan ulangi perubahanmu.'),
+        duration: const Duration(seconds: 8),
+      ),
+    );
+    try {
+      await reload(t);
+      app.touch();
+    } catch (e) {
+      debugPrint('Gagal memuat ulang trip ${t.id}: $e');
+    }
+  }
+
+  void _run(String key, Future<void> job) {
     job.catchError((Object e) {
       _saved.remove(key); // coba lagi pada perubahan berikutnya
       debugPrint('Gagal menyimpan $key: $e');
     });
   }
+
+  // ---------------------------------------------------------------- ANGGOTA
+
+  /// ownerId, memberIds, roles, memberInfo, legacyMembers. Hanya ditulis owner.
+  _Json _membership(Trip t) {
+    final owner = t.ownerId ?? uid;
+    final roles = <String, String>{owner: MemberRole.owner.name};
+    final info = <String, _Json>{};
+    final legacy = <_Json>[];
+    _Json show(Member m) => {'name': m.name, 'handle': m.handle, 'tint': m.tint, 'joined': m.joined};
+    for (final m in t.members) {
+      final id = m.uid ?? (m.role == MemberRole.owner ? owner : null);
+      if (id == null) {
+        legacy.add({...show(m), 'role': m.role.name});
+        continue;
+      }
+      roles[id] = id == owner ? MemberRole.owner.name : m.role.name;
+      info[id] = show(m);
+    }
+    if (!info.containsKey(owner) && owner == uid) {
+      info[owner] = {'name': app.me.name, 'handle': app.me.handle, 'tint': app.me.tint, 'joined': null};
+    }
+    return {
+      'ownerId': owner,
+      'memberIds': [owner, for (final id in roles.keys) if (id != owner) id],
+      'roles': roles,
+      'memberInfo': info,
+      'legacyMembers': legacy,
+    };
+  }
+}
+
+/// Trip dari dokumen trips/{id} (format baru).
+Trip _tripFromDoc(String id, _Json m, AppState app) {
+  final t = _tripFrom(id, m, app)
+    ..ownerId = m['ownerId'] as String?
+    ..version = (m['version'] as num?)?.toInt() ?? 0;
+  final roles = Map<String, dynamic>.from(m['roles'] as Map? ?? const {});
+  final info = Map<String, dynamic>.from(m['memberInfo'] as Map? ?? const {});
+  t.members = [
+    for (final uid in _strings(m['memberIds']))
+      if (roles[uid] is String) _memberFrom(uid, roles[uid] as String, info[uid] as Map?),
+    // Anggota lama tanpa UID: hanya untuk tampilan ("belum terhubung").
+    for (final x in _maps(m['legacyMembers']))
+      Member(
+        name: x['name'] as String? ?? 'Anggota',
+        handle: x['handle'] as String? ?? '',
+        role: MemberRole.values.asNameMap()[x['role']] ?? MemberRole.viewer,
+        tint: (x['tint'] as num?)?.toInt() ?? 0,
+        joined: x['joined'] as String?,
+      ),
+  ];
+  return t;
+}
+
+Member _memberFrom(String uid, String role, Map? info) => Member(
+  uid: uid,
+  name: info?['name'] as String? ?? 'Anggota',
+  handle: info?['handle'] as String? ?? '',
+  role: MemberRole.values.asNameMap()[role] ?? MemberRole.viewer,
+  tint: (info?['tint'] as num?)?.toInt() ?? 0,
+  joined: info?['joined'] as String?,
+);
+
+/// Ganti isi [t] dengan [src] (muat ulang) tanpa mengganti objeknya.
+void _assign(Trip t, Trip src) {
+  t
+    ..title = src.title
+    ..city = src.city
+    ..region = src.region
+    ..start = src.start
+    ..cover = src.cover
+    ..plan = src.plan
+    ..from = src.from
+    ..desc = src.desc
+    ..dayTitles = src.dayTitles
+    ..members = src.members
+    ..expenses = src.expenses
+    ..packing = src.packing
+    ..checkins = src.checkins
+    ..photos = src.photos
+    ..journal = src.journal
+    ..story = src.story
+    ..offline = src.offline
+    ..offlineSize = src.offlineSize
+    ..syncedAt = src.syncedAt
+    ..remindDayBefore = src.remindDayBefore
+    ..remindEach = src.remindEach
+    ..remindOffset = src.remindOffset
+    ..ownerId = src.ownerId
+    ..version = src.version;
+  t.settled
+    ..clear()
+    ..addAll(src.settled);
 }
 
 /// Urutan field dari Firestore tidak tetap, jadi disamakan dulu sebelum dibandingkan.
@@ -190,7 +487,9 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   isDraft: true,
 );
 
-_Json _tripTo(Trip t) => _withPhotos((photos) => {
+/// Isi trip (semua kecuali data anggota). Ini juga satu-satunya bagian yang boleh ditulis editor.
+/// Anggota disimpan terpisah lewat TripStore._membership (hanya owner).
+_Json _tripContent(Trip t) => _withPhotos((photos) => {
   'title': t.title,
   'city': t.city,
   'region': t.region,
@@ -201,9 +500,6 @@ _Json _tripTo(Trip t) => _withPhotos((photos) => {
   'desc': t.desc,
   'dayTitles': t.dayTitles,
   'plan': _planTo(t.plan, photos),
-  'members': [
-    for (final m in t.members) {'name': m.name, 'handle': m.handle, 'role': m.role.name, 'tint': m.tint, 'joined': m.joined},
-  ],
   'expenses': [
     for (final e in t.expenses)
       {'id': e.id, 'name': e.name, 'cat': e.cat.name, 'amount': e.amount, 'by': e.by, 'day': e.day, 'time': e.time, 'receipt': e.receipt},
@@ -234,6 +530,8 @@ _Json _tripTo(Trip t) => _withPhotos((photos) => {
   'remindOffset': t.remindOffset,
 });
 
+/// Trip dari dokumen format lama (users/{uid}/trips, dengan field 'members' tanpa UID).
+/// Dipakai juga oleh [_tripFromDoc] untuk isi trip (dokumen baru tidak punya 'members').
 Trip _tripFrom(String id, _Json m, AppState app) {
   final start = m['start'] as num?;
   final trip = Trip(

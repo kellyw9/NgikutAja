@@ -16,6 +16,15 @@ class OfflineException implements Exception {
   const OfflineException();
 }
 
+/// Trip bersama sudah diubah anggota lain sejak dimuat. Perubahan tidak disimpan
+/// supaya tidak menimpa perubahan orang lain.
+class TripConflictException implements Exception {
+  const TripConflictException();
+
+  @override
+  String toString() => 'Trip ini baru saja diubah anggota lain.';
+}
+
 class CityInfo {
   const CityInfo(this.name, this.photo, this.match);
   final String name;
@@ -758,7 +767,8 @@ class AppState extends ChangeNotifier {
       from: it,
       dayTitles: [...it.dayTitles],
       plan: it.plan.length >= it.days ? copyPlan(it.plan) : [...copyPlan(it.plan), for (var i = it.plan.length; i < it.days; i++) <Stop>[]],
-      members: [Member(name: me.name, handle: me.handle, role: MemberRole.owner, tint: me.tint)],
+      ownerId: _uid,
+      members: [Member(name: me.name, handle: me.handle, role: MemberRole.owner, tint: me.tint, uid: _uid)],
       remindDayBefore: remindDayBefore,
       remindEach: remindEach,
       remindOffset: offset,
@@ -773,13 +783,54 @@ class AppState extends ChangeNotifier {
   }
 
   /// Simpan jadwal hasil Customize. Gagal kalau offline (perubahan tetap di layar).
+  /// Trip bersama menunggu server: kalau sudah diubah anggota lain, jadwal dikembalikan
+  /// dan [TripConflictException] dilempar (perubahan di layar Customize tetap ada).
   Future<void> saveTripPlan(Trip t, List<List<Stop>> plan, List<String> titles) async {
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     if (!online) throw const OfflineException();
+    final oldPlan = t.plan, oldTitles = t.dayTitles;
     t.plan = plan;
     t.dayTitles = titles;
+    final now = onSaveTripNow;
+    if (now != null && isShared(t)) {
+      try {
+        await now(t);
+      } catch (_) {
+        t.plan = oldPlan;
+        t.dayTitles = oldTitles;
+        rethrow;
+      }
+    }
     notifyListeners();
   }
+
+  // ---------------- trip bersama (Shared Trip) ----------------
+  /// Diisi TripStore: tulis trip bersama sekarang juga dan tunggu hasil server.
+  /// Melempar [TripConflictException] kalau trip sudah diubah anggota lain.
+  Future<void> Function(Trip t)? onSaveTripNow;
+
+  /// Diisi TripStore: muat ulang satu trip dari server (isi [Trip] diganti di tempat).
+  Future<void> Function(Trip t)? onReloadTrip;
+
+  /// Muat ulang trip ke versi terbaru di server. Tanpa Firebase tidak melakukan apa-apa.
+  Future<void> reloadTrip(Trip t) async {
+    await onReloadTrip?.call(t);
+    notifyListeners();
+  }
+
+  /// Peran akun ini di [t]. Trip lama/contoh tanpa pemilik dianggap milik sendiri.
+  MemberRole roleOf(Trip t) {
+    if (t.ownerId == null || t.ownerId == _uid) return MemberRole.owner;
+    return t.members.where((m) => m.uid != null && m.uid == _uid).firstOrNull?.role ?? MemberRole.viewer;
+  }
+
+  bool isOwner(Trip t) => roleOf(t) == MemberRole.owner;
+
+  /// Owner dan editor boleh mengubah isi trip; viewer hanya melihat.
+  bool canEdit(Trip t) => roleOf(t) != MemberRole.viewer;
+
+  /// Trip dengan lebih dari satu akun, atau milik orang lain.
+  bool isShared(Trip t) => !isOwner(t) || t.members.where((m) => m.uid != null && m.uid != t.ownerId).isNotEmpty;
 
   void touch() => notifyListeners();
 

@@ -390,8 +390,7 @@ class MockTripRepository implements TripRepository {
     for (final p in draft.photos) {
       final stopId = p.stopId;
       if (stopId != null && !stopIds.contains(stopId)) continue;
-      final String? url = p.photoUrl;
-      if (url == null || url.trim().isEmpty || !photoIds.add(p.id)) {
+      if (p.photoUrl.trim().isEmpty || !photoIds.add(p.id)) {
         throw const InvalidTripOperationException('Data foto tidak valid');
       }
       newPhotos.add(p);

@@ -34,36 +34,71 @@ class _CustomizePageState extends State<CustomizePage> {
     return date == null ? 'Hari ${d + 1}' : 'Hari ${d + 1}, ${weekdaysLong[date.weekday - 1]} ${date.day} ${monthsShort[date.month - 1]}';
   }
 
-  Future<void> _save() async {
-    if (saving) return;
+  /// Simpan jadwal. True kalau berhasil. Dipakai tombol "Simpan perubahan" dan "Simpan dan keluar".
+  /// Selama menyimpan, tekan ganda diabaikan dan halaman tidak bisa ditutup.
+  Future<bool> _save() async {
+    if (saving) return false;
     setState(() => saving = true);
     try {
       await AppScope.read(context).saveTripPlan(t, copyPlan(plan), [...titles]);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         saving = false;
         changes = 0;
       });
       showNgSnack(context, 'Perubahan tersimpan. Pengingat ikut diperbarui.', kind: SnackKind.success);
+      return true;
+    } on TripConflictException {
+      // Trip bersama sudah diubah anggota lain: tidak disimpan supaya tidak menimpa perubahan mereka.
+      if (!mounted) return false;
+      setState(() => saving = false);
+      showNgSnack(
+        context,
+        'Trip ini baru saja diubah anggota lain, jadi perubahanmu belum disimpan. Muat ulang untuk melihat versi terbaru, lalu ulangi perubahanmu.',
+        kind: SnackKind.error,
+        action: 'Muat ulang',
+        onAction: _reload,
+      );
+      return false;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => saving = false);
       showNgSnack(context, 'Gagal menyimpan. Perubahanmu masih ada di layar.', kind: SnackKind.error, action: 'Coba lagi', onAction: _save);
+      return false;
     }
   }
 
-  Future<bool> _confirmLeave() async {
-    if (changes == 0) return true;
-    final r = await showNgDialog(
-      context,
-      title: 'Buang perubahan?',
-      body: 'Ada $changes perubahan yang belum disimpan.',
-      actions: const [
-        DialogAction('Lanjut mengedit', kind: BtnKind.primary, value: false),
-        DialogAction('Buang perubahan', kind: BtnKind.dangerText, value: true),
-      ],
-    );
-    return r == true;
+  /// Muat versi terbaru trip dari server dan ganti jadwal di layar dengan versi itu
+  /// (perubahan yang belum tersimpan dibuang, sesuai pesan bentrok).
+  Future<void> _reload() async {
+    try {
+      await AppScope.read(context).reloadTrip(t);
+    } catch (_) {
+      if (mounted) showNgSnack(context, 'Gagal memuat ulang. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      plan = copyPlan(t.plan);
+      titles = [for (var d = 0; d < t.days; d++) t.dayTitle(d)];
+      day = day.clamp(0, t.days - 1);
+      changes = 0;
+    });
+    showNgSnack(context, 'Trip dimuat ulang ke versi terbaru.');
+  }
+
+  /// Tutup / back / gesture saat ada perubahan. "Simpan dan keluar": dialog tertutup, loading tampil
+  /// di halaman ("Menyimpan..."), keluar hanya kalau simpan berhasil.
+  Future<void> _leave() async {
+    if (saving) return;
+    switch (await confirmLeave(context, changes: changes)) {
+      case LeaveChoice.save:
+        if (mounted && await _save() && mounted) Navigator.pop(context);
+      case LeaveChoice.discard:
+        if (mounted) Navigator.pop(context);
+      case LeaveChoice.keep:
+        break;
+    }
   }
 
   Future<void> _edit(int i) async {
@@ -80,6 +115,24 @@ class _CustomizePageState extends State<CustomizePage> {
       fullscreen: true,
     );
     if (r?.stop != null) _changed(() => plan[day].add(r!.stop!));
+  }
+
+  /// Drag and drop: jam aktivitas ikut urutan baru (lihat [reorderWithTimes]).
+  void _reorder(int from, int to) {
+    if (from == to) return;
+    final r = reorderWithTimes(plan[day], from, to);
+    if (r == null) {
+      showNgSnack(context, 'Jadwal tidak muat, akan melewati pukul 23.59.', kind: SnackKind.error);
+      return;
+    }
+    _changed(() => plan[day] = r.day);
+    final s = r.stop;
+    final more = switch (r.moved.length) {
+      0 => '',
+      1 => ' ${r.moved.first}.',
+      final n => ' $n aktivitas lain ikut mundur.',
+    };
+    showNgSnack(context, '${s.name} sekarang ${s.start}–${s.end}.$more');
   }
 
   Future<void> _delete(int i) async {
@@ -224,6 +277,80 @@ class _CustomizePageState extends State<CustomizePage> {
     }
   }
 
+  /// True jika hari [d] atau sesudahnya sudah punya check-in, pengeluaran, foto, atau jurnal.
+  /// Data itu disimpan per nomor hari, jadi menghapus hari akan menggeser datanya ke hari yang salah.
+  bool _hasDataFrom(int d) =>
+      t.checkins.keys.any((k) => (int.tryParse(k.split('-').first) ?? -1) >= d) ||
+      t.expenses.any((e) => e.day >= d) ||
+      t.photos.any((p) => p.day >= d) ||
+      t.journal.keys.any((k) => k >= d);
+
+  /// Menu hari (⋮ di tepi kanan DayStrip).
+  void _dayMenu() {
+    final d = day;
+    showNgSheet<void>(
+      context,
+      title: _dayLabel(d),
+      builder: (ctx) => ListRow(
+        icon: 'delete',
+        title: 'Hapus Hari ${d + 1}',
+        danger: true,
+        padH: 0,
+        trailing: null,
+        onTap: () {
+          Navigator.pop(ctx);
+          _deleteDay(d);
+        },
+      ),
+    );
+  }
+
+  /// Hapus Hari: aktivitas di hari itu ikut terhapus, hari sesudahnya maju satu nomor,
+  /// trip selesai satu hari lebih awal. Trip minimal 1 hari. Tersimpan saat "Simpan perubahan".
+  Future<void> _deleteDay(int d) async {
+    if (plan.length <= 1) return;
+    if (_hasDataFrom(d)) {
+      await showNgDialog(
+        context,
+        icon: 'delete',
+        title: 'Hari ${d + 1} belum bisa dihapus',
+        body: 'Hari ${d + 1} belum bisa dihapus karena hari itu atau sesudahnya sudah punya check-in, pengeluaran, foto, atau jurnal.',
+        actions: const [DialogAction('Mengerti', kind: BtnKind.primary)],
+      );
+      return;
+    }
+    final date = t.dayDate(d);
+    final name = date == null ? 'Hari ${d + 1}' : 'Hari ${d + 1} (${weekdaysLong[date.weekday - 1]}, ${date.day} ${monthsShort[date.month - 1]})';
+    final count = plan[d].length;
+    final what = count == 0 ? name : '$name beserta $count aktivitas dan fotonya';
+    final after = d == plan.length - 1
+        ? 'Trip selesai satu hari lebih awal.'
+        : 'Hari setelahnya maju satu nomor dan trip selesai satu hari lebih awal.';
+    final ok = await showNgDialog(
+      context,
+      icon: 'delete',
+      title: 'Hapus Hari ${d + 1}?',
+      body: '$what akan dihapus setelah kamu menyimpan perubahan. $after',
+      actions: const [
+        DialogAction('Hapus hari', kind: BtnKind.danger, value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    if (ok != true || !mounted) return;
+    final defaultTitle = RegExp(r'^Hari \d+$');
+    _changed(() {
+      plan.removeAt(d);
+      titles.removeAt(d);
+      // Judul bawaan "Hari N" ikut dinomori ulang; judul buatan pengguna tetap.
+      for (var i = 0; i < titles.length; i++) {
+        if (defaultTitle.hasMatch(titles[i])) titles[i] = 'Hari ${i + 1}';
+      }
+      // Tetap di posisi yang sama (jadi hari berikutnya), atau hari terakhir yang baru.
+      day = d.clamp(0, plan.length - 1);
+    });
+    showNgSnack(context, 'Hari ${d + 1} dihapus. Jangan lupa simpan.');
+  }
+
   void _notes() {
     showNgSheet<void>(
       context,
@@ -303,10 +430,9 @@ class _CustomizePageState extends State<CustomizePage> {
     final conflicts = conflictsIn(stops);
     final bad = conflictIndexes(stops);
     return PopScope(
-      canPop: changes == 0,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        if (await _confirmLeave() && context.mounted) Navigator.pop(context);
+      canPop: changes == 0 && !saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
       },
       child: Scaffold(
         backgroundColor: AppColors.ground,
@@ -353,19 +479,30 @@ class _CustomizePageState extends State<CustomizePage> {
               ),
             ),
             const SizedBox(height: 10),
-            DayStrip(
-              days: [
-                for (var d = 0; d < plan.length; d++)
-                  DayItem(
-                    'Hari ${d + 1}',
-                    date: t.dayDate(d) == null ? null : dateShort(t.dayDate(d)!),
-                    sub: '${plan[d].length} tempat',
-                    alert: conflictsIn(plan[d]).isNotEmpty,
+            Row(
+              children: [
+                Expanded(
+                  child: DayStrip(
+                    days: [
+                      for (var d = 0; d < plan.length; d++)
+                        DayItem(
+                          'Hari ${d + 1}',
+                          date: t.dayDate(d) == null ? null : dateShort(t.dayDate(d)!),
+                          sub: '${plan[d].length} tempat',
+                          alert: conflictsIn(plan[d]).isNotEmpty,
+                        ),
+                    ],
+                    active: day,
+                    onTap: (d) => setState(() => day = d),
+                    onAdd: _addDay,
                   ),
+                ),
+                // Menu hari: "Hapus Hari N". Nonaktif kalau trip tinggal 1 hari.
+                Padding(
+                  padding: const EdgeInsets.only(right: kMargin - 12),
+                  child: IconBtn('more_vert', label: 'Menu hari', onTap: plan.length > 1 ? _dayMenu : null),
+                ),
               ],
-              active: day,
-              onTap: (d) => setState(() => day = d),
-              onAdd: _addDay,
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 0),
@@ -410,10 +547,7 @@ class _CustomizePageState extends State<CustomizePage> {
                           child: Padding(padding: const EdgeInsets.fromLTRB(10, 10, 8, 0), child: child),
                         ),
                       ),
-                      onReorderItem: (a, b) => _changed(() {
-                        final s = stops.removeAt(a);
-                        stops.insert(b, s);
-                      }),
+                      onReorderItem: _reorder,
                       children: [
                         for (var i = 0; i < stops.length; i++)
                           KeyedSubtree(
@@ -476,7 +610,8 @@ class _CustomizePageState extends State<CustomizePage> {
                             if (t.photos.isEmpty)
                               Text('Belum ada foto untuk trip ini.', style: AppText.body.muted)
                             else
-                              for (final p in t.photos) ...[
+                              // Terbaru paling kiri (di sebelah tombol tambah), foto pertama paling kanan.
+                              for (final p in t.photos.reversed) ...[
                                 Photo(p.src, width: 72, height: 72, radius: AppRadius.inner, semantic: p.caption),
                                 const SizedBox(width: 8),
                               ],
