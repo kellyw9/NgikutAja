@@ -72,7 +72,8 @@ Backend pembayaran ada di [`backend/`](backend/README.md) (Vercel). Panduan leng
 - Backend sudah terpasang di `https://ngikutaja-payment.vercel.app`.
 - Diuji di HP Samsung (8 Desember): beli 1 tiket Istana Maimun, halaman Midtrans sandbox terbuka, bayar dengan kartu uji, lalu status di aplikasi berubah sendiri menjadi berhasil dengan metode "Kartu". Notifikasi saat itu dikirim manual ke `/api/notify` karena Payment Notification URL di dashboard Midtrans belum diisi; isinya tetap dicek ulang ke API status Midtrans.
 - Bug yang ketemu dan sudah diperbaiki: aplikasi membaca dokumen pesanan sebelum membuatnya, dan rules menolak membaca dokumen yang belum ada. Sekarang aplikasi langsung menulis, dan rules mengizinkan pembeli membaca dokumen pesanan yang belum ada.
-- Perlu dilakukan: isi Payment Notification URL di dashboard Midtrans dengan `https://ngikutaja-payment.vercel.app/api/notify`, lalu pasang ulang `firestore.rules`.
+- Payment Notification URL sudah diisi dan rules sudah dipasang. Uji kedua (beli tiket Tjong A Fie Mansion, bayar kartu uji) berubah menjadi berhasil di aplikasi secara otomatis begitu halaman Midtrans ditutup, tanpa bantuan manual.
+- Perbaikan dari uji ini: banner "Anda kembali online" tidak lagi muncul setiap kembali dari halaman Midtrans (atau aplikasi lain). Saat aplikasi di belakang, Android membatasi jaringannya sehingga cek koneksi gagal palsu; sekarang status koneksi tidak diubah selama aplikasi di belakang dan dicek ulang saat kembali.
 
 ### Uji di HP Samsung dengan akun (8 Desember)
 
@@ -160,7 +161,5 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 ### Berikutnya
 
 - Uji dengan dua akun: kirim dan terima permintaan teman, lalu chat. Uji check-in saat ada trip yang sedang berjalan.
-- Isi Payment Notification URL Midtrans (lihat Pembayaran Midtrans sandbox).
-- Pasang ulang `firestore.rules` (aturan pesanan Midtrans).
 - Cek harga dan jam buka di katalog tempat.
-- Poin 8: panduan memasang API sungguhan (pembayaran, peta, cuaca, notifikasi).
+- Poin 8 lanjutan: API lain selain pembayaran (peta dan pencarian tempat, cuaca, notifikasi push), kalau dibutuhkan.
