@@ -59,7 +59,6 @@ Belum di-commit saat catatan ini ditulis. `flutter analyze` hanya info lama, 265
 
 - **Harga tiket, jam buka, alamat, dan keterangan di katalog** (`places.dart`) masih data contoh yang disusun dari informasi umum. Mohon dicek dan disesuaikan sebelum dipakai untuk demo. Di aplikasi sudah tertulis "Harga dari katalog NgikutAja. Pembayaran masih simulasi."
 - **Pelabuhan Ajibata belum punya titik peta**, jadi tidak ikut peringatan jarak dan check-in di sana manual.
-- **Rules harus dipasang ulang.** `firestore.rules` bertambah koleksi `profiles`, `phoneIndex`, `friendRequests`, `friendships` (beserta `messages`), dan aturan pembelian berubah. Sebelum dipasang, fitur Teman dan pembelian akan ditolak server. Perintahnya ada di bagian Security rules di bawah.
 - **Privasi nomor HP.** Nomor disimpan sebagai hash SHA-256 di `phoneIndex`, bukan teks biasa, dan tidak tampil di profil. Karena jumlah nomor HP terbatas, hash ini masih bisa ditebak dengan mencoba semua nomor. Untuk tugas kuliah cukup, tapi jangan dianggap enkripsi.
 
 ### Uji di emulator Android (7 Desember)
@@ -116,7 +115,7 @@ Dikerjakan di `feature/anggota6-social`, lalu digabung ke `testing-viter`.
 
 ### Security rules
 
-Rules untuk semua koleksi ada di [`firestore.rules`](firestore.rules), dan `firebase.json` sudah menunjuk ke file itu. Sudah dipasang di proyek `ngikutaja-f9341` pada 4 Desember. Kalau `firestore.rules` diubah lagi, pasang ulang dari folder `NgikutAja` (file ini menggantikan rules di console Firebase):
+Rules untuk semua koleksi ada di [`firestore.rules`](firestore.rules), dan `firebase.json` sudah menunjuk ke file itu. Versi terbaru (dengan koleksi `profiles`, `phoneIndex`, `friendRequests`, `friendships` beserta `messages`, dan aturan pembelian tiket) sudah dipasang di proyek `ngikutaja-f9341` pada 7 Desember. Pemasangan harus memakai akun ngikutajaofficial; akun lain ditolak dengan error 403. Kalau `firestore.rules` diubah lagi, pasang ulang dari folder `NgikutAja` (file ini menggantikan rules di console Firebase):
 
 ```
 firebase deploy --only firestore:rules --project ngikutaja-f9341
@@ -135,6 +134,6 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 
 ### Berikutnya
 
-- Pasang ulang `firestore.rules` (lihat Pengembangan 7 Desember).
+- Uji alur yang butuh akun di HP atau emulator: adopt, beli tiket, tambah teman, chat, check-in.
 - Cek harga dan jam buka di katalog tempat.
 - Poin 8: panduan memasang API sungguhan (pembayaran, peta, cuaca, notifikasi).
