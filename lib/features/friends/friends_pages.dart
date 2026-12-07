@@ -140,7 +140,7 @@ class _FriendsPageState extends State<FriendsPage> {
               EmptyState(
                 icon: 'group',
                 title: 'Belum ada teman',
-                text: 'Teman bisa saling chat dan diajak ke trip. Cari lewat username atau kontak HP.',
+                text: 'Teman bisa saling chat. Cari lewat username atau kontak HP.',
                 action: NgButton('Tambah teman', kind: BtnKind.secondary, icon: 'person_add', onPressed: () => push(context, const AddFriendPage())),
               )
             else

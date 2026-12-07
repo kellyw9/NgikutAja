@@ -61,6 +61,18 @@ Belum di-commit saat catatan ini ditulis. `flutter analyze` hanya info lama, 265
 - **Pelabuhan Ajibata belum punya titik peta**, jadi tidak ikut peringatan jarak dan check-in di sana manual.
 - **Privasi nomor HP.** Nomor disimpan sebagai hash SHA-256 di `phoneIndex`, bukan teks biasa, dan tidak tampil di profil. Karena jumlah nomor HP terbatas, hash ini masih bisa ditebak dengan mencoba semua nomor. Untuk tugas kuliah cukup, tapi jangan dianggap enkripsi.
 
+### Uji di HP Samsung dengan akun (8 Desember)
+
+Build debug di Samsung SM-S908E, setelah `firestore.rules` terbaru dipasang. Semua lolos, tanpa error di log:
+
+- Profil termuat dari akun (itinerary, teman, wishlist, pesanan).
+- Teman: halaman kosong, Tambah teman, cari username (membaca profil publik tanpa ditolak server).
+- Detail itinerary terbuka untuk akun yang login; status bar berubah krem saat digulir; tautan "Tiket masuk" dan "Info tempat" per stop.
+- Adopt itinerary (pengingat dimatikan agar tidak ada notifikasi uji), lalu dari jadwal trip beli 2 tiket Istana Maimun. Tanggal tiket otomatis 15 Desember (Hari 1 trip), bayar QRIS simulasi berhasil.
+- Aplikasi ditutup paksa lalu dibuka lagi: pesanan (status Berhasil) dan trip hasil adopt dimuat dari server.
+
+Belum diuji karena butuh akun kedua atau trip yang sedang berjalan: terima permintaan teman, chat, cari dari kontak HP, dan check-in. Perbaikan kecil dari uji ini: kalimat kosong di halaman Teman tidak lagi menjanjikan "diajak ke trip" (undangan trip masih lewat username di halaman Anggota), titik setelah "Berangkat N hari lagi", dan bio kosong tidak menyisakan ruang di profil.
+
 ### Uji di emulator Android (7 Desember)
 
 Emulator Android 17 (API 37), build debug. Yang dicoba: buka pertama kali (splash, onboarding, login), masuk sebagai tamu, ketuk itinerary dan tab Trip Saya sebagai tamu (sheet "Masuk dulu" muncul), katalog tiket dan halaman tempat. Temuan yang sudah diperbaiki:
@@ -134,6 +146,6 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 
 ### Berikutnya
 
-- Uji alur yang butuh akun di HP atau emulator: adopt, beli tiket, tambah teman, chat, check-in.
+- Uji dengan dua akun: kirim dan terima permintaan teman, lalu chat. Uji check-in saat ada trip yang sedang berjalan.
 - Cek harga dan jam buka di katalog tempat.
 - Poin 8: panduan memasang API sungguhan (pembayaran, peta, cuaca, notifikasi).
