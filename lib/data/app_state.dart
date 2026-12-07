@@ -68,9 +68,18 @@ class AppState extends ChangeNotifier {
     if (watchNetwork) {
       // Plugin koneksi bisa tidak tersedia (tes, platform tertentu): anggap online.
       try {
+        // Saat aplikasi di belakang (misalnya halaman pembayaran Midtrans sedang terbuka), Android
+        // membatasi jaringan aplikasi ini, jadi cek koneksi bisa gagal palsu dan memunculkan banner
+        // "Anda kembali online" saat kembali. Selama di belakang status tidak diubah; dicek ulang saat kembali.
+        _life = AppLifecycleListener(
+          onStateChange: (state) {
+            _background = state != AppLifecycleState.resumed;
+            if (!_background) Network.check().then(setOnline).catchError((_) {});
+          },
+        );
         _netSub = Network.watch().listen((v) {
           _gotNetEvent = true;
-          setOnline(v);
+          if (!_background) setOnline(v);
         }, onError: (_) {});
         Network.check()
             .then((v) {
@@ -80,7 +89,8 @@ class AppState extends ChangeNotifier {
         // Wi-Fi yang tersambung tapi internetnya putus (atau pulih) tidak selalu mengirim event,
         // jadi status divalidasi ulang berkala.
         _poll = Timer.periodic(const Duration(seconds: 6), (_) {
-          Network.check().then(setOnline).catchError((_) {});
+          if (_background) return;
+          Network.check().then((v) => _background ? null : setOnline(v)).catchError((_) {});
         });
       } catch (_) {}
     }
@@ -99,6 +109,8 @@ class AppState extends ChangeNotifier {
   final Seed seed;
   StreamSubscription<bool>? _netSub;
   Timer? _poll;
+  AppLifecycleListener? _life;
+  bool _background = false;
   bool _gotNetEvent = false;
 
   DateTime get today => seed.today;
@@ -1136,6 +1148,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _netSub?.cancel();
     _poll?.cancel();
+    _life?.dispose();
     super.dispose();
   }
 }
