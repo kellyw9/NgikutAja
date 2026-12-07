@@ -252,13 +252,18 @@ service cloud.firestore {
     }
 
     // ---------- Pesanan tiket dan souvenir (pembayaran simulasi) ----------
-    // Hanya pembeli yang bisa membaca. Pesanan baru selalu pending; sesudah itu hanya status
-    // yang boleh berubah, sekali, dari pending ke berhasil atau gagal.
+    // Hanya pembeli yang bisa membaca. Pesanan baru selalu pending.
+    // gateway 'simulasi': pembeli sendiri yang menandai berhasil atau gagal (tombol bayar simulasi).
+    // gateway 'midtrans': status, metode, dan alamat halaman bayar hanya diubah backend pembayaran
+    // (Firebase Admin SDK, tidak terikat rules ini) setelah status dicek ke Midtrans.
     match /purchases/{id} {
-      allow read: if signedIn() && resource.data.buyerId == request.auth.uid;
+      // resource == null: dokumen belum ada (aplikasi memantau pesanan yang baru akan dibuat).
+      allow read: if signedIn() && (resource == null || resource.data.buyerId == request.auth.uid);
       allow create: if signedIn()
         && request.resource.data.buyerId == request.auth.uid
         && request.resource.data.status == 'pending'
+        && request.resource.data.get('gateway', 'simulasi') in ['simulasi', 'midtrans']
+        && !request.resource.data.keys().hasAny(['payUrl', 'snapToken', 'paidAt', 'midtransStatus', 'paymentType'])
         && request.resource.data.placeId is string
         && request.resource.data.items is list
         && request.resource.data.items.size() > 0
@@ -266,6 +271,7 @@ service cloud.firestore {
         && request.resource.data.amount >= 0;
       allow update: if signedIn()
         && resource.data.buyerId == request.auth.uid
+        && resource.data.get('gateway', 'simulasi') == 'simulasi'
         && resource.data.status == 'pending'
         && request.resource.data.status in ['berhasil', 'gagal']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);

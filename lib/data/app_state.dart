@@ -704,7 +704,7 @@ class AppState extends ChangeNotifier {
   late List<Transaction> transactions;
 
   /// Buat pesanan baru berstatus pending (pembayaran simulasi).
-  Transaction startPayment(Place p, List<OrderLine> lines, {required String method, DateTime? visitDate, Trip? trip}) {
+  Transaction startPayment(Place p, List<OrderLine> lines, {required String method, DateTime? visitDate, Trip? trip, String gateway = 'simulasi'}) {
     final now = DateTime.now();
     final tx = Transaction(
       id: Seed.trxId(now, (1000 + transactions.length * 37 % 9000).toString().padLeft(4, '0')),
@@ -718,6 +718,7 @@ class AppState extends ChangeNotifier {
       date: now,
       method: method,
       status: TxStatus.pending,
+      gateway: gateway,
     );
     transactions.insert(0, tx);
     onPaymentChanged?.call(tx);
@@ -728,6 +729,25 @@ class AppState extends ChangeNotifier {
   void completePayment(Transaction tx, {bool success = true}) {
     tx.status = success ? TxStatus.berhasil : TxStatus.gagal;
     onPaymentChanged?.call(tx);
+    notifyListeners();
+  }
+
+  /// Midtrans: buat transaksi di server lalu kembalikan alamat halaman pembayarannya.
+  /// Null kalau backend pembayaran belum diatur, dan aplikasi memakai simulasi.
+  Future<String> Function(Transaction tx)? onStartGateway;
+
+  /// Midtrans: pantau status pesanan yang diubah server (status, metode, alamat halaman bayar).
+  Stream<(TxStatus, String, String?)> Function(Transaction tx)? onWatchPayment;
+
+  bool get gatewayReady => onStartGateway != null && loggedIn;
+
+  /// Terapkan status dari server. Tidak menulis balik ke Firestore (status Midtrans milik server).
+  void applyPaymentUpdate(Transaction tx, TxStatus status, {String? method, String? payUrl}) {
+    final changed = tx.status != status || (method != null && method != tx.method) || (payUrl != null && payUrl != tx.payUrl);
+    if (!changed) return;
+    tx.status = status;
+    if (method != null) tx.method = method;
+    if (payUrl != null) tx.payUrl = payUrl;
     notifyListeners();
   }
 

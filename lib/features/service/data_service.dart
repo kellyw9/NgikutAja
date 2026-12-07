@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs; // diberi prefix: ada class Transaction juga di models.dart
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/material.dart' show GlobalKey, ScaffoldMessengerState, SnackBar, SnackBarAction, Text, VoidCallback;
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
+import 'payment_api.dart';
 import 'photo_codec.dart';
 
 /// Dipasang di MaterialApp supaya pesan penyimpanan bisa tampil di halaman mana pun.
@@ -46,9 +48,20 @@ void showSyncMessage(String message, {Object? error, VoidCallback? retry, Durati
 
 /// Baca dan tulis data per akun: itinerary, follow, wishlist, dan pembelian.
 class DataService {
-  DataService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
+  DataService(
+    this.uid, {
+    fs.FirebaseFirestore? db,
+    Future<String?> Function()? idToken,
+    Future<String> Function({required String orderId, required String idToken})? snap,
+  }) : _db = db ?? fs.FirebaseFirestore.instance,
+       _idToken = idToken ?? (() async => FirebaseAuth.instance.currentUser?.getIdToken()),
+       _snap = snap ?? createSnap;
   final String uid;
   final fs.FirebaseFirestore _db;
+
+  /// Token login untuk backend pembayaran, dan pemanggil `/api/snap`. Bisa diganti di tes.
+  final Future<String?> Function() _idToken;
+  final Future<String> Function({required String orderId, required String idToken}) _snap;
 
   /// Pemantau angka adopsi. Hanya satu set yang aktif, milik akun yang sedang masuk.
   static final List<StreamSubscription<Object?>> _watchers = [];
@@ -64,6 +77,11 @@ class DataService {
     app.onAdopted = (it, sample) => _run(addAdoption(it.id, sample));
     app.onRefreshFeed = () => refreshFeed(app);
     app.onFetchItinerary = (id) => fetchItinerary(app, id);
+    // Backend Midtrans sudah diatur: pembayaran lewat Midtrans, bukan simulasi.
+    if (paymentApi.isNotEmpty) {
+      app.onStartGateway = startGateway;
+      app.onWatchPayment = watchPayment;
+    }
   }
 
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
@@ -138,11 +156,11 @@ class DataService {
             .snapshots()
             .listen(
               (s) => apply({
-            for (final d in s.docs)
-              if (d.data()['adopted'] is num) d.id: _int(d.data()['adopted']),
-          }),
-          onError: (Object e) => debugPrint('Gagal memantau $collection: $e'),
-        ),
+                for (final d in s.docs)
+                  if (d.data()['adopted'] is num) d.id: _int(d.data()['adopted']),
+              }),
+              onError: (Object e) => debugPrint('Gagal memantau $collection: $e'),
+            ),
       );
     }
 
@@ -220,7 +238,10 @@ class DataService {
         }
       }),
     );
-    return [for (final it in loaded) if (it != null) it];
+    return [
+      for (final it in loaded)
+        if (it != null) it,
+    ];
   }
 
   /// Satu itinerary terbaru dari server, untuk halaman detail. Null kalau dokumennya sudah dihapus.
@@ -293,10 +314,7 @@ class DataService {
       lodging: _int(m['lodging']),
       publishedAt: _date(m['publishedAt']),
       plan: [
-        for (var d = 0; d < days; d++)
-          [
-            for (final s in stops.where((s) => _int(s['day']) == d)) stopFromMap(s),
-          ],
+        for (var d = 0; d < days; d++) [for (final s in stops.where((s) => _int(s['day']) == d)) stopFromMap(s)],
       ],
     );
   }
@@ -327,12 +345,49 @@ class DataService {
   }
 
   // ---------------- pesanan tiket tempat wisata ----------------
+  /// Id dokumen `purchases`, sekaligus order_id di Midtrans.
+  String purchaseId(Transaction tx) => '${uid}_${tx.date.millisecondsSinceEpoch}';
+
   Future<void> savePayment(Transaction tx) {
-    final ref = _db.collection('purchases').doc('${uid}_${tx.date.millisecondsSinceEpoch}');
+    // Pesanan Midtrans dibuat oleh startGateway, dan statusnya hanya diubah server.
+    if (tx.viaMidtrans) return Future.value();
+    final ref = _db.collection('purchases').doc(purchaseId(tx));
     // Pending = pesanan baru. Selain itu hanya statusnya yang berubah.
     if (tx.status != TxStatus.pending) return ref.update({'status': tx.status.name});
     return ref.set(orderToMap(tx, uid));
   }
+
+  /// Midtrans: simpan pesanan (pending) lalu minta halaman pembayaran ke backend.
+  /// Backend membaca pesanan ini dari Firestore, jadi harus sudah tersimpan sebelum dipanggil.
+  Future<String> startGateway(Transaction tx) async {
+    final id = purchaseId(tx);
+    final ref = _db.collection('purchases').doc(id);
+    // Ditulis sekali, tanpa membaca dulu (rules lama menolak membaca dokumen yang belum ada).
+    // Saat "Coba lagi" dokumennya mungkin sudah ada: menulis ulang dianggap mengubah, dan rules
+    // menolak karena status pesanan Midtrans hanya diubah server. Itu tanda sudah tersimpan.
+    if (!tx.savedRemote) {
+      final retry = tx.saveTried;
+      tx.saveTried = true;
+      try {
+        await ref.set(orderToMap(tx, uid)).timeout(const Duration(seconds: 15));
+      } on fs.FirebaseException catch (e) {
+        if (!(retry && e.code == 'permission-denied')) rethrow;
+      }
+      tx.savedRemote = true;
+    }
+    final token = await _idToken();
+    if (token == null) throw PaymentApiException('Masuk ulang dulu, lalu coba bayar lagi.', 401);
+    final url = await _snap(orderId: id, idToken: token);
+    tx.payUrl = url;
+    return url;
+  }
+
+  /// Midtrans: status pesanan yang diubah backend saat notifikasi Midtrans masuk.
+  Stream<(TxStatus, String, String?)> watchPayment(Transaction tx) =>
+      _db.collection('purchases').doc(purchaseId(tx)).snapshots().where((d) => d.exists).map((d) {
+        final m = d.data()!;
+        return (TxStatus.values.asNameMap()[m['status']] ?? TxStatus.pending, m['method'] as String? ?? tx.method, m['payUrl'] as String?);
+      });
 
   Future<List<Transaction>> _orders() async {
     final snap = await _db.collection('purchases').where('buyerId', isEqualTo: uid).get();
@@ -352,14 +407,14 @@ Map<String, dynamic> orderToMap(Transaction tx, String buyerId) => {
   'city': tx.city,
   'photo': tx.photo,
   'items': [
-    for (final l in tx.lines)
-      {'offerId': l.offer.id, 'name': l.offer.name, 'price': l.offer.price, 'unit': l.offer.unit, 'qty': l.qty},
+    for (final l in tx.lines) {'offerId': l.offer.id, 'name': l.offer.name, 'price': l.offer.price, 'unit': l.offer.unit, 'qty': l.qty},
   ],
   'amount': tx.amount,
   if (tx.visitDate != null) 'visitDate': fs.Timestamp.fromDate(tx.visitDate!),
   if (tx.tripId != null) 'tripId': tx.tripId,
   'method': tx.method,
   'status': tx.status.name,
+  'gateway': tx.gateway,
   'date': fs.Timestamp.fromDate(tx.date),
 };
 
@@ -375,22 +430,16 @@ Transaction orderFromMap(String id, Map<String, dynamic> m) => Transaction(
   lines: [
     for (final raw in (m['items'] as List? ?? const []))
       if (raw is Map)
-        OrderLine(
-          Offer(
-            raw['offerId'] as String? ?? '',
-            raw['name'] as String? ?? '',
-            _int(raw['price']),
-            raw['unit'] as String? ?? '',
-          ),
-          _int(raw['qty'], 1),
-        ),
+        OrderLine(Offer(raw['offerId'] as String? ?? '', raw['name'] as String? ?? '', _int(raw['price']), raw['unit'] as String? ?? ''), _int(raw['qty'], 1)),
   ],
   visitDate: (m['visitDate'] as fs.Timestamp?)?.toDate(),
   tripId: m['tripId'] as String?,
   date: (m['date'] as fs.Timestamp?)?.toDate() ?? DateTime.now(),
   method: m['method'] as String? ?? '-',
   status: TxStatus.values.asNameMap()[m['status']] ?? TxStatus.pending,
-);
+  gateway: m['gateway'] as String? ?? 'simulasi',
+  payUrl: m['payUrl'] as String?,
+)..savedRemote = true;
 
 /// [photos]: jatah foto dokumen yang sedang ditulis (lihat photo_codec.dart).
 Map<String, dynamic> stopToMap(Stop s, [PhotoBudget? photos]) => {
