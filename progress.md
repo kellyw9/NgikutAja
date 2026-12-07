@@ -61,6 +61,19 @@ Belum di-commit saat catatan ini ditulis. `flutter analyze` hanya info lama, 265
 - **Pelabuhan Ajibata belum punya titik peta**, jadi tidak ikut peringatan jarak dan check-in di sana manual.
 - **Privasi nomor HP.** Nomor disimpan sebagai hash SHA-256 di `phoneIndex`, bukan teks biasa, dan tidak tampil di profil. Karena jumlah nomor HP terbatas, hash ini masih bisa ditebak dengan mencoba semua nomor. Untuk tugas kuliah cukup, tapi jangan dianggap enkripsi.
 
+### Pembayaran Midtrans sandbox (8 Desember)
+
+Backend pembayaran ada di [`backend/`](backend/README.md) (Vercel). Panduan lengkap memasang, mengisi kunci, dan mencoba di sandbox ada di `backend/README.md`.
+
+- Aplikasi memakai Midtrans kalau dibuild dengan `--dart-define=PAYMENT_API=<alamat Vercel>`. Tanpa itu tetap simulasi.
+- Server Key Midtrans dan kunci service account Firebase hanya disimpan di Vercel, tidak di aplikasi atau repo.
+- Status pesanan Midtrans hanya diubah backend setelah dicek ke API status Midtrans. `firestore.rules` menolak aplikasi menandai pesanan Midtrans lunas sendiri.
+- Diuji: tes backend (`npm test`, 12 tes), tes aplikasi untuk alur Midtrans (7 tes), rules di emulator (123 dari 123), dan pembuatan transaksi Snap sungguhan di sandbox Midtrans dengan Server Key akun tim (berhasil, HTTP 201).
+- Backend sudah terpasang di `https://ngikutaja-payment.vercel.app`.
+- Diuji di HP Samsung (8 Desember): beli 1 tiket Istana Maimun, halaman Midtrans sandbox terbuka, bayar dengan kartu uji, lalu status di aplikasi berubah sendiri menjadi berhasil dengan metode "Kartu". Notifikasi saat itu dikirim manual ke `/api/notify` karena Payment Notification URL di dashboard Midtrans belum diisi; isinya tetap dicek ulang ke API status Midtrans.
+- Bug yang ketemu dan sudah diperbaiki: aplikasi membaca dokumen pesanan sebelum membuatnya, dan rules menolak membaca dokumen yang belum ada. Sekarang aplikasi langsung menulis, dan rules mengizinkan pembeli membaca dokumen pesanan yang belum ada.
+- Perlu dilakukan: isi Payment Notification URL di dashboard Midtrans dengan `https://ngikutaja-payment.vercel.app/api/notify`, lalu pasang ulang `firestore.rules`.
+
 ### Uji di HP Samsung dengan akun (8 Desember)
 
 Build debug di Samsung SM-S908E, setelah `firestore.rules` terbaru dipasang. Semua lolos, tanpa error di log:
@@ -147,5 +160,7 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 ### Berikutnya
 
 - Uji dengan dua akun: kirim dan terima permintaan teman, lalu chat. Uji check-in saat ada trip yang sedang berjalan.
+- Isi Payment Notification URL Midtrans (lihat Pembayaran Midtrans sandbox).
+- Pasang ulang `firestore.rules` (aturan pesanan Midtrans).
 - Cek harga dan jam buka di katalog tempat.
 - Poin 8: panduan memasang API sungguhan (pembayaran, peta, cuaca, notifikasi).

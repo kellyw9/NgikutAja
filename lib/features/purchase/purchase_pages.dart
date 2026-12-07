@@ -5,10 +5,28 @@ import 'package:flutter/material.dart';
 import '../../data/places.dart';
 import '../../widgets/ui.dart';
 import '../places/place_page.dart';
+import '../service/data_service.dart' show serverReason;
+import '../service/payment_api.dart';
 
 String txDate(DateTime d) => '${d.day} ${monthsShort[d.month - 1]} ${d.year}, ${fromMinutes(d.hour * 60 + d.minute)}';
 
-const _simNote = NgBanner(kind: BannerKind.info, icon: 'info', text: 'Mode simulasi: tidak ada uang sungguhan yang ditarik.');
+/// Catatan mode pembayaran: simulasi (tanpa backend) atau Midtrans.
+Widget _payNote(AppState app) => NgBanner(
+  kind: BannerKind.info,
+  icon: 'info',
+  text: !app.gatewayReady
+      ? 'Mode simulasi: tidak ada uang sungguhan yang ditarik.'
+      : paymentSandbox
+      ? 'Mode uji Midtrans (sandbox): tidak ada uang sungguhan yang ditarik.'
+      : 'Pembayaran diproses oleh Midtrans.',
+);
+
+/// Alasan gagal memulai pembayaran, untuk ditampilkan ke pengguna.
+String _startError(Object e) => e is PaymentApiException
+    ? e.message
+    : e is TimeoutException
+    ? 'Koneksi ke server terlalu lama.'
+    : serverReason(e);
 
 /// Isi keranjang sebelum dibayar: barang dari satu tempat dan tanggal kunjungannya.
 class OrderDraft {
@@ -40,7 +58,9 @@ void _retry(BuildContext context, Transaction tx, {bool replace = false}) {
     openPlace(context, p);
     return;
   }
-  final route = MaterialPageRoute<void>(builder: (_) => PaymentPage(draft: draft, method: tx.method));
+  final route = MaterialPageRoute<void>(
+    builder: (_) => PaymentPage(draft: draft, method: tx.method),
+  );
   replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route);
 }
 
@@ -97,9 +117,8 @@ class OrderConfirmPage extends StatelessWidget {
               _PlaceHead(name: d.place.name, city: d.place.city, photo: d.place.photo, visit: d.visitDate),
               if (d.trip != null) Meta('luggage', 'Untuk trip "${d.trip!.title}"'),
               KeyValueBox([..._lineRows(d.lines), ('Biaya layanan', rp(0))], total: ('Total pembayaran', rp(d.total)), fill: AppColors.surface),
-              if (d.visitDate != null)
-                Text('Tiket hanya berlaku pada ${dateLong(d.visitDate!)}.', style: AppText.small.muted),
-              _simNote,
+              if (d.visitDate != null) Text('Tiket hanya berlaku pada ${dateLong(d.visitDate!)}.', style: AppText.small.muted),
+              _payNote(AppScope.of(context)),
             ],
           ),
         ],
@@ -136,6 +155,7 @@ class _PaymentPageState extends State<PaymentPage> {
 
   Future<void> _pay() async {
     final app = AppScope.read(context);
+    if (app.gatewayReady) return _payMidtrans(app);
     final d = widget.draft;
     setState(() => processing = true);
     await Future<void>.delayed(const Duration(milliseconds: 1500));
@@ -156,9 +176,33 @@ class _PaymentPageState extends State<PaymentPage> {
     );
   }
 
+  /// Midtrans: pesanan disimpan, halaman pembayaran dibuka, lalu status diikuti dari server.
+  Future<void> _payMidtrans(AppState app) async {
+    final d = widget.draft;
+    setState(() => processing = true);
+    final tx = app.startPayment(d.place, d.lines, method: 'Midtrans', visitDate: d.visitDate, trip: d.trip, gateway: 'midtrans');
+    String? error;
+    try {
+      final url = await app.onStartGateway!(tx);
+      await launchPayPage(Uri.parse(url));
+    } catch (e) {
+      debugPrint('Midtrans belum bisa dimulai: $e');
+      error = _startError(e);
+    }
+    if (!mounted) return;
+    setState(() => processing = false);
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PaymentStatusPage(tx: tx, fromFlow: true, startError: error),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final total = widget.draft.total;
+    final midtrans = AppScope.of(context).gatewayReady;
     return PopScope(
       canPop: !processing,
       child: Scaffold(
@@ -170,47 +214,64 @@ class _PaymentPageState extends State<PaymentPage> {
             Gap(
               14,
               children: [
-                _simNote,
-                Text('Pilih metode pembayaran', style: AppText.h2),
-                BoxList(
-                  children: [
-                    for (final (icon, title, sub) in _methods)
-                      Opacity(
-                        opacity: processing && title != method ? .5 : 1,
-                        child: Semantics(
-                          inMutuallyExclusiveGroup: true,
-                          checked: title == method,
-                          child: Tap(
-                            onTap: processing ? null : () => setState(() => method = title),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 60),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                child: Row(
-                                  children: [
-                                    AppIcon(icon, size: 22),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(title, style: AppText.bodyStrong),
-                                          const SizedBox(height: 2),
-                                          Text(sub, style: AppText.small.muted),
-                                        ],
+                _payNote(AppScope.of(context)),
+                if (midtrans)
+                  NgCard(
+                    child: Row(
+                      children: [
+                        const AppIcon('account_balance_wallet', color: AppColors.muted),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Metode dipilih di halaman Midtrans setelah tombol di bawah ditekan: QRIS, e-wallet, transfer bank, atau kartu.',
+                            style: AppText.body,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  Text('Pilih metode pembayaran', style: AppText.h2),
+                  BoxList(
+                    children: [
+                      for (final (icon, title, sub) in _methods)
+                        Opacity(
+                          opacity: processing && title != method ? .5 : 1,
+                          child: Semantics(
+                            inMutuallyExclusiveGroup: true,
+                            checked: title == method,
+                            child: Tap(
+                              onTap: processing ? null : () => setState(() => method = title),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 60),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                  child: Row(
+                                    children: [
+                                      AppIcon(icon, size: 22),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(title, style: AppText.bodyStrong),
+                                            const SizedBox(height: 2),
+                                            Text(sub, style: AppText.small.muted),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    RadioMark(title == method),
-                                  ],
+                                      RadioMark(title == method),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ],
@@ -218,7 +279,12 @@ class _PaymentPageState extends State<PaymentPage> {
         bottomNavigationBar: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
-            child: NgButton(processing ? 'Memproses pembayaran...' : 'Bayar ${rp(total)}', expand: true, loading: processing, onPressed: _pay),
+            child: NgButton(
+              processing ? (midtrans ? 'Menyiapkan pembayaran...' : 'Memproses pembayaran...') : 'Bayar ${rp(total)}',
+              expand: true,
+              loading: processing,
+              onPressed: _pay,
+            ),
           ),
         ),
       ),
@@ -260,9 +326,12 @@ class TicketCard extends StatelessWidget {
 
 /// 8.3 Status Pembayaran: pending, berhasil, gagal.
 class PaymentStatusPage extends StatefulWidget {
-  const PaymentStatusPage({super.key, required this.tx, this.offlineFail = false, this.fromFlow = false});
+  const PaymentStatusPage({super.key, required this.tx, this.offlineFail = false, this.fromFlow = false, this.startError});
   final Transaction tx;
   final bool offlineFail;
+
+  /// Midtrans: alasan halaman pembayaran belum bisa dibuat saat tombol bayar ditekan.
+  final String? startError;
 
   /// Dibuka langsung dari alur bayar: tombol tutup kembali ke halaman tempat.
   final bool fromFlow;
@@ -275,10 +344,51 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
   Timer? _t;
   late int left = (15 * 60 - DateTime.now().difference(widget.tx.date).inSeconds).clamp(0, 15 * 60);
 
+  /// Midtrans: status pesanan dari Firestore (diubah backend saat notifikasi Midtrans masuk).
+  StreamSubscription<(TxStatus, String, String?)>? _watch;
+  late String? _error = widget.startError;
+  bool _starting = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_watch == null && widget.tx.viaMidtrans) _subscribe();
+  }
+
+  void _subscribe() {
+    final app = AppScope.read(context);
+    _watch?.cancel();
+    _watch = app.onWatchPayment
+        ?.call(widget.tx)
+        .listen(
+          (e) => app.applyPaymentUpdate(widget.tx, e.$1, method: e.$2, payUrl: e.$3),
+          onError: (Object e) => debugPrint('Gagal memantau pembayaran: $e'),
+        );
+  }
+
+  /// Midtrans: buat ulang halaman pembayaran lalu buka.
+  Future<void> _startAgain(AppState app) async {
+    setState(() {
+      _starting = true;
+      _error = null;
+    });
+    try {
+      final url = await app.onStartGateway!(widget.tx);
+      // Pemantauan yang gagal karena pesanan belum tersimpan dimulai ulang.
+      if (mounted) _subscribe();
+      await launchPayPage(Uri.parse(url));
+    } catch (e) {
+      debugPrint('Midtrans belum bisa dimulai: $e');
+      _error = _startError(e);
+    }
+    if (mounted) setState(() => _starting = false);
+  }
+
   @override
   void initState() {
     super.initState();
-    if (widget.tx.status == TxStatus.pending) {
+    // Simulasi: hitung mundur 15 menit di HP. Midtrans: batas waktu dari Midtrans sendiri.
+    if (widget.tx.status == TxStatus.pending && !widget.tx.viaMidtrans) {
       _t = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
         setState(() => left--);
@@ -293,7 +403,41 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
   @override
   void dispose() {
     _t?.cancel();
+    _watch?.cancel();
     super.dispose();
+  }
+
+  Widget _midtransPending(AppState app, Transaction tx) {
+    final hasPage = tx.payUrl != null;
+    return _frame(
+      StatusView(
+        top: true,
+        icon: 'hourglass_top',
+        tone: AppColors.yellowPale,
+        title: hasPage ? 'Menunggu pembayaran' : 'Halaman pembayaran belum terbuka',
+        text: hasPage
+            ? 'Selesaikan pembayaran di halaman Midtrans. Status di sini berubah sendiri setelah pembayaran diterima.'
+            : _error ?? 'Halaman pembayaran Midtrans belum dibuat untuk pesanan ini.',
+        middle: KeyValueBox([
+          ('Tempat', tx.placeName),
+          ('Pesanan', tx.summary),
+          ('Metode pembayaran', tx.method == 'Midtrans' ? 'Dipilih di halaman Midtrans' : tx.method),
+          ('Total', rp(tx.amount)),
+        ], fill: AppColors.surface),
+        actions: [
+          if (hasPage)
+            NgButton('Buka halaman pembayaran', icon: 'north_east', expand: true, onPressed: () => launchPayPage(Uri.parse(tx.payUrl!)))
+          else if (app.onStartGateway != null)
+            NgButton(
+              _starting ? 'Menyiapkan pembayaran...' : 'Coba lagi',
+              expand: true,
+              loading: _starting,
+              onPressed: _starting ? null : () => _startAgain(app),
+            ),
+          NgButton('Tutup', kind: BtnKind.secondary, expand: true, onPressed: _close),
+        ],
+      ),
+    );
   }
 
   @override
@@ -301,6 +445,8 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
     final app = AppScope.of(context);
     final tx = widget.tx;
     switch (tx.status) {
+      case TxStatus.pending when tx.viaMidtrans:
+        return _midtransPending(app, tx);
       case TxStatus.pending:
         final mm = (left ~/ 60).toString().padLeft(2, '0'), ss = (left % 60).toString().padLeft(2, '0');
         return _frame(
@@ -349,11 +495,7 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
               12,
               children: [
                 TicketCard(tx),
-                KeyValueBox([
-                  ('Waktu transaksi', txDate(tx.date)),
-                  ('Metode pembayaran', tx.method),
-                  ('Total bayar', rp(tx.amount)),
-                ], fill: AppColors.surface),
+                KeyValueBox([('Waktu transaksi', txDate(tx.date)), ('Metode pembayaran', tx.method), ('Total bayar', rp(tx.amount))], fill: AppColors.surface),
               ],
             ),
             actions: [
@@ -375,7 +517,9 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
             tone: AppColors.negativePale,
             iconColor: AppColors.negativeInk,
             title: 'Pembayaran gagal',
-            text: widget.offlineFail
+            text: tx.viaMidtrans
+                ? 'Pembayaran dibatalkan, ditolak, atau melewati batas waktu di Midtrans. Tidak ada saldo yang ditarik.'
+                : widget.offlineFail
                 ? 'Koneksi terputus sebelum transaksi selesai. Tidak ada saldo yang ditarik.'
                 : 'Waktu pembayaran telah habis sebelum transaksi selesai. Tidak ada saldo yang ditarik.',
             middle: KeyValueBox([
@@ -486,10 +630,7 @@ class TransactionDetailPage extends StatelessWidget {
           Gap(
             14,
             children: [
-              if (tx.status == TxStatus.berhasil)
-                TicketCard(tx)
-              else
-                _PlaceHead(name: tx.placeName, city: tx.city, photo: tx.photo, visit: tx.visitDate),
+              if (tx.status == TxStatus.berhasil) TicketCard(tx) else _PlaceHead(name: tx.placeName, city: tx.city, photo: tx.photo, visit: tx.visitDate),
               KeyValueBox(_lineRows(tx.lines), total: ('Total pembayaran', rp(tx.amount)), fill: AppColors.surface),
               KeyValueBox([
                 ('ID transaksi', tx.id),

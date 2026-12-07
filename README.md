@@ -43,7 +43,7 @@ Aplikasi ini menggabungkan perencana perjalanan, media sosial, dan marketplace t
 
 ### Fitur Marketplace
 
-11. **Tempat Wisata dan Tiket**: Katalog tempat wisata yang disusun tim (info, jam buka, titik peta). Yang bisa dibeli hanya tiket masuk; sewa, pemandu, dan souvenir ditulis sebagai keterangan di halaman tempat. Tanggal tiket mengikuti hari kunjungan di trip. Pembayaran disimulasikan.
+11. **Tempat Wisata dan Tiket**: Katalog tempat wisata yang disusun tim (info, jam buka, titik peta). Yang bisa dibeli hanya tiket masuk; sewa, pemandu, dan souvenir ditulis sebagai keterangan di halaman tempat. Tanggal tiket mengikuti hari kunjungan di trip. Pembayaran lewat Midtrans (sandbox) kalau backend di `backend/` sudah dipasang; tanpa backend, pembayaran disimulasikan.
 12. **Wishlist**: Menyimpan itinerary yang ingin dipakai nanti.
 13. **Creator Dashboard**: Statistik untuk creator: jumlah dilihat, diadopsi, disukai, dan rating.
 

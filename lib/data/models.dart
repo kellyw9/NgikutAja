@@ -466,6 +466,8 @@ class Transaction {
     required this.date,
     required this.method,
     required this.status,
+    this.gateway = 'simulasi',
+    this.payUrl,
   });
   final String id;
   final String placeId;
@@ -480,8 +482,25 @@ class Transaction {
   /// Trip yang memuat tempat ini, kalau pesanan dibuat dari trip.
   final String? tripId;
   final DateTime date;
-  final String method;
+
+  /// Metode bayar. Untuk Midtrans diisi server setelah pengguna memilih (QRIS, Transfer Bank, ...).
+  String method;
   TxStatus status;
+
+  /// 'simulasi' (tombol bayar langsung berhasil) atau 'midtrans' (status hanya diubah server).
+  final String gateway;
+
+  /// Halaman pembayaran Midtrans (Snap) untuk pesanan ini, kalau sudah dibuat.
+  String? payUrl;
+
+  bool get viaMidtrans => gateway == 'midtrans';
+
+  /// Dokumen pesanan sudah ada di Firestore (tidak disimpan di dokumen). Pesanan yang dimuat dari
+  /// server dianggap sudah tersimpan, jadi Midtrans tidak perlu membaca dulu sebelum menulis.
+  bool savedRemote = false;
+
+  /// Penyimpanan pernah dicoba (mungkin berhasil walau balasannya tidak sempat diterima).
+  bool saveTried = false;
 
   int get amount => lines.fold(0, (a, l) => a + l.total);
   int get count => lines.fold(0, (a, l) => a + l.qty);

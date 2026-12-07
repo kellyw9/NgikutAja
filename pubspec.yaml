@@ -39,6 +39,7 @@ dependencies:
   path_parsing: ^1.1.0
   image_picker: ^1.2.4
   url_launcher: ^6.3.3
+  http: ^1.2.2
   share_plus: ^13.3.1
   connectivity_plus: ^7.3.1
   shared_preferences: ^2.5.6

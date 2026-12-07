@@ -128,7 +128,8 @@ class _PlacePageState extends State<PlacePage> {
               icon: 'luggage',
               text:
                   'Ada di trip "${v.$1.title}", Hari ${v.$2 + 1}'
-                  '${v.$1.dayDate(v.$2) == null ? '' : ' (${dateShort(v.$1.dayDate(v.$2)!)})'}. Tanggal tiket mengikuti hari itu.',
+                  '${v.$1.dayDate(v.$2) == null ? '' : ' (${dateShort(v.$1.dayDate(v.$2)!)})'}.'
+                  '${p.offers.isEmpty ? '' : ' Tanggal tiket mengikuti hari itu.'}',
             ),
           if (paid.isNotEmpty)
             NgBanner(
@@ -188,7 +189,10 @@ class _PlacePageState extends State<PlacePage> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 0),
-              child: Text('Harga dari katalog NgikutAja. Pembayaran masih simulasi.', style: AppText.small.muted),
+              child: Text(
+                app.gatewayReady ? 'Harga dari katalog NgikutAja. Pembayaran lewat Midtrans.' : 'Harga dari katalog NgikutAja. Pembayaran masih simulasi.',
+                style: AppText.small.muted,
+              ),
             ),
           ],
           if (p.extras.isNotEmpty) ...[
