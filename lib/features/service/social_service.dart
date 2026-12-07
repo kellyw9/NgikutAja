@@ -2,12 +2,11 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs;
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:flutter/material.dart' show SnackBar, Text;
 
 import '../../core/format.dart';
 import '../../data/app_state.dart';
 import '../../data/models.dart';
-import 'data_service.dart' show syncMessengerKey, tintOf;
+import 'data_service.dart' show serverReason, showSyncMessage, tintOf;
 
 /// Fitur sosial yang tersimpan di Firestore: like, jumlah dilihat, komentar, serta rating dan ulasan.
 ///
@@ -58,19 +57,14 @@ class SocialService {
       final snap = await _db.collection('users').doc(uid).collection('likes').get().timeout(const Duration(seconds: 15));
       app.applyLiked(uid, snap.docs.map((d) => d.id).toSet());
     } catch (e) {
-      _notify('Gagal memuat itinerary yang kamu sukai: $e');
+      showSyncMessage('Itinerary yang kamu sukai belum bisa dimuat. ${serverReason(e)}', error: e, retry: () => load(app));
     }
     watchStats(app);
   }
 
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
   void _run(Future<void> job) {
-    job.catchError((Object e) => _notify('Gagal menyimpan ke server: $e'));
-  }
-
-  void _notify(String message) {
-    debugPrint(message);
-    syncMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 6)));
+    job.catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
   }
 
   // ---------------- like ----------------

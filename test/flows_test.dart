@@ -6,11 +6,17 @@ import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/auth/login_page.dart';
 import 'package:ngikutaja/features/create/create_itinerary_page.dart';
+import 'package:ngikutaja/data/places.dart';
 import 'package:ngikutaja/features/explore/itinerary_detail_page.dart';
+import 'package:ngikutaja/features/places/place_page.dart';
 import 'package:ngikutaja/features/profile/wishlist_page.dart';
 import 'package:ngikutaja/features/shell/home_shell.dart';
 import 'package:ngikutaja/features/trips/customize_page.dart';
+import 'package:ngikutaja/features/trips/trip_detail_page.dart';
+import 'package:ngikutaja/widgets/layout.dart' show HeroScrim;
+import 'package:ngikutaja/core/format.dart';
 import 'package:ngikutaja/widgets/basics.dart';
+import 'package:ngikutaja/widgets/inputs.dart' show NgField;
 
 AppState newState({bool loggedIn = true}) => AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwork: false)
   ..onboarded = true
@@ -107,26 +113,62 @@ void main() {
     expect(t.plan[0].last.start, '14.45');
   });
 
-  testWidgets('Beli itinerary berbayar dengan QRIS (simulasi) membuka detail penuh', (tester) async {
+  testWidgets('Beli tiket Holbung untuk trip: tanggal ikut hari trip, bayar QRIS berhasil', (tester) async {
     await phone(tester);
     final s = newState();
-    final toba = s.itinerary('toba');
-    await tester.pumpWidget(host(s, PaidPreviewPage(it: toba)));
-    expect(find.text('4 aktivitas di Hari 2 terkunci'), findsOneWidget);
-    await tapText(tester, 'Beli Rp25.000', button: true);
+    await tester.pumpWidget(host(s, PlacePage(place: placeById('holbung')!)));
+    // Holbung ada di Hari 1 trip "Danau Toba bareng teman kampus" yang mulai hari ini.
+    expect(find.textContaining('Ada di trip "Danau Toba bareng teman kampus", Hari 1'), findsOneWidget);
+    final plus = find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Tambah');
+    await tester.ensureVisible(plus);
+    await tester.tap(plus);
+    await tester.pump();
+    await tester.tap(plus);
+    await tester.pump();
+    expect(find.text(dateLong(s.today)), findsOneWidget);
+    await tapText(tester, 'Lanjut', button: true);
     await tester.pumpAndSettle();
-    await tapText(tester, 'Lanjut pembayaran', button: true);
+    expect(find.text('2 × Tiket masuk'), findsOneWidget);
+    await tapText(tester, 'Pilih pembayaran', button: true);
     await tester.pumpAndSettle();
-    await tapText(tester, 'Konfirmasi pembelian', button: true);
-    await tester.pumpAndSettle();
-    await tapText(tester, 'Bayar Rp25.000', button: true);
+    await tapText(tester, 'Bayar Rp20.000', button: true);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Memproses pembayaran...'), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(find.text('Pembayaran berhasil'), findsOneWidget);
-    expect(s.purchased, contains('toba'));
-    expect(s.transactions.first.status, TxStatus.berhasil);
+    final tx = s.transactions.first;
+    expect(tx.status, TxStatus.berhasil);
+    expect(tx.amount, 20000);
+    expect(tx.tripId, 'toba-kampus');
+    expect(sameDay(tx.visitDate!, s.today), isTrue);
+    expect(find.text(tx.id), findsOneWidget);
+  });
+
+  testWidgets('Tiket butuh tanggal kunjungan; kolomnya tidak merah sebelum dipilih', (tester) async {
+    await phone(tester);
+    final s = newState();
+    // Prambanan tidak ada di trip mana pun, jadi tanggal belum terisi.
+    await tester.pumpWidget(host(s, PlacePage(place: placeById('prambanan')!)));
+    final plus = find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Tambah');
+    Finder next() => find.widgetWithText(NgButton, 'Lanjut');
+    await tester.ensureVisible(plus.first);
+    await tester.tap(plus.first);
+    await tester.pump();
+    expect(find.text('Pilih tanggal kunjungan dulu'), findsOneWidget);
+    expect(tester.widget<NgButton>(next()).onPressed, isNull);
+    expect(tester.widget<NgField>(find.widgetWithText(NgField, 'Tanggal kunjungan')).error, isNull);
+  });
+
+  testWidgets('Tempat tanpa tiket: hanya info dan "Juga ada di sini", tanpa tombol beli', (tester) async {
+    await phone(tester);
+    final s = newState();
+    await tester.pumpWidget(host(s, PlacePage(place: placeById('malioboro')!)));
+    expect(find.text('Belum ada tiket untuk tempat ini di NgikutAja.'), findsOneWidget);
+    expect(find.text('Juga ada di sini'), findsOneWidget);
+    expect(find.textContaining('Kemeja batik cap'), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Tambah'), findsNothing);
+    expect(find.widgetWithText(NgButton, 'Lanjut'), findsNothing);
   });
 
   testWidgets('Create: judul wajib, hari tanpa stop menahan publish', (tester) async {
@@ -169,5 +211,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Masuk dulu ke akunmu'), findsOneWidget);
     expect(s.wishlist.length, 3); // tidak berubah
+  });
+
+  testWidgets('Tamu: membuka detail itinerary langsung diminta masuk', (tester) async {
+    await phone(tester);
+    final s = newState(loggedIn: false);
+    await tester.pumpWidget(host(s, const HomeShell()));
+    await tester.pump(const Duration(seconds: 1));
+    final it = s.itinerary('medan');
+    await tester.tap(find.text(it.title).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Masuk dulu ke akunmu'), findsOneWidget);
+    expect(find.textContaining('Jadwal lengkap, peta rute'), findsOneWidget);
+    expect(find.byType(ItineraryDetailPage), findsNothing);
+  });
+
+  testWidgets('Sudah masuk: kartu itinerary membuka detail', (tester) async {
+    await phone(tester);
+    final s = newState();
+    await tester.pumpWidget(host(s, const HomeShell()));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text(s.itinerary('medan').title).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ItineraryDetailPage), findsOneWidget);
+    expect(find.text('Masuk dulu ke akunmu'), findsNothing);
+  });
+
+  testWidgets('Halaman berfoto hero: status bar diberi latar begitu halaman digulir', (tester) async {
+    await phone(tester);
+    tester.view.padding = const FakeViewPadding(top: 24 * 3);
+    final s = newState();
+    await tester.pumpWidget(host(s, TripDetailPage(trip: s.trips[1])));
+    await tester.pump(const Duration(seconds: 1));
+    double scrim() => tester.widget<AnimatedOpacity>(find.descendant(of: find.byType(HeroScrim), matching: find.byType(AnimatedOpacity))).opacity;
+    expect(scrim(), 0, reason: 'di atas foto status bar tetap transparan');
+    // Geser sedikit saja sudah cukup: tombol kembali tidak boleh lewat di bawah jam.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -60));
+    await tester.pumpAndSettle();
+    expect(scrim(), 1);
+    await tester.drag(find.byType(ListView).first, const Offset(0, 200));
+    await tester.pumpAndSettle();
+    expect(scrim(), 0);
   });
 }

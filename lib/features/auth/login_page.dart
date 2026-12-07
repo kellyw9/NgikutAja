@@ -193,6 +193,19 @@ class _LoginPageState extends State<LoginPage> {
                           label: googleLoading ? 'Sedang masuk...' : 'Masuk dengan Google',
                           onTap: _handleGoogleLogin,
                         ),
+                        if (!widget.popOnSuccess) ...[
+                          const SizedBox(height: 12),
+                          NgButton(
+                            'Lihat-lihat dulu tanpa akun',
+                            kind: BtnKind.text,
+                            expand: true,
+                            onPressed: () {
+                              final app = AppScope.read(context)..browseAsGuest();
+                              startGuest(app);
+                              resetTo(context, const HomeShell());
+                            },
+                          ),
+                        ],
                         const Spacer(),
                         const SizedBox(height: 24),
                         Center(

@@ -1,26 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../friends/friends_pages.dart';
 import 'itinerary_detail_page.dart';
 
 /// 2.4 Profil Creator.
-class CreatorProfilePage extends StatefulWidget {
+class CreatorProfilePage extends StatelessWidget {
   const CreatorProfilePage({super.key, required this.c});
   final Creator c;
 
   @override
-  State<CreatorProfilePage> createState() => _CreatorProfilePageState();
-}
-
-class _CreatorProfilePageState extends State<CreatorProfilePage> {
-  bool paidOnly = false;
-
-  @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final c = widget.c;
     final all = app.byCreator(c).where((x) => !x.isDraft).toList();
-    final list = paidOnly ? all.where((x) => x.isPaid).toList() : all;
     final following = app.isFollowing(c);
     return Scaffold(
       backgroundColor: AppColors.ground,
@@ -37,37 +29,36 @@ class _CreatorProfilePageState extends State<CreatorProfilePage> {
             itins: all.length,
             action: c == app.me
                 ? const SizedBox()
-                : NgButton(
-                    following ? 'Mengikuti' : 'Ikuti',
-                    kind: following ? BtnKind.ghost : BtnKind.primary,
-                    size: BtnSize.md,
-                    expand: true,
-                    icon: following ? 'check' : null,
-                    onPressed: () => requireLogin(context) ? app.toggleFollow(c) : null,
+                : Row(
+                    children: [
+                      Expanded(
+                        child: NgButton(
+                          following ? 'Mengikuti' : 'Ikuti',
+                          kind: following ? BtnKind.ghost : BtnKind.primary,
+                          size: BtnSize.md,
+                          expand: true,
+                          icon: following ? 'check' : null,
+                          onPressed: () => requireLogin(context) ? app.toggleFollow(c) : null,
+                        ),
+                      ),
+                      // Creator contoh bawaan bukan akun sungguhan: tidak bisa dijadikan teman setelah login ke server.
+                      if (app.uid == null || !app.seed.creators.containsKey(c.id)) ...[
+                        const SizedBox(width: 10),
+                        Expanded(child: FriendButton(Person(c.name, c.handle, c.tint, c.id), expand: true)),
+                      ],
+                    ],
                   ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(kMargin, 20, kMargin, 0),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    Expanded(child: Text('Itinerary', style: AppText.h2)),
-                    NgChip('Semua', selected: !paidOnly, onTap: () => setState(() => paidOnly = false)),
-                    const SizedBox(width: 8),
-                    NgChip('Berbayar', selected: paidOnly, onTap: () => setState(() => paidOnly = true)),
-                  ],
-                ),
+                Align(alignment: Alignment.centerLeft, child: Text('Itinerary', style: AppText.h2)),
                 const SizedBox(height: 14),
-                if (list.isEmpty)
-                  const EmptyState(
-                    icon: 'map',
-                    title: 'Belum ada itinerary berbayar',
-                    text: 'Semua itinerary creator ini bisa diadopsi gratis.',
-                    height: 200,
-                  )
+                if (all.isEmpty)
+                  const EmptyState(icon: 'map', title: 'Belum ada itinerary', text: 'Creator ini belum mempublish itinerary.', height: 200)
                 else
-                  Grid2(list, onTap: (it) => openItinerary(context, it), onGuest: () => requireLogin(context)),
+                  Grid2(all, onTap: (it) => openItinerary(context, it), onGuest: () => requireLogin(context)),
               ],
             ),
           ),

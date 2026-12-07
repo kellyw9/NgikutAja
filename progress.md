@@ -1,6 +1,6 @@
 # Progress NgikutAja
 
-Terakhir diperbarui: 4 Desember 2026
+Terakhir diperbarui: 7 Desember 2026
 
 Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah berisi `main`, `login-firebase`, `create-publish`), `explore-feed`, `itinerary-detail`, `search-filter`, `travelmode-offlinetrip` (berisi semua `travelmode-*`), dan `adopt-customize`. Hasilnya: `flutter analyze` tanpa error, 183 tes lolos.
 
@@ -8,11 +8,11 @@ Semua branch tim sudah digabung di `testing-viter`: `anggota6-social` (sudah ber
 
 | Anggota | Sudah jalan di aplikasi | Belum |
 |---|---|---|
-| 1. Autentikasi & Profil | Daftar, login email dan Google, reset password, logout, validasi input, profil dan minat liburan di Firestore | Putuskan apakah tamu boleh melihat Explore tanpa login (sekarang AuthWrapper langsung membuka Login) |
-| 2. Create & Publish | Itinerary per hari, detail tempat, draft, terbit gratis atau berbayar, titik tempat dipilih di peta | Itinerary contoh dan tempat lama belum punya titik, jadi check-in di sana masih manual |
+| 1. Autentikasi & Profil | Daftar, login email dan Google, reset password, logout, validasi input, profil dan minat liburan di Firestore, mode tamu (lihat 7 Desember) | |
+| 2. Create & Publish | Itinerary per hari, detail tempat, draft, terbit (semua gratis sejak 7 Desember), titik tempat dipilih di peta atau dari katalog tempat | Itinerary contoh dan tempat lama belum punya titik, jadi check-in di sana masih manual |
 | 3. Explore, Search & Detail | Feed dari Firestore, pencarian kota, filter, detail dan profil creator, segarkan detail itinerary | |
-| 4. Adopt & Customize | Adopsi, tanggal berangkat, ubah urutan, tambah, hapus, dan pindah tempat, peringatan jadwal padat (tersimpan di Firestore) | Modul `lib/features/adopt_customize/` belum dipakai aplikasi dan fiturnya dobel dengan yang sudah ada. Perlu keputusan tim |
-| 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline, check-in GPS radius 100 m, riwayat check-in, peta tempat | Halaman di `lib/travel_mode/` sudah dibawa ke desain aplikasi (lihat Integrasi 4 Desember). Perlu keputusan tim: folder lamanya dihapus atau disimpan |
+| 4. Adopt & Customize | Adopsi, tanggal berangkat, ubah urutan, tambah, hapus, dan pindah tempat, peringatan jadwal padat (tersimpan di Firestore) | |
+| 5. Travel Mode & Mobile | Agenda, navigasi Google Maps, progres, pengingat jadwal lokal, simpan trip offline, check-in GPS radius 100 m, riwayat check-in, peta tempat | |
 | 6. Social & Marketplace | Like, komentar, simpan, follow, rating dan review terverifikasi, simulasi bayar, dashboard creator, security rules (sudah diuji di emulator) | |
 
 ## Integrasi 4 Desember
@@ -39,7 +39,38 @@ Login Google sempat gagal karena SHA-1 laptop build belum terdaftar di Firebase.
 
 ### Catatan izin
 
-Izin kontak diminta setelah login (`home_shell.dart`), tapi belum ada fitur yang memakai kontak. Kalau izin ini syarat tugas, sebaiknya dikaitkan ke fitur yang jelas, misalnya undang anggota trip dari kontak. Izin tanpa kegunaan bisa ditolak Play Store.
+Sejak 7 Desember izin kontak tidak lagi diminta setelah login. Izin baru diminta saat pengguna membuka Teman, lalu Tambah teman, lalu "Cari dari kontak HP".
+
+## Pengembangan 7 Desember (`pengembangan-viter`)
+
+Belum di-commit saat catatan ini ditulis. `flutter analyze` hanya info lama, 265 tes lolos, rules diuji di emulator 112 dari 112.
+
+| Poin | Hasil |
+|---|---|
+| 1. Mode tamu | "Lihat-lihat dulu tanpa akun" di halaman login. Tamu bisa melihat Explore, Cari, dan katalog tiket. Detail itinerary, Trip Saya, Profil, wishlist, beli, dan komentar meminta masuk dulu. |
+| 2. `adopt_customize` dan `lib/travel_mode/` | Dipindah ke `arsip_modul/` di folder TubesPemob (di luar repo), dengan catatan `BACA.md`. `check_in_service.dart` dan `notification_service.dart` masih dipakai, jadi tetap di `lib/travel_mode/`. |
+| 3. Izin kontak | Dipakai untuk fitur Teman: cari username, cari dari kontak HP, permintaan pertemanan (terima atau tolak), dan chat khusus teman. Tetap ada Pengikut dan Mengikuti seperti sebelumnya. |
+| 4. UI/UX | Teks yang berdempet dirapikan (rincian pesanan, banner, editor hari, pengeluaran, recap). Splash beranimasi saat aplikasi dibuka, transisi pudar saat pindah konteks (onboarding, login, logout), pudar saat ganti tab, dan centang beranimasi di momen berhasil. Semua animasi mati kalau "kurangi animasi" aktif di HP. |
+| 5. Transaksi | Itinerary tidak lagi dijual, semua gratis. Yang bisa dibeli hanya tiket masuk tempat wisata, dengan tanggal berlaku. Sewa, pemandu, dan souvenir tidak jadi transaksi; ditulis di halaman tempat sebagai "Juga ada di sini" tanpa harga. Pembayaran masih simulasi. |
+| 6. Data tempat wisata | `lib/data/places.dart`: 26 tempat, masing-masing dengan alamat, jam buka, deskripsi, tiket (`offers`, 15 tempat), dan keterangan lain (`extras`). |
+| 7. Batasan wilayah dan hari | Hanya peringatan, tidak memblokir: tempat yang belum buka atau sudah tutup di jam jadwal, tempat yang jauh dari tempat lain di hari yang sama, dan jeda yang terlalu pendek untuk jarak perjalanannya. Tanggal tiket mengikuti hari kunjungan di trip. |
+
+### Perlu dicek tim
+
+- **Harga tiket, jam buka, alamat, dan keterangan di katalog** (`places.dart`) masih data contoh yang disusun dari informasi umum. Mohon dicek dan disesuaikan sebelum dipakai untuk demo. Di aplikasi sudah tertulis "Harga dari katalog NgikutAja. Pembayaran masih simulasi."
+- **Pelabuhan Ajibata belum punya titik peta**, jadi tidak ikut peringatan jarak dan check-in di sana manual.
+- **Rules harus dipasang ulang.** `firestore.rules` bertambah koleksi `profiles`, `phoneIndex`, `friendRequests`, `friendships` (beserta `messages`), dan aturan pembelian berubah. Sebelum dipasang, fitur Teman dan pembelian akan ditolak server. Perintahnya ada di bagian Security rules di bawah.
+- **Privasi nomor HP.** Nomor disimpan sebagai hash SHA-256 di `phoneIndex`, bukan teks biasa, dan tidak tampil di profil. Karena jumlah nomor HP terbatas, hash ini masih bisa ditebak dengan mencoba semua nomor. Untuk tugas kuliah cukup, tapi jangan dianggap enkripsi.
+
+### Uji di emulator Android (7 Desember)
+
+Emulator Android 17 (API 37), build debug. Yang dicoba: buka pertama kali (splash, onboarding, login), masuk sebagai tamu, ketuk itinerary dan tab Trip Saya sebagai tamu (sheet "Masuk dulu" muncul), katalog tiket dan halaman tempat. Temuan yang sudah diperbaiki:
+
+- **Splash bawaan Android 12+ memotong logo.** Android memasang ikon splash di dalam masker lingkaran, jadi "Aja" dan tagline terpotong, lalu splash Flutter muncul dengan ukuran berbeda. Sekarang splash bawaan hanya warna tinta, lalu logo dan garis rute digambar Flutter. Pengaturannya di `flutter_native_splash` (`pubspec.yaml`); kalau diubah, jalankan `dart run flutter_native_splash:create`.
+- **Pesan error teknis tampil ke pengguna**, misalnya "TimeoutException after 0:00:15". Sekarang pesannya kalimat biasa dengan tombol "Coba lagi". Detail teknisnya tetap masuk log.
+- **Muatan pertama dari Firestore setelah instal** di emulator lebih dari 15 detik. Percobaan kedua langsung berhasil. Sekarang pengguna bisa menekan "Coba lagi".
+- **Teks lewat di bawah jam status bar** di halaman berfoto besar (detail itinerary, detail trip, tempat wisata, stop Travel Mode) saat digulir. Sekarang status bar diberi latar krem dan ikon gelap begitu halaman mulai digulir (`HeroScrim`).
+- **Kolom tanggal kunjungan langsung merah** begitu tiket dipilih, sebelum pengguna sempat memilih tanggal. Sekarang kolomnya netral, dan keterangan di sebelah tombol "Lanjut" menulis "Pilih tanggal kunjungan dulu".
 
 ## Anggota 6: Social, Marketplace & Integrasi
 
@@ -104,5 +135,6 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 
 ### Berikutnya
 
-- Keputusan tim soal modul `adopt_customize` dan mode tamu.
-- Keputusan tim: folder `lib/travel_mode/` dihapus atau disimpan.
+- Pasang ulang `firestore.rules` (lihat Pengembangan 7 Desember).
+- Cek harga dan jam buka di katalog tempat.
+- Poin 8: panduan memasang API sungguhan (pembayaran, peta, cuaca, notifikasi).

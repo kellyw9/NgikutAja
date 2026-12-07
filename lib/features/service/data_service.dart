@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs; // diberi prefix: ada class Transaction juga di models.dart
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:flutter/material.dart' show GlobalKey, ScaffoldMessengerState, SnackBar, Text;
+import 'package:flutter/material.dart' show GlobalKey, ScaffoldMessengerState, SnackBar, SnackBarAction, Text, VoidCallback;
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
@@ -12,6 +12,37 @@ import 'photo_codec.dart';
 final syncMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
 typedef _Doc = fs.DocumentSnapshot<Map<String, dynamic>>;
+
+/// Alasan gagal untuk pengguna. Detail teknis (kode error, stack) hanya masuk log.
+String serverReason(Object e) {
+  if (e is TimeoutException) return 'Koneksi ke server terlalu lama.';
+  if (e is fs.FirebaseException) {
+    switch (e.code) {
+      case 'unavailable':
+      case 'deadline-exceeded':
+        return 'Server tidak bisa dihubungi. Cek koneksi internet.';
+      case 'permission-denied':
+      case 'unauthenticated':
+        return 'Server menolak akses ke data ini.';
+    }
+  }
+  return 'Terjadi kesalahan di server.';
+}
+
+/// Satu pesan di bawah layar. Pesan baru menggantikan yang lama, tidak mengantre.
+void showSyncMessage(String message, {Object? error, VoidCallback? retry, Duration duration = const Duration(seconds: 6)}) {
+  debugPrint(error == null ? message : '$message ($error)');
+  final m = syncMessengerKey.currentState;
+  if (m == null) return;
+  m.removeCurrentSnackBar();
+  m.showSnackBar(
+    SnackBar(
+      content: Text(message),
+      duration: duration,
+      action: retry == null ? null : SnackBarAction(label: 'Coba lagi', onPressed: retry),
+    ),
+  );
+}
 
 /// Baca dan tulis data per akun: itinerary, follow, wishlist, dan pembelian.
 class DataService {
@@ -35,36 +66,42 @@ class DataService {
     app.onFetchItinerary = (id) => fetchItinerary(app, id);
   }
 
-  /// Tidak di-await supaya layar tidak menunggu server. Kegagalan dicatat di console.
+  /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
   void _run(Future<void> job) {
-    job.catchError((Object e) => _notify('Gagal menyimpan ke Firestore: $e'));
+    job.catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
   }
 
-  void _notify(String message) {
-    debugPrint(message);
-    syncMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 8)));
-  }
+  void _notify(String message) => showSyncMessage(message);
 
   /// Satu bagian yang gagal (rules/offline) tidak menggagalkan bagian lain.
-  Future<T?> _try<T>(String label, Future<T> Function() job) async {
+  /// Bagian yang gagal dicatat di [failed]; pesannya ditampilkan sekali oleh pemanggil.
+  Future<T?> _try<T>(String label, Future<T> Function() job, List<(String, Object)> failed) async {
     try {
       return await job().timeout(const Duration(seconds: 15));
     } catch (e) {
-      _notify('Gagal memuat $label: $e');
+      failed.add((label, e));
       return null;
     }
   }
 
+  /// Satu pesan untuk semua bagian yang gagal, dengan tombol "Coba lagi".
+  void _reportFailed(List<(String, Object)> failed, VoidCallback retry) {
+    if (failed.isEmpty) return;
+    final names = failed.map((f) => f.$1).join(', ');
+    final what = failed.length == 1 ? '${names[0].toUpperCase()}${names.substring(1)} belum bisa dimuat.' : 'Sebagian data ($names) belum bisa dimuat.';
+    showSyncMessage('$what ${serverReason(failed.first.$2)}', error: failed.map((f) => f.$2).join('; '), retry: retry, duration: const Duration(seconds: 10));
+  }
+
   Future<void> load(AppState app) async {
-    final posted = await _try('itinerary', () => _itineraries(app));
-    final followers = await _try('pengikut', () => _people('followers'));
-    final following = await _try('mengikuti', () => _people('following'));
-    final wishlist = await _try('wishlist', () async => (await _sub(uid, 'wishlist').get()).docs.map((d) => d.id).toSet());
-    final known = [...?posted, ...app.itineraries];
-    final bought = await _try('riwayat pembelian', () => _payments('buyerId', app, known));
-    final sold = await _try('penjualan', () => _payments('creatorId', app, known));
-    app.applyRemote(uid, posted: posted, followers: followers, following: following, wishlist: wishlist, bought: bought, sold: sold);
+    final failed = <(String, Object)>[];
+    final posted = await _try('itinerary', () => _itineraries(app), failed);
+    final followers = await _try('pengikut', () => _people('followers'), failed);
+    final following = await _try('mengikuti', () => _people('following'), failed);
+    final wishlist = await _try('wishlist', () async => (await _sub(uid, 'wishlist').get()).docs.map((d) => d.id).toSet(), failed);
+    final bought = await _try('riwayat pesanan', _orders, failed);
+    app.applyRemote(uid, posted: posted, followers: followers, following: following, wishlist: wishlist, bought: bought);
     _watchAdoptions(app);
+    _reportFailed(failed, () => load(app));
   }
 
   bool _refreshing = false;
@@ -72,9 +109,11 @@ class DataService {
   Future<void> refreshFeed(AppState app) async {
     if (_refreshing) return;
     _refreshing = true;
-    final list = await _try('itinerary', () => _itineraries(app));
+    final failed = <(String, Object)>[];
+    final list = await _try('itinerary', () => _itineraries(app), failed);
     if (list != null) app.addPublished(uid, list);
     _refreshing = false;
+    _reportFailed(failed, () => refreshFeed(app));
   }
 
   // ---------------- adopsi ----------------
@@ -133,7 +172,6 @@ class DataService {
       'days': it.days,
       'cover': it.cover,
       'coverData': coverData,
-      'price': it.price,
       'adopted': it.adopted,
       'likes': it.likes,
       'tags': it.tags,
@@ -161,7 +199,7 @@ class DataService {
       _notify('Itinerary belum terkirim ke server. Cek koneksi internet.');
       _run(job);
     } catch (e) {
-      _notify('Publish GAGAL disimpan: $e');
+      showSyncMessage('Itinerary belum terkirim ke server. ${serverReason(e)}', error: e);
     }
   }
 
@@ -224,12 +262,15 @@ class DataService {
   );
 
   /// Angka yang gagal dihitung tidak boleh menggagalkan pemuatan itinerary.
+  /// -1 berarti belum diketahui: tampilan menyembunyikannya, bukan menulis 0.
   Future<int> _count(String user, String name) async {
+    // Tamu: aturan Firestore hanya mengizinkan akun yang masuk membaca daftar follow.
+    if (uid.isEmpty) return -1;
     try {
       return (await _sub(user, name).count().get()).count ?? 0;
     } catch (e) {
       debugPrint('Gagal menghitung $name: $e');
-      return 0;
+      return -1;
     }
   }
 
@@ -244,7 +285,6 @@ class DataService {
       days: days,
       cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
       creator: creator,
-      price: _int(m['price']),
       adopted: _int(m['adopted']),
       likes: _int(m['likes']),
       tags: List<String>.from(m['tags'] as List? ?? const []),
@@ -286,59 +326,71 @@ class DataService {
     return on ? ref.set({'addedAt': fs.FieldValue.serverTimestamp()}) : ref.delete();
   }
 
-  // ---------------- pembelian ----------------
+  // ---------------- pesanan tiket tempat wisata ----------------
   Future<void> savePayment(Transaction tx) {
     final ref = _db.collection('purchases').doc('${uid}_${tx.date.millisecondsSinceEpoch}');
-    // Pending = transaksi baru. Selain itu hanya statusnya yang berubah.
+    // Pending = pesanan baru. Selain itu hanya statusnya yang berubah.
     if (tx.status != TxStatus.pending) return ref.update({'status': tx.status.name});
-    return ref.set({
-      'trxId': tx.id,
-      'buyerId': uid,
-      'creatorId': tx.item.creator.id,
-      'itineraryId': tx.item.id,
-      'title': tx.item.title,
-      'city': tx.item.city,
-      'days': tx.item.days,
-      'cover': tx.item.cover,
-      'method': tx.method,
-      'amount': tx.amount,
-      'status': tx.status.name,
-      'date': fs.Timestamp.fromDate(tx.date),
-    });
+    return ref.set(orderToMap(tx, uid));
   }
 
-  /// [field] = 'buyerId' (riwayat pembelian) atau 'creatorId' (penjualan untuk dashboard).
-  Future<List<Transaction>> _payments(String field, AppState app, List<Itinerary> known) async {
-    final snap = await _db.collection('purchases').where(field, isEqualTo: uid).get();
+  Future<List<Transaction>> _orders() async {
+    final snap = await _db.collection('purchases').where('buyerId', isEqualTo: uid).get();
     final list = [
       for (final d in snap.docs)
-        Transaction(
-          id: d.data()['trxId'] as String? ?? d.id,
-          item: known.where((x) => x.id == d.data()['itineraryId']).firstOrNull ?? _missing(d.data()),
-          date: (d.data()['date'] as fs.Timestamp?)?.toDate() ?? DateTime.now(),
-          method: d.data()['method'] as String? ?? '-',
-          amount: _int(d.data()['amount']),
-          status: TxStatus.values.asNameMap()[d.data()['status']] ?? TxStatus.pending,
-        ),
+        if (d.data()['placeId'] is String) orderFromMap(d.id, d.data()),
     ];
     return list..sort((a, b) => b.date.compareTo(a.date));
   }
-
-  /// Pengganti kalau itinerary yang dibeli sudah tidak ada di daftar.
-  Itinerary _missing(Map<String, dynamic> m) {
-    final creatorId = m['creatorId'] as String? ?? '';
-    return Itinerary(
-      id: m['itineraryId'] as String? ?? '',
-      title: m['title'] as String? ?? 'Itinerary',
-      city: m['city'] as String? ?? '',
-      region: '',
-      days: _int(m['days'], 1),
-      cover: m['cover'] as String?,
-      price: _int(m['amount']),
-      creator: Creator(id: creatorId, name: 'Creator', handle: '', tint: tintOf(creatorId), bio: '', followers: 0, following: 0),
-    );
-  }
 }
+
+Map<String, dynamic> orderToMap(Transaction tx, String buyerId) => {
+  'trxId': tx.id,
+  'buyerId': buyerId,
+  'placeId': tx.placeId,
+  'placeName': tx.placeName,
+  'city': tx.city,
+  'photo': tx.photo,
+  'items': [
+    for (final l in tx.lines)
+      {'offerId': l.offer.id, 'name': l.offer.name, 'price': l.offer.price, 'unit': l.offer.unit, 'qty': l.qty},
+  ],
+  'amount': tx.amount,
+  if (tx.visitDate != null) 'visitDate': fs.Timestamp.fromDate(tx.visitDate!),
+  if (tx.tripId != null) 'tripId': tx.tripId,
+  'method': tx.method,
+  'status': tx.status.name,
+  'date': fs.Timestamp.fromDate(tx.date),
+};
+
+/// Pesanan dari Firestore. Data tiket diambil dari salinan di dokumen, bukan katalog saat ini.
+/// Dokumen pembelian itinerary format lama (tanpa placeId) dilewati oleh pemanggil. Field `kind`
+/// dari versi uji coba (tiket/sewa/souvenir) diabaikan.
+Transaction orderFromMap(String id, Map<String, dynamic> m) => Transaction(
+  id: m['trxId'] as String? ?? id,
+  placeId: m['placeId'] as String,
+  placeName: m['placeName'] as String? ?? 'Tempat wisata',
+  city: m['city'] as String? ?? '',
+  photo: m['photo'] as String?,
+  lines: [
+    for (final raw in (m['items'] as List? ?? const []))
+      if (raw is Map)
+        OrderLine(
+          Offer(
+            raw['offerId'] as String? ?? '',
+            raw['name'] as String? ?? '',
+            _int(raw['price']),
+            raw['unit'] as String? ?? '',
+          ),
+          _int(raw['qty'], 1),
+        ),
+  ],
+  visitDate: (m['visitDate'] as fs.Timestamp?)?.toDate(),
+  tripId: m['tripId'] as String?,
+  date: (m['date'] as fs.Timestamp?)?.toDate() ?? DateTime.now(),
+  method: m['method'] as String? ?? '-',
+  status: TxStatus.values.asNameMap()[m['status']] ?? TxStatus.pending,
+);
 
 /// [photos]: jatah foto dokumen yang sedang ditulis (lihat photo_codec.dart).
 Map<String, dynamic> stopToMap(Stop s, [PhotoBudget? photos]) => {
@@ -354,6 +406,7 @@ Map<String, dynamic> stopToMap(Stop s, [PhotoBudget? photos]) => {
   'address': s.address,
   if (s.hasPoint) 'lat': s.lat,
   if (s.hasPoint) 'lng': s.lng,
+  if (s.placeId != null) 'placeId': s.placeId,
 };
 
 Stop stopFromMap(Map<String, dynamic> s) => Stop(
@@ -368,6 +421,7 @@ Stop stopFromMap(Map<String, dynamic> s) => Stop(
   address: s['address'] as String?,
   lat: (s['lat'] as num?)?.toDouble(),
   lng: (s['lng'] as num?)?.toDouble(),
+  placeId: s['placeId'] as String?,
 );
 
 /// Tanggal bisa berupa Timestamp (format sekarang) atau teks ISO (format lama).

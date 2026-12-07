@@ -53,9 +53,8 @@ dependencies:
   geolocator: ^14.1.2
   flutter_local_notifications: ^23.0.3
   timezone: ^0.11.2
-  # Adopt & Customize (Riz Hum)
-  provider: ^6.1.5+1
-  go_router: ^18.1.2
+  flutter_contacts: ^2.6.4
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
@@ -73,13 +72,17 @@ dev_dependencies:
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
+# Splash bawaan HP sengaja polos warna tinta. Garis rute, logo, dan animasinya digambar
+# Flutter di SplashPage (lib/features/auth/splash_page.dart), jadi tidak terpotong masker
+# lingkaran Android 12+ dan tidak melompat ukurannya saat Flutter mengambil alih.
+# Android 12+ wajib punya gambar ikon (kalau kosong dipakai ikon aplikasi), jadi diberi PNG transparan.
+# Setelah mengubah bagian ini jalankan: dart run flutter_native_splash:create
 flutter_native_splash:
-  color: "#FFFFFF"
-  image: assets/images/logo.png
+  color: "#0C4A57"
 
   android_12:
-    color: "#FFFFFF"
-    image: assets/images/logo.png
+    color: "#0C4A57"
+    image: assets/splash/kosong.png
 
 # The following section is specific to Flutter packages.
 flutter:

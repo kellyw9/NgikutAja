@@ -29,6 +29,7 @@ class Creator {
   String handle;
   final int tint;
   String bio;
+  /// -1: belum diketahui (gagal dihitung atau dibuka tamu). Tampilan menyembunyikan angkanya.
   int followers;
   int following;
 
@@ -49,6 +50,7 @@ class Stop {
     this.address,
     this.lat,
     this.lng,
+    this.placeId,
   });
 
   String start;
@@ -66,12 +68,15 @@ class Stop {
   double? lng;
   bool get hasPoint => lat != null && lng != null;
 
+  /// Tempat di katalog (lib/data/places.dart). Null untuk tempat yang diisi manual.
+  String? placeId;
+
   int get startMin => toMinutes(start);
   int get endMin => toMinutes(end);
   int get duration => (endMin - startMin).clamp(0, 24 * 60);
 
   Stop copy() =>
-      Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address, lat: lat, lng: lng);
+      Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address, lat: lat, lng: lng, placeId: placeId);
 }
 
 List<List<Stop>> copyPlan(List<List<Stop>> plan) => [
@@ -87,7 +92,6 @@ class Itinerary {
     required this.days,
     required this.cover,
     required this.creator,
-    this.price = 0,
     this.adopted = 0,
     this.likes = 0,
     this.rating,
@@ -112,7 +116,6 @@ class Itinerary {
   int days;
   String? cover;
   Creator creator;
-  int price;
   int adopted;
   int likes;
   double? rating;
@@ -134,7 +137,6 @@ class Itinerary {
   DateTime publishedAt;
   bool isDraft;
 
-  bool get isPaid => price > 0;
   bool get hasFullPlan => plan.length == days && plan.every((d) => d.isNotEmpty);
 
   int dayCost(int d) => d < plan.length ? plan[d].fold(0, (a, s) => a + s.cost) : 0;
@@ -428,14 +430,64 @@ enum TxStatus {
   final String label;
 }
 
-class Transaction {
-  Transaction({required this.id, required this.item, required this.date, required this.method, required this.amount, required this.status});
+/// Tiket yang bisa dibeli di sebuah tempat wisata (lib/data/places.dart). Hanya tiket yang jadi
+/// transaksi; sewa, pemandu, dan souvenir cukup ditulis di deskripsi tempat (`Place.extras`).
+class Offer {
+  const Offer(this.id, this.name, this.price, this.unit, [this.desc]);
   final String id;
-  final Itinerary item;
+  final String name;
+  final int price;
+
+  /// Satuan harga, misalnya "orang", "kotak", "motor".
+  final String unit;
+  final String? desc;
+}
+
+class OrderLine {
+  const OrderLine(this.offer, this.qty);
+
+  /// Salinan data katalog saat dibeli, supaya riwayat tidak berubah kalau harga katalog diganti.
+  final Offer offer;
+  final int qty;
+  int get total => offer.price * qty;
+}
+
+/// Pesanan tiket di satu tempat wisata (pembayaran simulasi).
+class Transaction {
+  Transaction({
+    required this.id,
+    required this.placeId,
+    required this.placeName,
+    required this.city,
+    this.photo,
+    required this.lines,
+    this.visitDate,
+    this.tripId,
+    required this.date,
+    required this.method,
+    required this.status,
+  });
+  final String id;
+  final String placeId;
+  final String placeName;
+  final String city;
+  final String? photo;
+  final List<OrderLine> lines;
+
+  /// Hari berlaku tiket. Null hanya untuk data lama yang belum menyimpan tanggal.
+  final DateTime? visitDate;
+
+  /// Trip yang memuat tempat ini, kalau pesanan dibuat dari trip.
+  final String? tripId;
   final DateTime date;
   final String method;
-  final int amount;
   TxStatus status;
+
+  int get amount => lines.fold(0, (a, l) => a + l.total);
+  int get count => lines.fold(0, (a, l) => a + l.qty);
+
+  /// "2 Tiket masuk, 1 Tiket sendratari Ramayana".
+  String get summary => lines.map((l) => '${l.qty} ${l.offer.name}').join(', ');
 }
 
 enum NotifKind { reminder, invite, payment, departure, like, comment }
@@ -480,4 +532,24 @@ class Person {
   final String name;
   final String handle;
   final int tint;
+}
+
+/// Permintaan pertemanan yang masuk. Pertemanan dua arah: baru jadi teman setelah diterima.
+class FriendRequest {
+  FriendRequest({required this.from, required this.at});
+  final Person from;
+  final DateTime at;
+}
+
+/// Hubungan akun ini dengan akun lain.
+enum FriendState { none, sent, incoming, friend }
+
+class ChatMessage {
+  ChatMessage({required this.id, required this.from, required this.text, required this.at});
+  final String id;
+
+  /// uid pengirim.
+  final String from;
+  final String text;
+  final DateTime at;
 }

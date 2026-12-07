@@ -60,13 +60,7 @@ class _Row extends StatelessWidget {
                   const SizedBox(height: 4),
                   MetaRow([('location_on', it.city), ('schedule', '${it.days} hari')]),
                   const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Expanded(child: Proof(it, compact: true)),
-                      const SizedBox(width: 8),
-                      if (it.isPaid) PriceTag(rp(it.price)) else Text('Gratis', style: AppText.smallStrong.c(AppColors.positive)),
-                    ],
-                  ),
+                  Proof(it, compact: true),
                 ],
               ),
             ),

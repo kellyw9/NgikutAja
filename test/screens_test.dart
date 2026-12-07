@@ -29,7 +29,10 @@ import 'package:ngikutaja/features/profile/edit_profile_page.dart';
 import 'package:ngikutaja/features/profile/people_page.dart';
 import 'package:ngikutaja/features/profile/settings_page.dart';
 import 'package:ngikutaja/features/profile/wishlist_page.dart';
+import 'package:ngikutaja/features/friends/friends_pages.dart';
+import 'package:ngikutaja/features/places/place_page.dart';
 import 'package:ngikutaja/features/purchase/purchase_pages.dart';
+import 'package:ngikutaja/data/places.dart';
 import 'package:ngikutaja/features/shell/home_shell.dart';
 import 'package:ngikutaja/features/travel/checkin_history_page.dart';
 import 'package:ngikutaja/features/travel/checkin_page.dart';
@@ -43,6 +46,12 @@ import 'package:ngikutaja/features/trips/trip_detail_page.dart';
 
 typedef PageFor = Widget Function(AppState s);
 
+/// Pesanan contoh dengan dua tiket bernama panjang (cek teks tidak menumpuk).
+OrderDraft _draft(AppState s) {
+  final p = placeById('prambanan')!;
+  return OrderDraft(place: p, lines: [OrderLine(p.offers[0], 2), OrderLine(p.offers[1], 3)], visitDate: s.today.add(const Duration(days: 3)));
+}
+
 final Map<String, PageFor> pages = {
   'onboarding': (s) => const OnboardingPage(),
   'login': (s) => const LoginPage(),
@@ -52,8 +61,6 @@ final Map<String, PageFor> pages = {
   'explore': (s) => const HomeShell(),
   'detail': (s) => ItineraryDetailPage(it: s.itinerary('medan')),
   'detail tanpa jadwal': (s) => ItineraryDetailPage(it: s.itinerary('bandung')),
-  'preview berbayar': (s) => PaidPreviewPage(it: s.itinerary('toba')),
-  'preview tanpa jadwal': (s) => PaidPreviewPage(it: s.itinerary('bali')),
   'reviews': (s) => ReviewsPage(it: s.itinerary('medan')),
   'comments': (s) => ReviewsPage(it: s.itinerary('medan'), comments: true),
   'creator': (s) => CreatorProfilePage(c: s.seed.creators['rahmat']!),
@@ -90,13 +97,28 @@ final Map<String, PageFor> pages = {
   'memory': (s) => PhotoMemoryPage(trip: s.trips[2]),
   'viewer': (s) => PhotoViewerPage(trip: s.trips[2], index: 1),
   'recap': (s) => RecapPage(trip: s.trips[2]),
-  'buy': (s) => PurchaseDetailPage(it: s.itinerary('toba')),
-  'confirm': (s) => PurchaseConfirmPage(it: s.itinerary('toba')),
-  'pay': (s) => PaymentPage(it: s.itinerary('toba')),
-  'pay status gagal': (s) => PaymentStatusPage(tx: s.transactions[0]),
+  'place': (s) => PlacePage(place: placeById('maimun')!),
+  'place tanpa tiket': (s) => PlacePage(place: placeById('malioboro')!),
+  'place untuk trip': (s) => PlacePage(place: placeById('holbung')!),
+  'place tanpa foto': (s) => PlacePage(place: placeById('masjidraya')!),
+  'place tanpa foto 2': (s) => PlacePage(place: placeById('museumsumut')!),
+  'places': (s) => const PlacesPage(),
+  'confirm': (s) => OrderConfirmPage(draft: _draft(s)),
+  'pay': (s) => PaymentPage(draft: _draft(s)),
+  'pay status pending': (s) => PaymentStatusPage(tx: s.transactions[0]),
+  'pay status berhasil': (s) => PaymentStatusPage(tx: s.transactions[1]),
+  'pay status gagal': (s) => PaymentStatusPage(tx: s.transactions[2]),
   'history': (s) => const PurchaseHistoryPage(),
-  'tx detail': (s) => TransactionDetailPage(tx: s.transactions[0]),
+  'tx detail berhasil': (s) => TransactionDetailPage(tx: s.transactions[1]),
+  'tx detail pending': (s) => TransactionDetailPage(tx: s.transactions[0]),
   'edit profile': (s) => const EditProfilePage(),
+  'friends': (s) => const FriendsPage(),
+  'friend requests': (s) => const FriendsPage(requests: true),
+  'add friend': (s) => const AddFriendPage(),
+  'contacts': (s) => const ContactFriendsPage(),
+  'chats': (s) => const ChatListPage(),
+  'chat': (s) => ChatPage(friend: s.friends.first),
+  'chat kosong': (s) => ChatPage(friend: s.friends[1]),
   'followers': (s) => const PeoplePage(followers: true),
   'wishlist': (s) => const WishlistPage(),
   'dashboard': (s) => const DashboardPage(),

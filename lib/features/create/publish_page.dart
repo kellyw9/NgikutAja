@@ -16,16 +16,6 @@ class PublishPage extends StatefulWidget {
 
 class _PublishPageState extends State<PublishPage> {
   late final d = widget.d;
-  late bool paid = d.price > 0;
-  late final price = TextEditingController(text: thousands(d.price > 0 ? d.price : 25000));
-
-  @override
-  void dispose() {
-    price.dispose();
-    super.dispose();
-  }
-
-  void _apply() => d.price = paid ? parseRupiah(price.text) : 0;
 
   @override
   Widget build(BuildContext context) {
@@ -34,39 +24,9 @@ class _PublishPageState extends State<PublishPage> {
       ('Judul terisi', d.title.trim().isNotEmpty),
       ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
       ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
-      if (paid) ('Harga minimal Rp5.000', parseRupiah(price.text) >= 5000),
     ];
     final ready = checks.every((c) => c.$2);
     final total = d.plan.fold<int>(0, (a, x) => a + x.fold(0, (b, s) => b + s.cost));
-
-    Widget typeCard(bool isPaid, String title, String text) {
-      final on = paid == isPaid;
-      return Expanded(
-        child: Semantics(
-          inMutuallyExclusiveGroup: true,
-          checked: on,
-          child: NgCard(
-            padding: const EdgeInsets.all(14),
-            border: on ? AppColors.teal : AppColors.line,
-            borderWidth: on ? 2 : 1,
-            onTap: () => setState(() => paid = isPaid),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(child: Text(title, style: AppText.bodyStrong)),
-                    AppIcon(on ? 'check_circle' : 'radio_button_unchecked', size: 22, filled: on, color: on ? AppColors.teal : AppColors.muted),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(text, style: AppText.small.muted),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
 
     return Scaffold(
       backgroundColor: AppColors.ground,
@@ -97,30 +57,7 @@ class _PublishPageState extends State<PublishPage> {
                   ],
                 ),
               ),
-              Text('Tipe publikasi', style: AppText.h2),
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    typeCard(false, 'Gratis', 'Bebas diadopsi siapa saja secara cuma-cuma.'),
-                    const SizedBox(width: 12),
-                    typeCard(true, 'Berbayar', 'Hari 1 terlihat gratis. Hari lain terbuka setelah dibeli.'),
-                  ],
-                ),
-              ),
-              if (paid)
-                NgCard(
-                  child: NgField(
-                    label: 'Harga adopsi',
-                    controller: price,
-                    prefixText: 'Rp',
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [ThousandsFormatter()],
-                    onChanged: (_) => setState(() {}),
-                    helper: 'Pembayaran masih simulasi, belum ada dana riil.',
-                    error: parseRupiah(price.text) < 5000 ? 'Harga minimal Rp5.000' : null,
-                  ),
-                ),
+              const NgBanner(kind: BannerKind.info, icon: 'info', text: 'Itinerary yang dipublish bisa dilihat dan diadopsi siapa saja secara gratis.'),
               Text('Kesiapan itinerary', style: AppText.h2),
               BoxList(
                 inset: 14,
@@ -164,21 +101,12 @@ class _PublishPageState extends State<PublishPage> {
                 expand: true,
                 onPressed: ready
                     ? () {
-                        _apply();
                         app.publish(d);
                         Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => PublishedPage(d: d)), (r) => r.isFirst);
                       }
                     : null,
               ),
-              NgButton(
-                'Simpan sebagai draft',
-                kind: BtnKind.secondary,
-                expand: true,
-                onPressed: () {
-                  _apply();
-                  saveDraftAndClose(context, d);
-                },
-              ),
+              NgButton('Simpan sebagai draft', kind: BtnKind.secondary, expand: true, onPressed: () => saveDraftAndClose(context, d)),
             ],
           ),
         ),
@@ -210,36 +138,53 @@ class PublishedPage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Spacer(),
-                    const Center(
-                      child: IconTile('check', size: 72, iconSize: 36, fill: AppColors.positivePale, color: AppColors.positiveInk),
+                    Center(
+                      child: PopIn(
+                        child: Container(
+                          width: 72,
+                          height: 72,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: AppColors.positivePale, borderRadius: BorderRadius.circular(AppRadius.card)),
+                          child: const DrawnCheck(size: 40, color: AppColors.positiveInk, delay: Duration(milliseconds: 260)),
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 20),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text('Itinerary berhasil dipublish!', style: AppText.h1, textAlign: TextAlign.center),
+                    Entrance(
+                      delay: const Duration(milliseconds: 120),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text('Itinerary berhasil dipublish!', style: AppText.h1, textAlign: TextAlign.center),
+                      ),
                     ),
                     const SizedBox(height: 8),
-                    Text('Itinerary kamu sekarang bisa ditemukan di Explore.', style: AppText.body.muted, textAlign: TextAlign.center),
+                    Entrance(
+                      delay: const Duration(milliseconds: 190),
+                      child: Text('Itinerary kamu sekarang bisa ditemukan di Explore.', style: AppText.body.muted, textAlign: TextAlign.center),
+                    ),
                     const SizedBox(height: 24),
-                    NgCard(
-                      onTap: () => openItinerary(context, d),
-                      child: Row(
-                        children: [
-                          Photo(d.cover, width: 88, height: 88, radius: AppRadius.card),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Pill('Live di Explore', kind: PillKind.positive, icon: 'check_circle'),
-                                const SizedBox(height: 8),
-                                Text(d.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                                const SizedBox(height: 2),
-                                Text('${app.me.name} (${app.me.handle})', style: AppText.small.muted),
-                              ],
+                    Entrance(
+                      delay: const Duration(milliseconds: 260),
+                      child: NgCard(
+                        onTap: () => openItinerary(context, d),
+                        child: Row(
+                          children: [
+                            Photo(d.cover, width: 88, height: 88, radius: AppRadius.card),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Pill('Live di Explore', kind: PillKind.positive, icon: 'check_circle'),
+                                  const SizedBox(height: 8),
+                                  Text(d.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                  const SizedBox(height: 2),
+                                  Text('${app.me.name} (${app.me.handle})', style: AppText.small.muted),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                     const Spacer(),

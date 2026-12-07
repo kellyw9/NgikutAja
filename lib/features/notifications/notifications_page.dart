@@ -18,7 +18,7 @@ class NotificationsPage extends StatelessWidget {
       case NotifKind.reminder:
         push(context, NotificationDetailPage(n: n));
       case NotifKind.payment:
-        final tx = app.transactions.where((t) => t.item.id == 'bali').firstOrNull;
+        final tx = app.transactions.where((t) => t.placeId == 'tomok').firstOrNull;
         if (tx != null) push(context, TransactionDetailPage(tx: tx));
       case NotifKind.departure:
         if (toba != null) push(context, TripDetailPage(trip: toba));

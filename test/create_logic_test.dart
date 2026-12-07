@@ -80,14 +80,6 @@ void main() {
       d.dayTitles = [''];
       expect(d.dayTitle(0), 'Hari 1');
     });
-
-    test('harga 0 = gratis, harga lebih dari 0 = berbayar', () {
-      final s = newState();
-      final d = s.newDraft();
-      expect(d.isPaid, isFalse);
-      d.price = 25000;
-      expect(d.isPaid, isTrue);
-    });
   });
 
   group('Jam bentrok', () {
