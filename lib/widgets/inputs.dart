@@ -465,6 +465,73 @@ class Segmented extends StatelessWidget {
   }
 }
 
+/// Tab teks dengan garis teal di bawah tab aktif, untuk berpindah isi satu layar (Explore, Cari,
+/// Trip Saya, Pesan). Lebih ringan dari [Segmented], yang tetap dipakai untuk pilihan di formulir.
+class TabStrip extends StatelessWidget {
+  const TabStrip({super.key, required this.items, required this.active, required this.onChanged, this.padding = kMargin});
+  final List<String> items;
+  final String active;
+  final ValueChanged<String> onChanged;
+  final double padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final index = items.indexOf(active).clamp(0, items.length - 1);
+    final slide = MediaQuery.maybeDisableAnimationsOf(context) ?? false ? Duration.zero : const Duration(milliseconds: 220);
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: padding),
+      child: SizedBox(
+        height: 44,
+        child: Stack(
+          children: [
+            Positioned(left: 0, right: 0, bottom: 0, child: Container(height: 1, color: AppColors.rule)),
+            // Garis penunjuk bergeser ke tab yang dipilih, supaya terlihat ke mana isi berpindah.
+            AnimatedAlign(
+              duration: slide,
+              curve: Curves.easeOutCubic,
+              alignment: Alignment(items.length == 1 ? 0 : -1 + 2 * index / (items.length - 1), 1),
+              child: FractionallySizedBox(
+                widthFactor: 1 / items.length,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    height: 2,
+                    width: 40,
+                    decoration: BoxDecoration(color: AppColors.teal, borderRadius: BorderRadius.circular(1)),
+                  ),
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                for (final t in items)
+                  Expanded(
+                    child: Semantics(
+                      selected: t == active,
+                      button: true,
+                      child: InkWell(
+                        onTap: () => onChanged(t),
+                        focusColor: AppColors.teal.withValues(alpha: .18),
+                        child: Center(
+                          child: Text(
+                            t,
+                            style: t == active ? AppText.bodyStrong : AppText.body.muted,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Hanya angka, dengan pemisah ribuan titik (Rp25.000).
 class ThousandsFormatter extends TextInputFormatter {
   @override

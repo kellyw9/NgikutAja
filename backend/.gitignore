@@ -1,0 +1,9 @@
+node_modules/
+.vercel/
+.env
+.env.*
+# Kunci admin Firebase (service account) tidak boleh masuk repo.
+*service-account*.json
+*firebase-adminsdk*.json
+
+.vercel

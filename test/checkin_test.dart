@@ -1,6 +1,7 @@
 // Tes check-in GPS: titik tempat tersimpan, pemilih lokasi, dan halaman check-in dengan posisi palsu.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ngikutaja/widgets/motion.dart';
 import 'package:ngikutaja/app.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
@@ -130,6 +131,11 @@ void main() {
       await tester.tap(find.widgetWithText(NgButton, 'Check-in tanpa GPS'));
       await tester.pump();
       expect(t.isChecked(0, 0), true);
+      // Banner berhasil memakai centang yang tergambar, lalu tombol kembali ke Travel Mode.
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Check-in berhasil pukul'), findsOneWidget);
+      expect(find.byType(DrawnCheck), findsOneWidget);
+      expect(find.text('Kembali ke Travel Mode'), findsOneWidget);
     });
 
     testWidgets('izin diblokir: buka halaman izin, lalu pengaturan HP', (tester) async {

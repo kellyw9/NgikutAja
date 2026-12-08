@@ -67,7 +67,12 @@ class _CustomizePageState extends State<CustomizePage> {
   }
 
   Future<void> _edit(int i) async {
-    final r = await push<StopEditResult>(context, EditStopPage(stop: plan[day][i].copy(), dayLabel: _dayLabel(day), city: t.city), fullscreen: true);
+    final r = await push<StopEditResult>(context, EditStopPage(
+        stop: plan[day][i].copy(),
+        dayLabel: _dayLabel(day),
+        city: t.city,
+        dayStops: [for (var k = 0; k < plan[day].length; k++) if (k != i) plan[day][k]],
+      ), fullscreen: true);
     if (r == null) return;
     _changed(() => r.deleted ? plan[day].removeAt(i) : plan[day][i] = r.stop!);
   }
@@ -76,7 +81,7 @@ class _CustomizePageState extends State<CustomizePage> {
     final last = plan[day].isEmpty ? null : plan[day].map((s) => s.endMin).reduce((a, b) => a > b ? a : b);
     final r = await push<StopEditResult>(
       context,
-      EditStopPage(dayLabel: _dayLabel(day), defaultStart: last == null ? '09.00' : fromMinutes(last + 15), city: t.city),
+      EditStopPage(dayLabel: _dayLabel(day), defaultStart: last == null ? '09.00' : fromMinutes(last + 15), city: t.city, dayStops: plan[day]),
       fullscreen: true,
     );
     if (r?.stop != null) _changed(() => plan[day].add(r!.stop!));
@@ -302,6 +307,7 @@ class _CustomizePageState extends State<CustomizePage> {
     final stops = plan[day];
     final conflicts = conflictsIn(stops);
     final bad = conflictIndexes(stops);
+    final warns = dayWarnings(stops);
     return PopScope(
       canPop: changes == 0,
       onPopInvokedWithResult: (didPop, _) async {
@@ -314,7 +320,7 @@ class _CustomizePageState extends State<CustomizePage> {
           title: 'Customize trip',
           back: 'close',
           onBack: () => Navigator.maybePop(context),
-          actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: saving ? null : _save)],
+          // Satu tombol simpan saja: "Simpan perubahan" di bawah, yang juga menampilkan status menyimpan.
         ),
         body: ListView(
           padding: const EdgeInsets.only(bottom: 20),
@@ -438,12 +444,18 @@ class _CustomizePageState extends State<CustomizePage> {
                                   ),
                                 ),
                               ),
-                              extra: Wrap(
-                                spacing: 16,
+                              extra: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  TextLink('Edit', style: AppText.smallStrong, onTap: () => _edit(i)),
-                                  TextLink('Pindahkan', style: AppText.smallStrong, onTap: () => _move(i)),
-                                  TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: () => _delete(i)),
+                                  for (final w in warns[i] ?? const <String>[]) WarningNote(w),
+                                  Wrap(
+                                    spacing: 16,
+                                    children: [
+                                      TextLink('Edit', style: AppText.smallStrong, onTap: () => _edit(i)),
+                                      TextLink('Pindahkan', style: AppText.smallStrong, onTap: () => _move(i)),
+                                      TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: () => _delete(i)),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),

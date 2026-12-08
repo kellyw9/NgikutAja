@@ -29,6 +29,7 @@ class Creator {
   String handle;
   final int tint;
   String bio;
+  /// -1: belum diketahui (gagal dihitung atau dibuka tamu). Tampilan menyembunyikan angkanya.
   int followers;
   int following;
 
@@ -49,6 +50,7 @@ class Stop {
     this.address,
     this.lat,
     this.lng,
+    this.placeId,
   });
 
   String start;
@@ -66,17 +68,87 @@ class Stop {
   double? lng;
   bool get hasPoint => lat != null && lng != null;
 
+  /// Tempat di katalog (lib/data/places.dart). Null untuk tempat yang diisi manual.
+  String? placeId;
+
   int get startMin => toMinutes(start);
   int get endMin => toMinutes(end);
   int get duration => (endMin - startMin).clamp(0, 24 * 60);
 
   Stop copy() =>
-      Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address, lat: lat, lng: lng);
+      Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc, address: address, lat: lat, lng: lng, placeId: placeId);
 }
 
 List<List<Stop>> copyPlan(List<List<Stop>> plan) => [
   for (final d in plan) [for (final s in d) s.copy()],
 ];
+
+/// Musik latar postingan itinerary: lagu berlisensi Creative Commons dari Jamendo, diputar dari
+/// detik [start] sampai [end] lalu diulang. Jamendo mensyaratkan nama artis, nama Jamendo, dan
+/// tautan ke halaman lagu ([url]) ditampilkan.
+class PostMusic {
+  const PostMusic({
+    required this.id,
+    required this.title,
+    required this.artist,
+    required this.audio,
+    required this.start,
+    required this.end,
+    this.image = '',
+    this.url = '',
+    this.license = '',
+  });
+  final String id;
+  final String title;
+  final String artist;
+
+  /// Alamat streaming mp3 dari Jamendo.
+  final String audio;
+  final String image;
+
+  /// Halaman lagu di Jamendo (wajib ditautkan).
+  final String url;
+
+  /// Alamat lisensi Creative Commons lagu ini.
+  final String license;
+  final int start;
+  final int end;
+
+  Map<String, dynamic> toMap() => {
+    'source': 'jamendo',
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'audio': audio,
+    'image': image,
+    'url': url,
+    'license': license,
+    'start': start,
+    'end': end,
+  };
+
+  /// Null kalau data kosong atau rusak (misalnya tanpa alamat audio).
+  static PostMusic? fromMap(Object? v) {
+    if (v is! Map) return null;
+    final audio = v['audio'];
+    if (audio is! String || !audio.startsWith('https://')) return null;
+    int n(Object? x) => x is num ? x.toInt() : 0;
+    String t(Object? x) => x is String ? x : '';
+    final start = n(v['start']);
+    final end = n(v['end']);
+    return PostMusic(
+      id: t(v['id']),
+      title: t(v['title']).isEmpty ? 'Tanpa judul' : t(v['title']),
+      artist: t(v['artist']),
+      audio: audio,
+      image: t(v['image']),
+      url: t(v['url']),
+      license: t(v['license']),
+      start: start,
+      end: end > start ? end : start + 30,
+    );
+  }
+}
 
 class Itinerary {
   Itinerary({
@@ -87,7 +159,8 @@ class Itinerary {
     required this.days,
     required this.cover,
     required this.creator,
-    this.price = 0,
+    this.video,
+    this.music,
     this.adopted = 0,
     this.likes = 0,
     this.rating,
@@ -111,8 +184,14 @@ class Itinerary {
   String region;
   int days;
   String? cover;
+
+  /// Video itinerary (opsional): `vid:<path berkas di HP>` sebelum diunggah, lalu alamat Cloudinary.
+  /// [cover] tetap dipakai sebagai gambar diam di grid dan feed.
+  String? video;
+
+  /// Musik latar postingan (opsional).
+  PostMusic? music;
   Creator creator;
-  int price;
   int adopted;
   int likes;
   double? rating;
@@ -134,7 +213,8 @@ class Itinerary {
   DateTime publishedAt;
   bool isDraft;
 
-  bool get isPaid => price > 0;
+  bool get hasVideo => video != null && video!.isNotEmpty;
+
   bool get hasFullPlan => plan.length == days && plan.every((d) => d.isNotEmpty);
 
   int dayCost(int d) => d < plan.length ? plan[d].fold(0, (a, s) => a + s.cost) : 0;
@@ -378,11 +458,15 @@ class Comment {
     this.id,
     this.uid,
     this.createdAt,
-  });
+    Set<String>? likedBy,
+    this.edited = false,
+  }) : likedBy = likedBy ?? {};
   final String name;
   final int tint;
   final String time;
-  final String text;
+
+  /// Bisa diubah penulisnya (lalu ditandai [edited]).
+  String text;
   final bool creator;
   final String? replyTo;
 
@@ -390,6 +474,10 @@ class Comment {
   final String? id;
   final String? uid;
   final DateTime? createdAt;
+
+  /// Akun yang menyukai komentar ini.
+  final Set<String> likedBy;
+  bool edited;
 }
 
 /// Angka gabungan satu itinerary yang disimpan di server (like, dilihat, rating).
@@ -428,17 +516,116 @@ enum TxStatus {
   final String label;
 }
 
-class Transaction {
-  Transaction({required this.id, required this.item, required this.date, required this.method, required this.amount, required this.status});
+/// Tiket yang bisa dibeli di sebuah tempat wisata (lib/data/places.dart). Hanya tiket yang jadi
+/// transaksi; sewa, pemandu, dan souvenir cukup ditulis di deskripsi tempat (`Place.extras`).
+class Offer {
+  const Offer(this.id, this.name, this.price, this.unit, [this.desc]);
   final String id;
-  final Itinerary item;
+  final String name;
+  final int price;
+
+  /// Satuan harga, misalnya "orang", "kotak", "motor".
+  final String unit;
+  final String? desc;
+}
+
+class OrderLine {
+  const OrderLine(this.offer, this.qty);
+
+  /// Salinan data katalog saat dibeli, supaya riwayat tidak berubah kalau harga katalog diganti.
+  final Offer offer;
+  final int qty;
+  int get total => offer.price * qty;
+}
+
+/// Pesanan tiket di satu tempat wisata (pembayaran simulasi).
+class Transaction {
+  Transaction({
+    required this.id,
+    required this.placeId,
+    required this.placeName,
+    required this.city,
+    this.photo,
+    required this.lines,
+    this.visitDate,
+    this.tripId,
+    required this.date,
+    required this.method,
+    required this.status,
+    this.gateway = 'simulasi',
+    this.payUrl,
+  });
+  final String id;
+  final String placeId;
+  final String placeName;
+  final String city;
+  final String? photo;
+  final List<OrderLine> lines;
+
+  /// Hari berlaku tiket. Null hanya untuk data lama yang belum menyimpan tanggal.
+  final DateTime? visitDate;
+
+  /// Trip yang memuat tempat ini, kalau pesanan dibuat dari trip.
+  final String? tripId;
   final DateTime date;
-  final String method;
-  final int amount;
+
+  /// Metode bayar. Untuk Midtrans diisi server setelah pengguna memilih (QRIS, Transfer Bank, ...).
+  String method;
   TxStatus status;
+
+  /// 'simulasi' (tombol bayar langsung berhasil) atau 'midtrans' (status hanya diubah server).
+  final String gateway;
+
+  /// Halaman pembayaran Midtrans (Snap) untuk pesanan ini, kalau sudah dibuat.
+  String? payUrl;
+
+  bool get viaMidtrans => gateway == 'midtrans';
+
+  /// Dokumen pesanan sudah ada di Firestore (tidak disimpan di dokumen). Pesanan yang dimuat dari
+  /// server dianggap sudah tersimpan, jadi Midtrans tidak perlu membaca dulu sebelum menulis.
+  bool savedRemote = false;
+
+  /// Penyimpanan pernah dicoba (mungkin berhasil walau balasannya tidak sempat diterima).
+  bool saveTried = false;
+
+  int get amount => lines.fold(0, (a, l) => a + l.total);
+  int get count => lines.fold(0, (a, l) => a + l.qty);
+
+  /// "2 Tiket masuk, 1 Tiket sendratari Ramayana".
+  String get summary => lines.map((l) => '${l.qty} ${l.offer.name}').join(', ');
 }
 
 enum NotifKind { reminder, invite, payment, departure, like, comment }
+
+/// Aktivitas di halaman Notifikasi dari server (dibuat backend): 'like', 'comment', 'follow', 'payment'.
+class Activity {
+  Activity({
+    required this.id,
+    required this.kind,
+    required this.at,
+    this.actorId = '',
+    this.actorName = '',
+    this.itineraryId,
+    this.itineraryTitle,
+    this.text,
+    this.orderId,
+    this.status,
+    this.read = false,
+  });
+  final String id;
+  final String kind;
+  final DateTime at;
+  final String actorId;
+  final String actorName;
+  final String? itineraryId;
+  final String? itineraryTitle;
+
+  /// Potongan komentar, atau rincian pembayaran.
+  final String? text;
+  final String? orderId;
+  final String? status;
+  bool read;
+}
 
 class AppNotification {
   AppNotification({
@@ -480,4 +667,205 @@ class Person {
   final String name;
   final String handle;
   final int tint;
+}
+
+/// Permintaan pertemanan yang masuk. Pertemanan dua arah: baru jadi teman setelah diterima.
+class FriendRequest {
+  FriendRequest({required this.from, required this.at});
+  final Person from;
+  final DateTime at;
+}
+
+/// Hubungan akun ini dengan akun lain.
+enum FriendState { none, sent, incoming, friend }
+
+/// Kutipan pesan yang dibalas: id, pengirim, dan ringkasan isinya.
+class ChatReply {
+  const ChatReply({required this.id, required this.from, required this.text});
+  final String id;
+  final String from;
+  final String text;
+
+  Map<String, dynamic> toMap() => {'id': id, 'from': from, 'text': text};
+
+  static ChatReply? fromMap(Object? m) =>
+      m is Map ? ChatReply(id: '${m['id'] ?? ''}', from: '${m['from'] ?? ''}', text: '${m['text'] ?? ''}') : null;
+}
+
+/// Itinerary yang dibagikan lewat chat: salinan kecil supaya kartunya tetap tampil walau
+/// itinerary aslinya belum dimuat.
+class SharedItinerary {
+  const SharedItinerary({required this.id, required this.title, required this.city, required this.days, required this.handle, this.cover});
+  final String id;
+  final String title;
+  final String city;
+  final int days;
+  final String handle;
+  final String? cover;
+
+  Map<String, dynamic> toMap() => {'id': id, 'title': title, 'city': city, 'days': days, 'handle': handle, 'cover': ?cover};
+
+  static SharedItinerary? fromMap(Object? m) => m is Map
+      ? SharedItinerary(
+          id: '${m['id'] ?? ''}',
+          title: '${m['title'] ?? ''}',
+          city: '${m['city'] ?? ''}',
+          days: (m['days'] as num?)?.toInt() ?? 0,
+          handle: '${m['handle'] ?? ''}',
+          cover: m['cover'] as String?,
+        )
+      : null;
+}
+
+/// Keadaan pesan milik sendiri sebelum diterima server.
+enum SendState { sent, sending, failed }
+
+class ChatMessage {
+  ChatMessage({
+    required this.id,
+    required this.from,
+    required this.text,
+    required this.at,
+    this.photo,
+    this.audio,
+    this.duration,
+    this.reply,
+    this.itinerary,
+    Map<String, String>? reactions,
+    this.state = SendState.sent,
+  }) : reactions = reactions ?? {};
+  final String id;
+
+  /// uid pengirim.
+  final String from;
+  final String text;
+  final DateTime at;
+
+  /// Foto: alamat Cloudinary, atau kunci `mem:` selama masih diunggah.
+  final String? photo;
+
+  /// Pesan suara: alamat Cloudinary, atau path file di HP selama masih diunggah.
+  final String? audio;
+
+  /// Panjang pesan suara dalam detik.
+  final int? duration;
+
+  final ChatReply? reply;
+
+  /// Itinerary yang dibagikan (kartu di chat).
+  final SharedItinerary? itinerary;
+
+  /// Reaksi emoji per uid.
+  final Map<String, String> reactions;
+
+  SendState state;
+
+  bool get isPhoto => photo != null;
+  bool get isVoice => audio != null;
+
+  /// Isi singkat untuk kutipan balasan, notifikasi, dan kotak masuk.
+  String get summary => isPhoto ? 'Foto' : (isVoice ? 'Pesan suara' : (itinerary != null ? 'Membagikan itinerary' : text));
+}
+
+/// Satu hiasan di cerita: teks atau stiker. Posisi [x], [y] relatif terhadap bingkai cerita (0..1),
+/// [scale] dan [rotation] (radian) dari cubitan dua jari. Isi tergantung [type]:
+/// - 'text': text, color (ARGB), bg (bool)
+/// - 'location': place
+/// - 'mention': uid, name
+/// - 'question': prompt
+/// - 'poll': question, options (2 teks)
+/// - 'slider': question, emoji
+/// - 'countdown': title, at (ms)
+/// - 'weather': temp, label, icon, city
+/// - 'time': text
+/// - 'hashtag': tag
+/// - 'emoji': emoji
+/// - 'itinerary': id, title, city, days
+class StoryItem {
+  StoryItem({required this.type, this.x = .5, this.y = .45, this.scale = 1, this.rotation = 0, Map<String, dynamic>? data}) : data = data ?? {};
+  final String type;
+  double x;
+  double y;
+  double scale;
+  double rotation;
+  final Map<String, dynamic> data;
+
+  String str(String k) => '${data[k] ?? ''}';
+
+  Map<String, dynamic> toMap() => {'type': type, 'x': x, 'y': y, 'scale': scale, 'rotation': rotation, 'data': data};
+
+  static StoryItem? fromMap(Object? m) {
+    if (m is! Map || m['type'] is! String) return null;
+    double n(Object? v, double d) => v is num ? v.toDouble() : d;
+    return StoryItem(
+      type: m['type'] as String,
+      x: n(m['x'], .5),
+      y: n(m['y'], .45),
+      scale: n(m['scale'], 1),
+      rotation: n(m['rotation'], 0),
+      data: {for (final e in ((m['data'] as Map?) ?? const {}).entries) '${e.key}': e.value},
+    );
+  }
+}
+
+/// Cerita (story): foto (atau latar warna) dengan teks, stiker, dan keterangan; terlihat 24 jam.
+/// [audience] 'all' = teman dan pengikut, 'friends' = Teman Dekat (hanya teman).
+class Story {
+  Story({
+    required this.id,
+    required this.uid,
+    required this.name,
+    required this.photo,
+    required this.at,
+    this.handle = '',
+    this.tint = 0,
+    this.text = '',
+    this.background,
+    this.audience = 'all',
+    List<StoryItem>? items,
+    DateTime? expiresAt,
+  }) : items = items ?? [],
+       expiresAt = expiresAt ?? at.add(storyLife);
+
+  static const storyLife = Duration(hours: 24);
+
+  final String id;
+  final String uid;
+  final String name;
+  final String handle;
+  final int tint;
+
+  /// Alamat Cloudinary (atau nama foto contoh, atau kunci `mem:` tanpa server). Kosong = cerita teks.
+  final String photo;
+
+  /// Keterangan di bawah cerita.
+  final String text;
+
+  /// Warna latar (ARGB) untuk cerita tanpa foto.
+  final int? background;
+  final String audience;
+  final List<StoryItem> items;
+  final DateTime at;
+  final DateTime expiresAt;
+
+  bool get closeFriends => audience == 'friends';
+}
+
+/// Tanggapan penonton pada stiker interaktif cerita.
+class StoryVote {
+  const StoryVote({required this.uid, this.poll, this.slider});
+  final String uid;
+
+  /// Pilihan polling (0 atau 1).
+  final int? poll;
+
+  /// Nilai slider emoji (0..1).
+  final double? slider;
+}
+
+/// Status aktif teman: sedang membuka aplikasi, atau kapan terakhir aktif.
+class Presence {
+  const Presence({required this.online, this.at});
+  final bool online;
+  final DateTime? at;
 }

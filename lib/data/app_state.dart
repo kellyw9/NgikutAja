@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/format.dart';
 import 'models.dart';
 import 'itinerary_repository.dart';
+import 'places.dart';
 import 'seed.dart';
 import 'services.dart';
 
@@ -26,7 +28,10 @@ class CityInfo {
 /// State aplikasi di memori. Belum ada backend: semua data berasal dari [Seed],
 /// lalu berubah sesuai aksi pengguna selama aplikasi berjalan.
 class AppState extends ChangeNotifier {
-    AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo}) : seed = Seed(now ?? DateTime.now()) {
+    AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo, bool? liveApis})
+    : seed = Seed(now ?? DateTime.now()),
+      _clockShift = now == null ? Duration.zero : now.difference(DateTime.now()),
+      liveApis = liveApis ?? watchNetwork {
     me = seed.me;
     itineraries = [...seed.itineraries];
     for (final it in itineraries) {
@@ -39,9 +44,23 @@ class AppState extends ChangeNotifier {
     };
     transactions = [...seed.transactions];
     notifications = [...seed.notifications];
+    friends = [...seed.friends];
+    requestsIn = [...seed.friendRequests];
+    stories = [...seed.stories];
+    myFollowers = [...seed.followers];
+    myFollowing = [...seed.followingPeople];
+    following.addAll(myFollowing.map((p) => p.id));
+    me
+      ..followers = myFollowers.length
+      ..following = myFollowing.length;
+    chats = {
+      for (final e in seed.chats.entries) e.key: [...e.value],
+    };
     recentSearches = _prefs?.getStringList('recentSearches') ?? [...Seed.recentSearches];
     onboarded = _prefs?.getBool('onboarded') ?? false;
     loggedIn = _prefs?.getBool('loggedIn') ?? false;
+    guest = !loggedIn && (_prefs?.getBool('guest') ?? false);
+    if (guest) _becomeGuest();
     interests = (_prefs?.getStringList('interests') ?? ['Kuliner', 'Budaya']).toSet();
     for (final key in settings.keys.toList()) {
       final v = _prefs?.getBool('setting_$key');
@@ -54,9 +73,18 @@ class AppState extends ChangeNotifier {
     if (watchNetwork) {
       // Plugin koneksi bisa tidak tersedia (tes, platform tertentu): anggap online.
       try {
+        // Saat aplikasi di belakang (misalnya halaman pembayaran Midtrans sedang terbuka), Android
+        // membatasi jaringan aplikasi ini, jadi cek koneksi bisa gagal palsu dan memunculkan banner
+        // "Anda kembali online" saat kembali. Selama di belakang status tidak diubah; dicek ulang saat kembali.
+        _life = AppLifecycleListener(
+          onStateChange: (state) {
+            _background = state != AppLifecycleState.resumed;
+            if (!_background) Network.check().then(setOnline).catchError((_) {});
+          },
+        );
         _netSub = Network.watch().listen((v) {
           _gotNetEvent = true;
-          setOnline(v);
+          if (!_background) setOnline(v);
         }, onError: (_) {});
         Network.check()
             .then((v) {
@@ -66,7 +94,8 @@ class AppState extends ChangeNotifier {
         // Wi-Fi yang tersambung tapi internetnya putus (atau pulih) tidak selalu mengirim event,
         // jadi status divalidasi ulang berkala.
         _poll = Timer.periodic(const Duration(seconds: 6), (_) {
-          Network.check().then(setOnline).catchError((_) {});
+          if (_background) return;
+          Network.check().then((v) => _background ? null : setOnline(v)).catchError((_) {});
         });
       } catch (_) {}
     }
@@ -82,17 +111,45 @@ class AppState extends ChangeNotifier {
 
   final SharedPreferences? _prefs;
   final ItineraryRepository? repo;
+
+  /// Memakai layanan internet pihak ketiga (cari tempat, rute jalan, cuaca). Mati di tes otomatis,
+  /// yang membuat AppState dengan watchNetwork: false, supaya tes tidak bergantung internet.
+  final bool liveApis;
   final Seed seed;
   StreamSubscription<bool>? _netSub;
   Timer? _poll;
+  AppLifecycleListener? _life;
+  bool _background = false;
   bool _gotNetEvent = false;
 
   DateTime get today => seed.today;
+
+  /// Jam berjalan: sama dengan jam HP, atau mulai dari tanggal tes kalau AppState dibuat dengan `now`.
+  DateTime get clock => DateTime.now().add(_clockShift);
+  final Duration _clockShift;
   bool online = true;
 
   // ---------------- akun ----------------
   late bool onboarded;
   late bool loggedIn;
+
+  /// Tamu: melihat Explore, pencarian, dan detail itinerary tanpa akun.
+  /// Fitur akun (adopt, like, komentar, trip, profil) tetap meminta login lewat requireLogin.
+  late bool guest;
+
+  void browseAsGuest() {
+    guest = true;
+    _prefs?.setBool('guest', true);
+    _becomeGuest();
+    _setLoggedIn(false);
+  }
+
+  /// Data contoh milik akun demo tidak boleh terlihat sebagai milik tamu.
+  void _becomeGuest() {
+    _uid = null;
+    me = Creator(id: 'tamu', name: 'Tamu', handle: '', tint: 0, bio: '', followers: 0, following: 0);
+    _clearPersonal();
+  }
   late Set<String> interests;
 
   /// Akun demo: dinda.saragi@gmail.com / ngikutaja. Akun baru dari Register ikut tersimpan di perangkat.
@@ -154,6 +211,10 @@ class AppState extends ChangeNotifier {
   /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
   /// Dipanggil setelah login lewat Firebase berhasil.
   void signInExternal({String? uid, String? name, String? handle, String? bio, Set<String>? interests}) {
+    if (guest) {
+      guest = false;
+      _prefs?.setBool('guest', false);
+    }
     if (uid != null && uid != _uid) _resetForUser(uid);
     if (name != null && name.trim().isNotEmpty) me.name = name.trim();
     if (handle != null && handle.isNotEmpty) me.handle = handle;
@@ -174,7 +235,7 @@ class AppState extends ChangeNotifier {
 
   /// Tambahkan itinerary dari server yang belum ada di memori.
   void addPublished(String uid, List<Itinerary> list) {
-    if (uid != _uid) return;
+    if (uid != (_uid ?? '')) return;
     final known = itineraries.map((x) => x.id).toSet();
     final fresh = list.where((x) => !known.contains(x.id)).toList();
     if (fresh.isEmpty) return;
@@ -197,6 +258,9 @@ class AppState extends ChangeNotifier {
   List<Person> myFollowers = [];
   List<Person> myFollowing = [];
   void Function(Itinerary it)? onPublished;
+
+  /// Video itinerary yang sudah dipublish baru selesai diunggah: alamat video dan sampulnya perlu ditulis ke server.
+  void Function(Itinerary it)? onVideoUploaded;
   void Function(Creator c, bool on)? onFollowChanged;
   void Function(String itineraryId, bool on)? onWishChanged;
   void Function(Transaction tx)? onPaymentChanged;
@@ -221,26 +285,39 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Penjualan itinerary milik akun ini (untuk Creator dashboard).
-  List<Transaction> sales = [];
-
   /// Ganti data contoh (Dinda Saragi) dengan akun kosong milik [uid].
   void _resetForUser(String uid) {
     _uid = uid;
     me = Creator(id: uid, name: 'Pengguna', handle: '@user${uid.substring(0, 5)}', tint: 0, bio: '', followers: 0, following: 0);
     itineraries.removeWhere((x) => _remoteIds.contains(x.id) || x.creator == seed.me);
     _remoteIds.clear();
+    _clearPersonal();
+  }
+
+  void _clearPersonal() {
     drafts = [];
     trips = [];
     wishlist.clear();
     following.clear();
     liked.clear();
-    purchased.clear();
     transactions = [];
-    sales = [];
     notifications = [];
     myFollowers = [];
     myFollowing = [];
+    friends = [];
+    requestsIn = [];
+    requestsOut.clear();
+    chats = {};
+    activity = [];
+    stories = [];
+    lastChats.clear();
+    seenBy.clear();
+    presence.clear();
+    for (final t in _typing.values) {
+      t.cancel();
+    }
+    _typing.clear();
+    phone = null;
     _userReviews.clear();
     _viewed.clear();
     comments = {
@@ -256,7 +333,6 @@ class AppState extends ChangeNotifier {
     List<Person>? following,
     Set<String>? wishlist,
     List<Transaction>? bought,
-    List<Transaction>? sold,
   }) {
     if (uid != _uid) return; // sudah ganti akun saat data masih dimuat
     if (posted != null) {
@@ -283,13 +359,7 @@ class AppState extends ChangeNotifier {
         ..clear()
         ..addAll(wishlist);
     }
-    if (bought != null) {
-      transactions = bought;
-      purchased
-        ..clear()
-        ..addAll(bought.where((t) => t.status == TxStatus.berhasil).map((t) => t.item.id));
-    }
-    if (sold != null) sales = sold.where((t) => t.status == TxStatus.berhasil).toList();
+    if (bought != null) transactions = bought;
     notifyListeners();
   }
 
@@ -302,11 +372,15 @@ class AppState extends ChangeNotifier {
   // ---------------- profil ----------------
   late Creator me;
 
+  /// Disambungkan FriendService: profil publik (nama, username) ikut diperbarui untuk pencarian teman.
+  void Function(Creator me)? onProfileChanged;
+
   void updateProfile({required String name, required String username, required String bio}) {
     me
       ..name = name.trim()
       ..handle = '@${username.trim()}'
       ..bio = bio.trim();
+    onProfileChanged?.call(me);
     notifyListeners();
   }
 
@@ -422,8 +496,10 @@ class AppState extends ChangeNotifier {
         ..desc = fresh.desc
         ..days = fresh.days
         ..plan = fresh.plan
-        ..dayTitles = fresh.dayTitles
-        ..price = fresh.price;
+        ..dayTitles = fresh.dayTitles;
+      // Video milik sendiri yang masih diunggah (`vid:`) jangan ditimpa versi server yang belum punya video.
+      if (!(it.video?.startsWith('vid:') ?? false)) it.video = fresh.video;
+      it.music = fresh.music;
       notifyListeners();
     } catch (_) {}
     return true;
@@ -466,12 +542,12 @@ class AppState extends ChangeNotifier {
     final on = !following.contains(c.id);
     if (on) {
       following.add(c.id);
-      c.followers++;
+      if (c.followers >= 0) c.followers++;
       me.following++;
       myFollowing = [...myFollowing, Person(c.name, c.handle, c.tint, c.id)];
     } else {
       following.remove(c.id);
-      c.followers--;
+      if (c.followers > 0) c.followers--;
       me.following--;
       myFollowing = myFollowing.where((p) => p.id != c.id).toList();
     }
@@ -486,6 +562,8 @@ class AppState extends ChangeNotifier {
   void Function(Itinerary it, bool countView)? onItineraryOpened;
   void Function(Itinerary it, Comment c)? onCommentAdded;
   void Function(Itinerary it, Comment c)? onCommentDeleted;
+  void Function(Itinerary it, Comment c, bool on)? onCommentLiked;
+  void Function(Itinerary it, Comment c)? onCommentEdited;
   void Function(Itinerary it, Review r, Review? old)? onReviewSaved;
   void Function(Itinerary it, Review old)? onReviewDeleted;
 
@@ -651,6 +729,25 @@ class AppState extends ChangeNotifier {
 
   bool isMine(Comment c) => c.uid != null && c.uid == me.id;
 
+  /// Suka atau batal suka satu komentar.
+  void toggleCommentLike(Itinerary it, Comment c) {
+    final on = !c.likedBy.contains(me.id);
+    on ? c.likedBy.add(me.id) : c.likedBy.remove(me.id);
+    onCommentLiked?.call(it, c, on);
+    notifyListeners();
+  }
+
+  /// Ubah isi komentar sendiri.
+  void editComment(Itinerary it, Comment c, String text) {
+    final t = text.trim();
+    if (!isMine(c) || t.isEmpty || t == c.text) return;
+    c
+      ..text = t
+      ..edited = true;
+    onCommentEdited?.call(it, c);
+    notifyListeners();
+  }
+
   void deleteComment(Itinerary it, Comment c) {
     if (!isMine(c)) return;
     comments[it.id]?.remove(c);
@@ -664,22 +761,25 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---------------- pembelian ----------------
-  final Set<String> purchased = {};
+  // ---------------- pembelian tiket tempat wisata ----------------
   late List<Transaction> transactions;
 
-  bool canOpen(Itinerary it) => !it.isPaid || purchased.contains(it.id) || it.creator == me;
-
-  /// Buat transaksi baru berstatus pending (pembayaran simulasi).
-  Transaction startPayment(Itinerary it, String method) {
+  /// Buat pesanan baru berstatus pending (pembayaran simulasi).
+  Transaction startPayment(Place p, List<OrderLine> lines, {required String method, DateTime? visitDate, Trip? trip, String gateway = 'simulasi'}) {
     final now = DateTime.now();
     final tx = Transaction(
       id: Seed.trxId(now, (1000 + transactions.length * 37 % 9000).toString().padLeft(4, '0')),
-      item: it,
+      placeId: p.id,
+      placeName: p.name,
+      city: p.city,
+      photo: p.photo,
+      lines: [for (final l in lines) if (l.qty > 0) l],
+      visitDate: visitDate,
+      tripId: trip?.id,
       date: now,
       method: method,
-      amount: it.price,
       status: TxStatus.pending,
+      gateway: gateway,
     );
     transactions.insert(0, tx);
     onPaymentChanged?.call(tx);
@@ -689,24 +789,46 @@ class AppState extends ChangeNotifier {
 
   void completePayment(Transaction tx, {bool success = true}) {
     tx.status = success ? TxStatus.berhasil : TxStatus.gagal;
-    if (success) purchased.add(tx.item.id);
     onPaymentChanged?.call(tx);
     notifyListeners();
   }
 
-  int get revenue => sales.fold(0, (a, t) => a + t.amount);
-  int salesOf(Itinerary x) => sales.where((t) => t.item.id == x.id).length;
-  int revenueOf(Itinerary x) => sales.where((t) => t.item.id == x.id).fold(0, (a, t) => a + t.amount);
+  /// Midtrans: buat transaksi di server lalu kembalikan alamat halaman pembayarannya.
+  /// Null kalau backend pembayaran belum diatur, dan aplikasi memakai simulasi.
+  Future<String> Function(Transaction tx)? onStartGateway;
 
-  /// Jumlah penjualan 5 bulan terakhir, bulan berjalan paling kanan.
-  List<(String, int)> get monthlySales => [
-    for (var back = 4; back >= 0; back--)
-      () {
-        final month = DateTime(today.year, today.month - back);
-        final n = sales.where((t) => t.date.year == month.year && t.date.month == month.month).length;
-        return (monthsShort[month.month - 1], n);
-      }(),
-  ];
+  /// Midtrans: pantau status pesanan yang diubah server (status, metode, alamat halaman bayar).
+  Stream<(TxStatus, String, String?)> Function(Transaction tx)? onWatchPayment;
+
+  bool get gatewayReady => onStartGateway != null && loggedIn;
+
+  /// Terapkan status dari server. Tidak menulis balik ke Firestore (status Midtrans milik server).
+  void applyPaymentUpdate(Transaction tx, TxStatus status, {String? method, String? payUrl}) {
+    final changed = tx.status != status || (method != null && method != tx.method) || (payUrl != null && payUrl != tx.payUrl);
+    if (!changed) return;
+    tx.status = status;
+    if (method != null) tx.method = method;
+    if (payUrl != null) tx.payUrl = payUrl;
+    notifyListeners();
+  }
+
+  /// Pesanan berhasil untuk satu tempat, misalnya untuk ditunjukkan saat check-in.
+  List<Transaction> paidAt(String placeId, {DateTime? on}) => transactions
+      .where((t) => t.status == TxStatus.berhasil && t.placeId == placeId && (on == null || t.visitDate == null || sameDay(t.visitDate!, on)))
+      .toList();
+
+  /// Trip mendatang atau berjalan yang memuat tempat ini: (trip, indeks hari). Dipakai untuk mengisi tanggal kunjungan.
+  (Trip, int)? tripVisit(String placeId) {
+    for (final t in trips) {
+      final s = statusOf(t);
+      if (s != TripStatus.diadopsi && s != TripStatus.berjalan) continue;
+      for (var d = 0; d < t.plan.length; d++) {
+        if (t.plan[d].any((st) => placeForStop(st)?.id == placeId)) return (t, d);
+      }
+    }
+    return null;
+  }
+
   int get totalAdopt => mine.fold(0, (a, x) => a + x.adopted);
   int get totalViews => mine.fold(0, (a, x) => a + x.views);
   int get totalLikes => mine.fold(0, (a, x) => a + x.likes);
@@ -716,6 +838,338 @@ class AppState extends ChangeNotifier {
   double? get averageRating {
     final n = totalReviews;
     return n == 0 ? null : mine.fold<double>(0, (a, x) => a + (x.rating ?? 0) * (x.reviews ?? 0)) / n;
+  }
+
+  // ---------------- teman dan chat ----------------
+  // Pertemanan dua arah (perlu diterima), terpisah dari follow creator yang satu arah.
+  // Disimpan ke Firestore oleh FriendService lewat hook di bawah. Tanpa login, semuanya di memori.
+  late List<Person> friends;
+  late List<FriendRequest> requestsIn;
+  final Set<String> requestsOut = {};
+  late Map<String, List<ChatMessage>> chats;
+
+  void Function(Person to)? onFriendRequest;
+  void Function(Person to)? onFriendRequestCanceled;
+  void Function(FriendRequest r, bool accept)? onFriendAnswered;
+  void Function(Person p)? onUnfriend;
+  void Function(Person to, ChatMessage m)? onMessageSent;
+
+  /// Reaksi emoji (null = dihapus), hapus pesan (beserta pesan terakhir yang baru), mengetik,
+  /// dan sudah dilihat. Dipasang FriendService; tanpa login semuanya hanya di memori.
+  void Function(Person to, ChatMessage m, String? emoji)? onReact;
+  void Function(Person to, ChatMessage m, ChatMessage? newLast)? onDeleteMessage;
+  void Function(Person to, bool typing)? onTyping;
+  void Function(String friendId)? onSeen;
+
+  /// Unggah foto ('image') atau pesan suara ('audio') ke Cloudinary. Null = belum ada server foto.
+  Future<String?> Function(Uint8List bytes, String kind)? onUploadMedia;
+
+  /// "Tampilkan status aktif" diubah di Pengaturan.
+  void Function(bool visible)? onActivityVisibility;
+
+  /// Pesan dari server untuk satu percakapan. Dipasang FriendService setelah login.
+  Stream<List<ChatMessage>> Function(String friendId)? onWatchChat;
+
+  /// Cari akun dari username atau nama. Dipasang FriendService; tanpa login mencari di data contoh.
+  Future<List<Person>> Function(String q)? onSearchPeople;
+
+  /// Cocokkan nomor HP dari kontak dengan akun NgikutAja. Null = belum tersambung ke server.
+  Future<List<Person>> Function(List<String> phones)? onMatchContacts;
+
+  bool isFriend(String id) => friends.any((p) => p.id == id);
+
+  FriendState friendState(String id) {
+    if (isFriend(id)) return FriendState.friend;
+    if (requestsIn.any((r) => r.from.id == id)) return FriendState.incoming;
+    if (requestsOut.contains(id)) return FriendState.sent;
+    return FriendState.none;
+  }
+
+  void sendFriendRequest(Person to) {
+    if (to.id.isEmpty || to.id == me.id || friendState(to.id) != FriendState.none) return;
+    requestsOut.add(to.id);
+    onFriendRequest?.call(to);
+    notifyListeners();
+  }
+
+  void cancelFriendRequest(Person to) {
+    if (!requestsOut.remove(to.id)) return;
+    onFriendRequestCanceled?.call(to);
+    notifyListeners();
+  }
+
+  void answerFriend(FriendRequest r, {required bool accept}) {
+    if (!requestsIn.remove(r)) return;
+    if (accept && !isFriend(r.from.id)) friends = [...friends, r.from];
+    onFriendAnswered?.call(r, accept);
+    notifyListeners();
+  }
+
+  void unfriend(Person p) {
+    friends = friends.where((x) => x.id != p.id).toList();
+    chats.remove(p.id);
+    onUnfriend?.call(p);
+    notifyListeners();
+  }
+
+  /// Kirim pesan teks. Hanya ke teman.
+  ChatMessage? sendMessage(Person to, String text, {ChatReply? reply}) {
+    final t = text.trim();
+    if (t.isEmpty) return null;
+    return _send(to, (id, now) => ChatMessage(id: id, from: me.id, text: t, at: now, reply: reply));
+  }
+
+  /// Kirim foto (kunci `mem:`). Diunggah dulu, baru pesannya tersimpan.
+  ChatMessage? sendPhoto(Person to, String key, {ChatReply? reply}) =>
+      _send(to, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, photo: key, reply: reply));
+
+  /// Kirim pesan suara (path file rekaman) sepanjang [seconds] detik.
+  ChatMessage? sendVoice(Person to, String path, int seconds, {ChatReply? reply}) =>
+      _send(to, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, audio: path, duration: seconds, reply: reply));
+
+  /// Bagikan itinerary ke beberapa teman sekaligus, masing-masing sebagai kartu di chat,
+  /// diikuti [note] kalau diisi. Mengembalikan jumlah teman yang dikirimi.
+  int shareItinerary(Itinerary it, List<Person> to, {String note = ''}) {
+    final card = SharedItinerary(id: it.id, title: it.title, city: it.city, days: it.days, handle: it.creator.handle, cover: it.cover);
+    var n = 0;
+    for (final p in to) {
+      if (_send(p, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, itinerary: card)) == null) continue;
+      n++;
+      if (note.trim().isNotEmpty) sendMessage(p, note);
+    }
+    return n;
+  }
+
+  ChatMessage? _send(Person to, ChatMessage Function(String id, DateTime now) make) {
+    if (!isFriend(to.id)) return null;
+    final now = DateTime.now();
+    final m = make('c${now.microsecondsSinceEpoch}', now);
+    // Tanpa server pesan langsung dianggap terkirim; dengan server menunggu konfirmasi.
+    if (onMessageSent != null) m.state = SendState.sending;
+    chats.putIfAbsent(to.id, () => []).add(m);
+    onMessageSent?.call(to, m);
+    notifyListeners();
+    return m;
+  }
+
+  /// Kirim ulang pesan yang gagal.
+  void resend(Person to, ChatMessage m) {
+    if (m.state != SendState.failed) return;
+    m.state = SendState.sending;
+    onMessageSent?.call(to, m);
+    notifyListeners();
+  }
+
+  /// Hasil pengiriman dari server (berhasil atau gagal).
+  void markSendState(String friendId, String id, SendState state) {
+    final m = chats[friendId]?.where((x) => x.id == id).firstOrNull;
+    if (m == null || m.state == state) return;
+    m.state = state;
+    notifyListeners();
+  }
+
+  /// Beri atau ganti reaksi; memilih emoji yang sama lagi menghapusnya.
+  void react(Person to, ChatMessage m, String emoji) {
+    final next = m.reactions[me.id] == emoji ? null : emoji;
+    if (next == null) {
+      m.reactions.remove(me.id);
+    } else {
+      m.reactions[me.id] = next;
+    }
+    onReact?.call(to, m, next);
+    notifyListeners();
+  }
+
+  /// Hapus pesan sendiri untuk kedua orang.
+  void deleteMessage(Person to, ChatMessage m) {
+    if (m.from != me.id) return;
+    final list = chats[to.id];
+    if (list == null || !list.remove(m)) return;
+    if (lastChats[to.id]?.id == m.id || lastChats[to.id]?.text == m.summary) lastChats.remove(to.id);
+    onDeleteMessage?.call(to, m, list.lastOrNull);
+    notifyListeners();
+  }
+
+  /// Beri tahu teman bahwa akun ini sedang mengetik (atau berhenti).
+  void setTyping(Person to, bool typing) => onTyping?.call(to, typing);
+
+  /// Teman yang sedang mengetik. Tanpa pembaruan selama 6 detik dianggap berhenti (misalnya
+  /// aplikasinya ditutup); dihitung dengan timer di HP ini, jadi beda jam HP tidak berpengaruh.
+  final Map<String, Timer> _typing = {};
+
+  bool isTyping(String id) => _typing.containsKey(id);
+
+  /// Teman mengetik (diperbarui setiap beberapa detik selama mengetik) atau berhenti.
+  void applyTyping(String friendId, bool typing) {
+    _typing.remove(friendId)?.cancel();
+    if (typing) {
+      _typing[friendId] = Timer(const Duration(seconds: 6), () {
+        _typing.remove(friendId);
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
+  /// Kapan teman terakhir membuka chat dengan akun ini (dari server).
+  final Map<String, DateTime> seenBy = {};
+
+  /// Status pesan milik sendiri: "Mengirim...", "Gagal terkirim", "Dilihat", atau "Terkirim".
+  String? sendStatus(String friendId, ChatMessage m) {
+    if (m.from != me.id) return null;
+    if (m.state == SendState.sending) return 'Mengirim...';
+    if (m.state == SendState.failed) return 'Gagal terkirim';
+    final seen = seenBy[friendId];
+    return seen != null && !seen.isBefore(m.at) ? 'Dilihat' : 'Terkirim';
+  }
+
+  /// Status aktif teman dari server.
+  final Map<String, Presence> presence = {};
+
+  void applyPresence(String friendId, Presence? p) {
+    if (p == null) {
+      presence.remove(friendId);
+    } else {
+      presence[friendId] = p;
+    }
+    notifyListeners();
+  }
+
+  /// Sedang membuka aplikasi: tanda online diperbarui tiap menit, dianggap usang setelah 3 menit.
+  bool isOnline(String id) {
+    final p = presence[id];
+    return p != null && p.online && p.at != null && DateTime.now().difference(p.at!) < const Duration(minutes: 3);
+  }
+
+  /// "Aktif sekarang", "Aktif 5 menit yang lalu", dan seterusnya. Null kalau tidak diketahui.
+  String? activeText(String id, DateTime now) {
+    if (isOnline(id)) return 'Aktif sekarang';
+    final at = presence[id]?.at;
+    if (at == null) return null;
+    final d = now.difference(at);
+    if (d.inMinutes < 1) return 'Aktif baru saja';
+    if (d.inMinutes < 60) return 'Aktif ${d.inMinutes} menit yang lalu';
+    if (d.inHours < 24) return 'Aktif ${d.inHours} jam yang lalu';
+    if (d.inDays < 7) return 'Aktif ${d.inDays} hari yang lalu';
+    return 'Aktif ${at.day} ${monthsShort[at.month - 1]}';
+  }
+
+  List<ChatMessage> chatWith(String id) => chats[id] ?? const [];
+
+  /// Teman yang chatnya sedang terbuka di layar. Push pesan dari teman ini tidak ditampilkan lagi.
+  String? openChatWith;
+
+  /// Pesan terakhir per teman dari ringkasan di dokumen pertemanan (server). Dipakai kotak masuk
+  /// sebelum percakapannya dibuka.
+  final Map<String, ChatMessage> lastChats = {};
+
+  /// Kapan chat dengan setiap teman terakhir dibuka di HP ini (untuk tanda belum dibaca).
+  late final Map<String, DateTime> chatReadAt = {
+    for (final e in ((jsonDecode(_prefs?.getString('chatReadAt') ?? '{}') as Map?) ?? const {}).entries)
+      if (e.value is int) '${e.key}': DateTime.fromMillisecondsSinceEpoch(e.value as int),
+  };
+
+  /// Pesan terakhir dengan teman: yang terbaru antara isi percakapan di memori dan ringkasan server.
+  ChatMessage? lastMessageWith(String id) {
+    final local = chats[id]?.lastOrNull;
+    final remote = lastChats[id];
+    if (local == null || remote == null) return local ?? remote;
+    return remote.at.isAfter(local.at) ? remote : local;
+  }
+
+  /// Pesan terakhir dari teman ini belum dibaca: datang setelah chatnya terakhir dibuka.
+  bool isUnread(String id) {
+    final m = lastMessageWith(id);
+    if (m == null || m.from == me.id) return false;
+    final read = chatReadAt[id];
+    return read == null || m.at.isAfter(read);
+  }
+
+  int get unreadChats => friends.where((p) => isUnread(p.id)).length;
+
+  void markChatRead(String id) {
+    chatReadAt[id] = DateTime.now();
+    onSeen?.call(id);
+    _prefs?.setString('chatReadAt', jsonEncode({for (final e in chatReadAt.entries) e.key: e.value.millisecondsSinceEpoch}));
+    notifyListeners();
+  }
+
+  /// Ringkasan pesan terakhir dari server.
+  void applyLastChats(String uid, Map<String, ChatMessage> last) {
+    if (uid != _uid) return;
+    lastChats
+      ..clear()
+      ..addAll(last);
+    notifyListeners();
+  }
+
+  /// Teman diurutkan dari percakapan terbaru. Teman tanpa pesan di bawah, urut nama.
+  List<Person> get friendsByChat {
+    DateTime? last(Person p) => lastMessageWith(p.id)?.at;
+    return [...friends]..sort((a, b) {
+      final la = last(a), lb = last(b);
+      if (la != null && lb != null) return lb.compareTo(la);
+      if (la != null) return -1;
+      if (lb != null) return 1;
+      return a.name.compareTo(b.name);
+    });
+  }
+
+  /// Pesan dari server (menggantikan yang ada di memori untuk percakapan itu). Kalau chatnya
+  /// sedang terbuka, pesan yang datang langsung dianggap sudah dibaca.
+  void applyChat(String friendId, List<ChatMessage> list) {
+    // Pesan yang masih diunggah atau gagal belum ada di server: tetap ditampilkan di bawah.
+    final local = (chats[friendId] ?? const <ChatMessage>[]).where((m) => m.state != SendState.sent && !list.any((x) => x.id == m.id));
+    chats[friendId] = [...list, ...local]..sort((a, b) => a.at.compareTo(b.at));
+    if (openChatWith == friendId) markChatRead(friendId);
+    notifyListeners();
+  }
+
+  /// Teman dan permintaan dari server. Bagian yang null dibiarkan.
+  void applyFriends(String uid, {List<Person>? friends, List<FriendRequest>? incoming, Set<String>? outgoing}) {
+    if (uid != _uid) return;
+    if (friends != null) this.friends = friends;
+    if (incoming != null) requestsIn = incoming;
+    if (outgoing != null) {
+      requestsOut
+        ..clear()
+        ..addAll(outgoing);
+    }
+    notifyListeners();
+  }
+
+  /// Pencarian akun di data contoh (tanpa server): username atau nama.
+  List<Person> searchLocal(String q) {
+    final t = q.trim().toLowerCase().replaceFirst('@', '');
+    if (t.isEmpty) return const [];
+    final people = <String, Person>{
+      for (final p in seed.followers) p.id: p,
+      for (final c in seed.creators.values) c.id: Person(c.name, c.handle, c.tint, c.id),
+    };
+    return people.values.where((p) => p.id != me.id && (p.handle.toLowerCase().contains(t) || p.name.toLowerCase().contains(t))).toList();
+  }
+
+  Future<List<Person>> searchPeople(String q) {
+    final remote = onSearchPeople;
+    return remote != null ? remote(q) : Future.value(searchLocal(q));
+  }
+
+  /// Nomor HP untuk dicocokkan dengan kontak teman. Disimpan oleh FriendService (tidak tampil di profil).
+  String? phone;
+  void Function(String? phone)? onPhoneChanged;
+
+  /// Nomor dari server, tanpa dikirim balik.
+  void applyPhone(String uid, String? v) {
+    if (uid != _uid) return;
+    phone = v;
+    notifyListeners();
+  }
+
+  void setPhone(String? v) {
+    final t = v?.trim();
+    phone = t == null || t.isEmpty ? null : t;
+    onPhoneChanged?.call(phone);
+    notifyListeners();
   }
 
   // ---------------- trip ----------------
@@ -870,7 +1324,168 @@ class AppState extends ChangeNotifier {
   late List<AppNotification> notifications;
   late List<String> recentSearches;
 
-  bool get hasUnread => notifications.any((n) => n.unread);
+  bool get hasUnread => notifications.any((n) => n.unread) || activity.any((a) => !a.read);
+
+  // ---------------- cerita (story) ----------------
+  /// Cerita yang masih berlaku (24 jam) dari server, atau contoh di mode demo.
+  List<Story> stories = [];
+
+  /// Cerita yang sudah dilihat di HP ini (cincin abu-abu).
+  late final Set<String> seenStories = {...?_prefs?.getStringList('seenStories')};
+
+  /// Unggah foto (kalau ada) lalu simpan cerita. Dipasang SocialService; gagal = melempar error.
+  Future<void> Function(Story s, String? photoKey)? onPostStory;
+  void Function(Story s)? onDeleteStory;
+
+  /// Mulai memantau tanggapan satu cerita (polling, slider; untuk pemiliknya juga penonton dan jawaban).
+  /// Mengembalikan fungsi untuk berhenti memantau.
+  void Function() Function(Story s)? onWatchStory;
+  void Function(Story s, {int? poll, double? slider})? onStoryVote;
+  void Function(Story s, String answer)? onStoryAnswer;
+  void Function(Story s)? onStoryViewed;
+
+  /// Tanggapan per cerita: suara polling dan slider, jawaban pertanyaan (pemilik), dan penonton (pemilik).
+  final Map<String, List<StoryVote>> storyVotes = {};
+  final Map<String, List<(String name, String text)>> storyAnswers = {};
+  final Map<String, List<(String name, DateTime at)>> storyViewers = {};
+
+  void applyStoryVotes(String id, List<StoryVote> v) {
+    storyVotes[id] = v;
+    notifyListeners();
+  }
+
+  void applyStoryAnswers(String id, List<(String, String)> a) {
+    storyAnswers[id] = a;
+    notifyListeners();
+  }
+
+  void applyStoryViewers(String id, List<(String, DateTime)> v) {
+    storyViewers[id] = v;
+    notifyListeners();
+  }
+
+  StoryVote? myVote(Story s) => storyVotes[s.id]?.where((v) => v.uid == me.id).firstOrNull;
+
+  /// Pilih di polling atau geser slider. Suara lama akun ini diganti.
+  void voteStory(Story s, {int? poll, double? slider}) {
+    final old = myVote(s);
+    final mine = StoryVote(uid: me.id, poll: poll ?? old?.poll, slider: slider ?? old?.slider);
+    storyVotes[s.id] = [...?storyVotes[s.id]?.where((v) => v.uid != me.id), mine];
+    onStoryVote?.call(s, poll: mine.poll, slider: mine.slider);
+    notifyListeners();
+  }
+
+  /// Jawab stiker pertanyaan. Hanya pemilik cerita yang melihat jawabannya.
+  void answerStory(Story s, String text) {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    if (onStoryAnswer != null) {
+      onStoryAnswer!(s, t);
+    } else {
+      storyAnswers[s.id] = [...?storyAnswers[s.id], (me.name, t)];
+    }
+    notifyListeners();
+  }
+
+  void applyStories(List<Story> list) {
+    stories = list;
+    notifyListeners();
+  }
+
+  /// Akun yang cerita dan itinerary-nya tampil di Explore: diri sendiri, teman, dan yang diikuti.
+  Set<String> get circle => {me.id, ...following, for (final p in friends) p.id};
+
+  /// Cerita yang masih berlaku dari lingkaran akun ini, per pemilik, urut waktu.
+  Map<String, List<Story>> storiesByAuthor() {
+    final now = clock;
+    final c = circle;
+    final out = <String, List<Story>>{};
+    for (final s in [...stories]..sort((a, b) => a.at.compareTo(b.at))) {
+      if (s.expiresAt.isBefore(now) || !c.contains(s.uid)) continue;
+      // Teman Dekat: hanya untuk teman (server juga menolak akun lain).
+      if (s.closeFriends && s.uid != me.id && !isFriend(s.uid)) continue;
+      out.putIfAbsent(s.uid, () => []).add(s);
+    }
+    return out;
+  }
+
+  bool allStoriesSeen(List<Story> list) => list.every((s) => seenStories.contains(s.id));
+
+  /// Urutan deretan cerita: cerita sendiri dulu, lalu yang belum dilihat, lalu yang sudah; terbaru dulu.
+  List<List<Story>> storyGroups() {
+    final groups = storiesByAuthor().values.toList();
+    int rank(List<Story> g) => g.first.uid == me.id ? 0 : (allStoriesSeen(g) ? 2 : 1);
+    return groups..sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      return r != 0 ? r : b.last.at.compareTo(a.last.at);
+    });
+  }
+
+  void markStorySeen(Story s) {
+    if (s.uid != me.id) onStoryViewed?.call(s);
+    if (!seenStories.add(s.id)) return;
+    _prefs?.setStringList('seenStories', seenStories.toList());
+    notifyListeners();
+  }
+
+  /// Bagikan cerita: foto ([photoKey]) atau latar warna ([background]), hiasan, dan keterangan.
+  /// Tanpa server langsung tampil; dengan server menunggu unggahan selesai.
+  Future<void> postStory({String? photoKey, int? background, String caption = '', List<StoryItem> items = const [], String audience = 'all'}) async {
+    final now = clock;
+    final s = Story(
+      id: 's${now.microsecondsSinceEpoch}',
+      uid: me.id,
+      name: me.name,
+      handle: me.handle,
+      tint: me.tint,
+      photo: photoKey ?? '',
+      background: background,
+      text: caption.trim(),
+      items: items,
+      audience: audience,
+      at: now,
+    );
+    final post = onPostStory;
+    if (post != null) return post(s, photoKey);
+    stories = [...stories, s];
+    notifyListeners();
+  }
+
+  void deleteStory(Story s) {
+    if (s.uid != me.id) return;
+    stories = stories.where((x) => x.id != s.id).toList();
+    onDeleteStory?.call(s);
+    notifyListeners();
+  }
+
+  /// Itinerary di beranda Explore: dari teman, yang diikuti, dan milik sendiri, terbaru dulu.
+  List<Itinerary> homeFeed() {
+    final c = circle;
+    return latest().where((x) => c.contains(x.creator.id)).toList();
+  }
+
+  /// Aktivitas dari server: suka, komentar, pengikut baru, pembayaran (terbaru di depan).
+  List<Activity> activity = [];
+
+  /// Tandai aktivitas sudah dibaca di server. Dipasang SocialService.
+  void Function(List<String> ids)? onActivityRead;
+
+  void applyActivity(String uid, List<Activity> list) {
+    if (uid != _uid) return;
+    activity = list;
+    notifyListeners();
+  }
+
+  /// Semua aktivitas dianggap dibaca begitu halaman Notifikasi dibuka.
+  void markActivityRead() {
+    final ids = [for (final a in activity) if (!a.read) a.id];
+    if (ids.isEmpty) return;
+    for (final a in activity) {
+      a.read = true;
+    }
+    onActivityRead?.call(ids);
+    notifyListeners();
+  }
 
   void markAllRead() {
     for (final n in notifications) {
@@ -923,20 +1538,129 @@ class AppState extends ChangeNotifier {
     'remindDayBefore': true,
     'invites': true,
     'social': false,
+    'chat': true,
+    'activity': true,
     'payments': true,
     'autoDownload': true,
   };
 
+  // ---------------- foto ----------------
+  /// Unggah foto itinerary ini (Cloudinary) sebelum dipublish, lalu ganti kuncinya dengan alamat foto.
+  Future<void> Function(Itinerary it)? onPreparePhotos;
+
+  /// Foto pilihan pengguna yang masih di memori HP (kunci `mem:`), di draft, itinerary milik
+  /// sendiri, dan trip, ditambah video itinerary yang belum diunggah (kunci `vid:`).
+  /// Foto ini hilang saat aplikasi ditutup kalau belum diunggah.
+  Set<String> pendingPhotoKeys([Itinerary? only]) {
+    final out = <String>{};
+    void add(String? k) {
+      if (k != null && k.startsWith('mem:')) out.add(k);
+    }
+
+    void plan(List<List<Stop>> p) {
+      for (final day in p) {
+        for (final s in day) {
+          add(s.photo);
+        }
+      }
+    }
+
+    for (final it in only != null ? [only] : [...drafts, ...mine]) {
+      add(it.cover);
+      final v = it.video;
+      if (v != null && v.startsWith('vid:')) out.add(v);
+      plan(it.plan);
+    }
+    if (only == null) {
+      for (final t in trips) {
+        add(t.cover);
+        plan(t.plan);
+        for (final p in t.photos) {
+          add(p.src);
+        }
+        for (final e in t.expenses) {
+          add(e.receipt);
+        }
+        for (final j in t.journal.values) {
+          j.photos.forEach(add);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Ganti kunci foto [old] dengan [url] di semua tempat (setelah diunggah). Penyimpanan biasa
+  /// lalu menulis alamatnya, bukan isi foto.
+  void replacePhotoKey(String old, String url) {
+    var changed = false;
+    String? swap(String? k) {
+      if (k != old) return k;
+      changed = true;
+      return url;
+    }
+
+    void plan(List<List<Stop>> p) {
+      for (final day in p) {
+        for (final s in day) {
+          s.photo = swap(s.photo);
+        }
+      }
+    }
+
+    for (final it in [...drafts, ...itineraries]) {
+      it.cover = swap(it.cover);
+      if (it.video == old) {
+        it.video = url;
+        changed = true;
+        // Tanpa foto sampul: bingkai pertama video dari Cloudinary jadi sampulnya.
+        if (it.cover == null || it.cover!.isEmpty) it.cover = videoThumbUrl(url);
+        if (!it.isDraft) onVideoUploaded?.call(it);
+      }
+      plan(it.plan);
+    }
+    for (final t in trips) {
+      t.cover = swap(t.cover);
+      plan(t.plan);
+      t.photos = [
+        for (final p in t.photos)
+          p.src == old ? TripPhoto(src: swap(p.src)!, day: p.day, caption: p.caption, time: p.time, publicVisible: p.publicVisible) : p,
+      ];
+      for (final e in t.expenses) {
+        e.receipt = swap(e.receipt);
+      }
+      for (final j in t.journal.values) {
+        j.photos = [for (final k in j.photos) swap(k)!];
+      }
+    }
+    me.photo = swap(me.photo);
+    if (changed) notifyListeners();
+  }
+
+  /// Pengaturan berubah (push: pilihan notifikasi disimpan di akun supaya dihormati backend).
+  void Function(String key, bool v)? onSettingChanged;
+
+  /// Kabarkan kejadian ke backend supaya orang lain menerima notifikasi push (like, komentar, follow).
+  void Function(Map<String, dynamic> event)? onPushEvent;
+
+  /// Dipanggil sebelum keluar akun, selagi masih login (melepas token push HP ini).
+  Future<void> Function()? onSigningOut;
+
   void setSetting(String key, bool v) {
     settings[key] = v;
     _prefs?.setBool('setting_$key', v);
+    onSettingChanged?.call(key, v);
+    if (key == 'activity') onActivityVisibility?.call(v);
     notifyListeners();
   }
 
   @override
   void dispose() {
+    for (final t in _typing.values) {
+      t.cancel();
+    }
     _netSub?.cancel();
     _poll?.cancel();
+    _life?.dispose();
     super.dispose();
   }
 }

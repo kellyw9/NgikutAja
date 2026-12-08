@@ -21,13 +21,10 @@ class TripsPage extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const TabHeader('Trip Saya'),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: kMargin),
-            child: Segmented(
-              items: [for (final s in TripStatus.values) s.label],
-              active: tab.label,
-              onChanged: (l) => tripsTab.value = TripStatus.values.firstWhere((s) => s.label == l),
-            ),
+          TabStrip(
+            items: [for (final s in TripStatus.values) s.label],
+            active: tab.label,
+            onChanged: (l) => tripsTab.value = TripStatus.values.firstWhere((s) => s.label == l),
           ),
           Expanded(
             child: ListView(

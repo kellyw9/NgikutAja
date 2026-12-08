@@ -8,8 +8,6 @@ import '../data/app_state.dart';
 import '../data/models.dart';
 import 'basics.dart';
 
-enum CardVariant { feed, row, grid }
-
 /// Rating + jumlah adopsi. Rating hanya tampil kalau datanya ada.
 class Proof extends StatelessWidget {
   const Proof(this.it, {super.key, this.compact = false});
@@ -63,162 +61,43 @@ class WishButton extends StatelessWidget {
   }
 }
 
-/// Card Wisata, tiga varian berisi data yang sama.
+/// Card Wisata satu baris (hasil Cari): foto kecil, judul, kota dan durasi, rating, simpan.
+/// Feed Explore memakai [ItineraryTile] di grid dua kolom.
 class WisataCard extends StatelessWidget {
-  const WisataCard(this.it, {super.key, this.variant = CardVariant.feed, required this.onTap, this.onGuest, this.showWish = true});
+  const WisataCard(this.it, {super.key, required this.onTap, this.onGuest, this.showWish = true});
   final Itinerary it;
-  final CardVariant variant;
   final VoidCallback onTap;
   final VoidCallback? onGuest;
   final bool showWish;
 
   @override
-  Widget build(BuildContext context) {
-    final label = '${it.title}, ${it.city}, ${it.days} hari${it.isPaid ? ', ${rp(it.price)}' : ', gratis'}';
-    switch (variant) {
-      case CardVariant.row:
-        return Tap(
-          onTap: onTap,
-          label: label,
-          radius: AppRadius.inner,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(
+  Widget build(BuildContext context) => Tap(
+    onTap: onTap,
+    label: '${it.title}, ${it.city}, ${it.days} hari',
+    radius: AppRadius.inner,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Photo(it.cover, width: 88, height: 88, radius: AppRadius.inner),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Photo(it.cover, width: 88, height: 88, radius: AppRadius.inner),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(it.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 4),
-                      MetaRow([('location_on', it.city), ('schedule', '${it.days} hari')]),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Expanded(child: Proof(it, compact: true)),
-                          const SizedBox(width: 8),
-                          if (it.isPaid) PriceTag(rp(it.price)) else Text('Gratis', style: AppText.smallStrong.c(AppColors.positive)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                if (showWish) WishButton(it, boxed: false, onGuest: onGuest),
+                Text(it.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 4),
+                MetaRow([('location_on', it.city), ('schedule', '${it.days} hari')]),
+                const SizedBox(height: 4),
+                Proof(it, compact: true),
               ],
             ),
           ),
-        );
-      case CardVariant.grid:
-        return Tap(
-          onTap: onTap,
-          label: label,
-          radius: AppRadius.inner,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: 124,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Photo(it.cover, radius: AppRadius.inner),
-                    if (showWish) Positioned(right: 6, top: 6, child: WishButton(it, onGuest: onGuest)),
-                    if (it.isPaid) Positioned(left: 6, bottom: 6, child: PriceTag(rp(it.price))),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(it.title, style: AppText.bodyStrong, maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 8),
-              MetaRow([('location_on', it.city), ('schedule', '${it.days} hari')], gap: 8),
-              const SizedBox(height: 8),
-              Proof(it, compact: true),
-            ],
-          ),
-        );
-      case CardVariant.feed:
-        return Tap(
-          onTap: onTap,
-          label: label,
-          radius: AppRadius.card,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: 210,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Photo(it.cover, radius: AppRadius.card),
-                    if (it.isPaid) Positioned(left: 10, top: 10, child: PriceTag(rp(it.price))),
-                    if (showWish) Positioned(right: 10, top: 10, child: WishButton(it, onGuest: onGuest)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(it.title, style: AppText.h2, maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 6),
-              MetaRow([
-                ('location_on', it.city),
-                ('schedule', '${it.days} hari'),
-                if (it.estimate != null) ('payments', 'Estimasi ${rp(it.estimate!)}'),
-              ]),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Avatar(it.creator.name, size: 24, tint: it.creator.tint, photo: it.creator.photo),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(it.creator.handle, style: AppText.smallStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ),
-                  Proof(it),
-                ],
-              ),
-            ],
-          ),
-        );
-    }
-  }
-}
-
-/// Dua kolom Card Wisata grid.
-class Grid2 extends StatelessWidget {
-  const Grid2(this.items, {super.key, required this.onTap, this.onGuest, this.showWish = true});
-  final List<Itinerary> items;
-  final void Function(Itinerary) onTap;
-  final VoidCallback? onGuest;
-  final bool showWish;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      for (var r = 0; r < (items.length + 1) ~/ 2; r++) ...[
-        if (r > 0) const SizedBox(height: 20),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: WisataCard(items[r * 2], variant: CardVariant.grid, onTap: () => onTap(items[r * 2]), onGuest: onGuest, showWish: showWish),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: r * 2 + 1 < items.length
-                  ? WisataCard(
-                      items[r * 2 + 1],
-                      variant: CardVariant.grid,
-                      onTap: () => onTap(items[r * 2 + 1]),
-                      onGuest: onGuest,
-                      showWish: showWish,
-                    )
-                  : const SizedBox(),
-            ),
-          ],
-        ),
-      ],
-    ],
+          if (showWish) WishButton(it, boxed: false, onGuest: onGuest),
+        ],
+      ),
+    ),
   );
 }
 
@@ -314,10 +193,10 @@ class StopRow extends StatelessWidget {
     this.trailing,
     this.note = true,
     this.extra,
-    this.blur = false,
     this.line = AppColors.teal,
     this.conflict = false,
     this.onTap,
+    this.ticket = false,
   });
 
   final Stop st;
@@ -328,59 +207,59 @@ class StopRow extends StatelessWidget {
   final Widget? trailing;
   final bool note;
   final Widget? extra;
-  final bool blur;
   final Color line;
   final bool conflict;
   final VoidCallback? onTap;
 
+  /// Tempat ini menjual tiket di NgikutAja: harga ditulis sebagai tiket (ketuk stop untuk membeli).
+  final bool ticket;
+
   @override
   Widget build(BuildContext context) {
     final timeColor = conflict ? AppColors.negative : AppColors.ink;
-    final content = Opacity(
-      opacity: blur ? .6 : 1,
-      child: Padding(
-        padding: EdgeInsets.only(top: 2, bottom: last ? 0 : 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(blur ? 'Tempat terkunci' : st.name, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          ),
-                          if (conflict) ...[const SizedBox(width: 6), const AppIcon('warning', size: 18, color: AppColors.negative)],
-                        ],
-                      ),
-                      if (!blur) ...[
-                        const SizedBox(height: 4),
-                        MetaRow([(st.cat.icon, st.cat.label), ('payments', st.cost > 0 ? rp(st.cost) : 'Gratis')]),
+    final content = Padding(
+      padding: EdgeInsets.only(top: 2, bottom: last ? 0 : 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(st.name, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        ),
+                        if (conflict) ...[const SizedBox(width: 6), const AppIcon('warning', size: 18, color: AppColors.negative)],
                       ],
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 4),
+                    MetaRow([
+                      (st.cat.icon, st.cat.label),
+                      ticket && st.cost > 0 ? ('local_activity', 'Tiket ${rp(st.cost)}') : ('payments', st.cost > 0 ? rp(st.cost) : 'Gratis'),
+                    ]),
+                  ],
                 ),
-                if (trailing != null) ...[
-                  const SizedBox(width: 10),
-                  trailing!,
-                ] else if (thumb && st.photo != null && !blur) ...[
-                  const SizedBox(width: 10),
-                  Photo(st.photo, width: 56, height: 56, radius: AppRadius.inner),
-                ],
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: 10),
+                trailing!,
+              ] else if (thumb && st.photo != null) ...[
+                const SizedBox(width: 10),
+                Photo(st.photo, width: 56, height: 56, radius: AppRadius.inner),
               ],
-            ),
-            if (note && st.note != null && !blur) ...[
-              const SizedBox(height: 4),
-              Text(st.note!, style: AppText.body.muted, maxLines: 2, overflow: TextOverflow.ellipsis),
             ],
-            if (extra != null) ...[const SizedBox(height: 4), extra!],
+          ),
+          if (note && st.note != null) ...[
+            const SizedBox(height: 4),
+            Text(st.note!, style: AppText.body.muted, maxLines: 2, overflow: TextOverflow.ellipsis),
           ],
-        ),
+          if (extra != null) ...[const SizedBox(height: 4), extra!],
+        ],
       ),
     );
 
@@ -399,9 +278,9 @@ class StopRow extends StatelessWidget {
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
-                    child: Text(blur ? '--.--' : st.start, style: AppText.time.c(timeColor), maxLines: 1),
+                    child: Text(st.start, style: AppText.time.c(timeColor), maxLines: 1),
                   ),
-                  if (!blur) Text(st.end, style: AppText.small.c(conflict ? AppColors.negative : AppColors.muted)),
+                  Text(st.end, style: AppText.small.c(conflict ? AppColors.negative : AppColors.muted)),
                 ],
               ),
             ),
@@ -411,8 +290,8 @@ class StopRow extends StatelessWidget {
             width: 24,
             child: Column(
               children: [
-                Marker(n, state: blur ? MarkerState.locked : state),
-                if (!last) Expanded(child: Container(width: 2, color: blur ? AppColors.rule : line)),
+                Marker(n, state: state),
+                if (!last) Expanded(child: Container(width: 2, color: line)),
               ],
             ),
           ),
@@ -424,7 +303,7 @@ class StopRow extends StatelessWidget {
 
     return MergeSemantics(
       child: Semantics(
-        label: blur ? 'Aktivitas $n terkunci' : 'Aktivitas $n, ${st.start} sampai ${st.end}',
+        label: 'Aktivitas $n, ${st.start} sampai ${st.end}',
         child: onTap == null ? row : Tap(onTap: onTap, radius: 6, child: row),
       ),
     );
@@ -490,12 +369,10 @@ class _DayBox extends StatelessWidget {
     return Semantics(
       selected: on,
       button: true,
+      // Hari yang tidak dipilih tanpa bingkai, hanya teks di atas latar lembut.
       child: Material(
-        color: on ? AppColors.ink : AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.control),
-          side: on ? BorderSide.none : const BorderSide(color: AppColors.line),
-        ),
+        color: on ? AppColors.ink : AppColors.sunk.withValues(alpha: .6),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -547,7 +424,7 @@ class CreatorRow extends StatelessWidget {
     final mine = c == app.me;
     final following = app.isFollowing(c);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
           Expanded(
@@ -556,7 +433,7 @@ class CreatorRow extends StatelessWidget {
               radius: 6,
               child: Row(
                 children: [
-                  Avatar(c.name, size: 40, tint: c.tint, photo: c.photo),
+                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -565,7 +442,7 @@ class CreatorRow extends StatelessWidget {
                         Text(c.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                         const SizedBox(height: 2),
                         Text(
-                          '${c.handle}, ${thousands(c.followers)} pengikut',
+                          c.followers >= 0 ? '${c.handle}, ${thousands(c.followers)} pengikut' : c.handle,
                           style: AppText.small.muted,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -579,9 +456,10 @@ class CreatorRow extends StatelessWidget {
           ),
           if (!mine) ...[
             const SizedBox(width: 12),
+            // Teks saja, tanpa bingkai: aksi ringan di samping nama, seperti di bawah postingan.
             NgButton(
               following ? 'Mengikuti' : 'Ikuti',
-              kind: following ? BtnKind.ghost : BtnKind.secondary,
+              kind: following ? BtnKind.ghost : BtnKind.text,
               size: BtnSize.md,
               icon: following ? 'check' : null,
               onPressed: () => app.loggedIn ? app.toggleFollow(c) : onGuest?.call(),
@@ -631,7 +509,12 @@ class ProfileHead extends StatelessWidget {
               Expanded(
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [stat('Itinerary', itins, null), stat('Pengikut', p.followers, onFollowers), stat('Mengikuti', p.following, onFollowing)],
+                  // Angka -1 belum diketahui (mis. dibuka tamu): disembunyikan, bukan ditulis 0.
+                  children: [
+                    stat('Itinerary', itins, null),
+                    if (p.followers >= 0) stat('Pengikut', p.followers, onFollowers),
+                    if (p.following >= 0) stat('Mengikuti', p.following, onFollowing),
+                  ],
                 ),
               ),
             ],
@@ -640,8 +523,8 @@ class ProfileHead extends StatelessWidget {
           Text(p.name, style: AppText.h1),
           const SizedBox(height: 2),
           Text(p.handle, style: AppText.body.muted),
-          const SizedBox(height: 14),
-          Text(p.bio, style: AppText.body),
+          // Bio kosong tidak menyisakan ruang kosong di bawah username.
+          if (p.bio.trim().isNotEmpty) ...[const SizedBox(height: 14), Text(p.bio, style: AppText.body)],
           const SizedBox(height: 14),
           action,
         ],

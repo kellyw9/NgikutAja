@@ -1,10 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../core/colors.dart';
 import '../core/icons.dart';
 import '../core/text.dart';
 import 'basics.dart';
+import 'motion.dart';
 
 const kDarkIcons = SystemUiOverlayStyle(
   statusBarColor: Colors.transparent,
@@ -79,8 +83,7 @@ class NgAppBar extends StatelessWidget implements PreferredSizeWidget {
                   padding: EdgeInsets.only(left: back != null ? 4 : kMargin, right: 4),
                   child: Row(
                     children: [
-                      if (back != null)
-                        IconBtn(back!, label: back == 'close' ? 'Tutup' : 'Kembali', onTap: onBack ?? () => Navigator.maybePop(context)),
+                      if (back != null) IconBtn(back!, label: back == 'close' ? 'Tutup' : 'Kembali', onTap: onBack ?? () => Navigator.maybePop(context)),
                       const SizedBox(width: 4),
                       Expanded(child: titleCol),
                       if (trailingTitle != null) ...[const SizedBox(width: 8), trailingTitle!, const SizedBox(width: 8)],
@@ -249,26 +252,15 @@ class KeyValueBox extends StatelessWidget {
     ),
     child: Column(
       children: [
-        for (final r in rows)
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 36),
-            child: Row(
-              children: [
-                Text(r.$1, style: AppText.body.muted),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(r.$2, style: AppText.body, textAlign: TextAlign.right),
-                ),
-              ],
-            ),
-          ),
+        for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: _KeyValueRow(r.$1, r.$2)),
         if (total != null) ...[
           Container(height: 1, color: AppColors.line),
-          SizedBox(
-            height: 44,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
             child: Row(
               children: [
                 Expanded(child: Text(total!.$1, style: AppText.bodyStrong)),
+                const SizedBox(width: 12),
                 Text(total!.$2, style: AppText.h2),
               ],
             ),
@@ -277,6 +269,141 @@ class KeyValueBox extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Label di kiri, nilai rata kanan. Lebar dibagi sesuai panjang teks: yang pendek
+/// tidak dibungkus, yang panjang membungkus di kolomnya sendiri.
+class _KeyValueRow extends StatelessWidget {
+  const _KeyValueRow(this.label, this.value);
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final labelStyle = AppText.body.muted, valueStyle = AppText.body;
+    final scaler = MediaQuery.textScalerOf(context);
+    double widthOf(String s, TextStyle st) {
+      final tp = TextPainter(
+        text: TextSpan(text: s, style: st),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final w = tp.width.ceilToDouble() + 1;
+      tp.dispose();
+      return w;
+    }
+
+    return _KeyValueLayout(
+      labelWidth: widthOf(label, labelStyle),
+      valueWidth: widthOf(value, valueStyle),
+      children: [
+        Text(label, style: labelStyle),
+        Text(value, style: valueStyle, textAlign: TextAlign.right),
+      ],
+    );
+  }
+}
+
+/// Tata letak dua anak untuk [_KeyValueRow]. Dibuat sendiri (bukan LayoutBuilder) karena
+/// KeyValueBox juga dipakai di dalam IntrinsicHeight (StatusView), yang butuh ukuran intrinsik.
+class _KeyValueLayout extends MultiChildRenderObjectWidget {
+  const _KeyValueLayout({required this.labelWidth, required this.valueWidth, required super.children});
+  final double labelWidth;
+  final double valueWidth;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderKeyValue(labelWidth, valueWidth);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderKeyValue r) => r
+    ..lw = labelWidth
+    ..vw = valueWidth;
+}
+
+class _KeyValueData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderKeyValue extends RenderBox with ContainerRenderObjectMixin<RenderBox, _KeyValueData>, RenderBoxContainerDefaultsMixin<RenderBox, _KeyValueData> {
+  _RenderKeyValue(this._lw, this._vw);
+  static const _gap = 12.0;
+
+  double _lw, _vw;
+  set lw(double v) {
+    if (v == _lw) return;
+    _lw = v;
+    markNeedsLayout();
+  }
+
+  set vw(double v) {
+    if (v == _vw) return;
+    _vw = v;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _KeyValueData) child.parentData = _KeyValueData();
+  }
+
+  RenderBox get _label => firstChild!;
+  RenderBox get _value => childAfter(firstChild!)!;
+
+  /// Muat satu baris: label selebar teksnya. Nilai pendek: label mengambil sisanya.
+  /// Label pendek: nilai mengambil sisanya. Dua-duanya panjang: dibagi dua.
+  double _labelWidthFor(double width) {
+    if (!width.isFinite) return _lw;
+    final avail = (width - _gap).clamp(0.0, double.infinity);
+    if (_lw + _vw <= avail) return _lw;
+    if (_vw <= avail / 2) return avail - _vw;
+    if (_lw <= avail / 2) return _lw;
+    return avail / 2;
+  }
+
+  double _heightFor(double width, double Function(RenderBox child, double w) h) {
+    final l = _labelWidthFor(width);
+    final v = width.isFinite ? (width - _gap - l).clamp(0.0, double.infinity) : _vw;
+    return math.max(h(_label, l), h(_value, v));
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _label.getMinIntrinsicWidth(height) + _gap + _value.getMinIntrinsicWidth(height);
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _lw + _gap + _vw;
+
+  @override
+  double computeMinIntrinsicHeight(double width) => _heightFor(width, (c, w) => c.getMinIntrinsicHeight(w));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => _heightFor(width, (c, w) => c.getMaxIntrinsicHeight(w));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final width = constraints.hasBoundedWidth ? constraints.maxWidth : _lw + _gap + _vw;
+    final l = _labelWidthFor(width);
+    final h = math.max(
+      _label.getDryLayout(BoxConstraints.tightFor(width: l)).height,
+      _value.getDryLayout(BoxConstraints.tightFor(width: width - _gap - l)).height,
+    );
+    return constraints.constrain(Size(width, h));
+  }
+
+  @override
+  void performLayout() {
+    final width = constraints.hasBoundedWidth ? constraints.maxWidth : _lw + _gap + _vw;
+    final l = _labelWidthFor(width);
+    _label.layout(BoxConstraints.tightFor(width: l), parentUsesSize: true);
+    _value.layout(BoxConstraints.tightFor(width: width - _gap - l), parentUsesSize: true);
+    (_label.parentData! as _KeyValueData).offset = Offset.zero;
+    (_value.parentData! as _KeyValueData).offset = Offset(l + _gap, 0);
+    size = constraints.constrain(Size(width, math.max(_label.size.height, _value.size.height)));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) => defaultHitTestChildren(result, position: position);
 }
 
 /// Baris daftar: ikon, judul, subjudul, chevron.
@@ -393,6 +520,74 @@ class NgCard extends StatelessWidget {
 }
 
 /// Foto sampul selebar layar dengan tombol kotak putih di atasnya.
+const _kHeroIcons = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemNavigationBarColor: AppColors.surface,
+  systemNavigationBarIconBrightness: Brightness.dark,
+);
+
+/// Dipasang di slot `appBar` halaman yang dibuka dengan [HeroPhoto] (bersama
+/// `extendBodyBehindAppBar: true`). Status bar HP transparan: saat diam, foto tampil sampai ke
+/// atas layar. Begitu halaman digulir, tombol kembali, judul, dan teks akan lewat di bawah jam,
+/// jadi status bar diberi latar krem dan ikon gelap (seperti app bar Material yang berubah warna
+/// saat isi digulir). Gulirannya dibaca dari ScrollNotificationObserver milik Scaffold, cara yang
+/// sama dengan AppBar, jadi isi halaman tidak perlu dibungkus.
+class HeroScrim extends StatefulWidget implements PreferredSizeWidget {
+  const HeroScrim({super.key});
+
+  @override
+  Size get preferredSize => Size.zero;
+
+  @override
+  State<HeroScrim> createState() => _HeroScrimState();
+}
+
+class _HeroScrimState extends State<HeroScrim> {
+  ScrollNotificationObserverState? _observer;
+  bool _on = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _observer?.removeListener(_onScroll);
+    _observer = ScrollNotificationObserver.maybeOf(context);
+    _observer?.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _observer?.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  void _onScroll(ScrollNotification n) {
+    // Hanya daftar utama halaman (bukan carousel atau daftar di dalamnya).
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return;
+    final on = n.metrics.pixels > 8;
+    if (on != _on) setState(() => _on = on);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    return SizedBox(
+      height: top,
+      child: IgnorePointer(
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: _on ? kDarkIcons : _kHeroIcons,
+          child: AnimatedOpacity(
+            opacity: _on ? 1 : 0,
+            duration: reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 150),
+            child: const ColoredBox(color: AppColors.ground),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class HeroPhoto extends StatelessWidget {
   const HeroPhoto(this.photo, {super.key, this.height = 260, this.left = 'arrow_back', this.onLeft, this.right = const [], this.semantic});
   final String? photo;
@@ -406,7 +601,7 @@ class HeroPhoto extends StatelessWidget {
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: kLightIcons.copyWith(systemNavigationBarColor: AppColors.surface, systemNavigationBarIconBrightness: Brightness.dark),
+      value: _kHeroIcons,
       child: SizedBox(
         height: height + top,
         child: Stack(

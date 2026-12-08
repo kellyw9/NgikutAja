@@ -42,8 +42,15 @@ class TripStore {
       debugPrint('Penyimpanan lokal tidak tersedia: $e');
     }
     final local = store._prefs == null ? const <String, _Json>{} : OfflineTrips.read(store._prefs!, uid);
-    final drafts = await store._read('drafts', (id, m) => _draftFrom(id, m, app.me));
-    final trips = await store._read('trips', (id, m) => _tripFrom(id, m, app));
+    final failed = <Object>[];
+    final drafts = await store._read('drafts', (id, m) => _draftFrom(id, m, app.me), failed);
+    final trips = await store._read('trips', (id, m) => _tripFrom(id, m, app), failed);
+    // Sudah logout atau ganti akun selama memuat: jangan terapkan, jangan menulis apa pun.
+    if (_active != store || app.uid != uid || !app.loggedIn) return;
+    if (failed.isNotEmpty) {
+      // Jangan anggap daftar kosong: trip lama di server tetap utuh, dan bisa dimuat ulang.
+      showSyncMessage('Trip dan draft belum bisa dimuat. ${serverReason(failed.first)}', error: failed.first, retry: () => start(app, uid, db: db));
+    }
     // Trip yang disimpan offline tetap muncul walau Firestore tidak bisa dihubungi dan cache-nya kosong.
     // Kalau server (atau cache Firestore) punya versinya, versi itu yang dipakai.
     final known = trips.map((t) => t.id).toSet();
@@ -54,7 +61,6 @@ class TripStore {
         debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
       }
     }
-    if (_active != store) return; // sudah ganti akun saat masih memuat
     app.applyStored(uid, drafts: drafts, trips: trips);
     app.addListener(_listener = store._save);
     store._save();
@@ -67,23 +73,33 @@ class TripStore {
     _active = null;
   }
 
-  Future<List<T>> _read<T>(String name, T Function(String id, _Json m) parse) async {
+  Future<List<T>> _read<T>(String name, T Function(String id, _Json m) parse, List<Object> failed) async {
     final result = <T>[];
-    try {
-      final snap = await _col(name).get().timeout(const Duration(seconds: 15));
-      // Id memuat waktu pembuatan, jadi urutan terbalik = terbaru di atas.
-      for (final d in snap.docs.reversed) {
-        try {
-          result.add(parse(d.id, d.data()));
-          _saved['$name/${d.id}'] = jsonEncode(_sorted(d.data()));
-        } catch (e) {
-          debugPrint('Dokumen $name/${d.id} tidak bisa dibaca: $e');
+    for (var attempt = 1; ; attempt++) {
+      try {
+        final snap = await _col(name).get().timeout(const Duration(seconds: 15));
+        // Id memuat waktu pembuatan, jadi urutan terbalik = terbaru di atas.
+        for (final d in snap.docs.reversed) {
+          try {
+            result.add(parse(d.id, d.data()));
+            _saved['$name/${d.id}'] = jsonEncode(_sorted(d.data()));
+          } catch (e) {
+            debugPrint('Dokumen $name/${d.id} tidak bisa dibaca: $e');
+          }
         }
+        return result;
+      } catch (e) {
+        // Tepat setelah login, izin Firestore kadang belum mengikuti akun baru: coba lagi sebentar,
+        // selama akun ini masih yang dipakai.
+        if (attempt < 3 && isPermissionDenied(e) && _active == this && app.uid == uid && app.loggedIn) {
+          await Future<void>.delayed(Duration(seconds: attempt));
+          continue;
+        }
+        debugPrint('Gagal memuat $name: $e');
+        failed.add(e);
+        return result;
       }
-    } catch (e) {
-      debugPrint('Gagal memuat $name: $e');
     }
-    return result;
   }
 
   void _save() {
@@ -165,7 +181,9 @@ _Json _draftTo(Itinerary d) => _withPhotos((photos) => {
   'days': d.days,
   'cover': d.cover,
   'coverData': encodePhoto(d.cover, photos),
-  'price': d.price,
+  // Draft hanya dibaca pemiliknya, jadi path video di HP ikut disimpan sampai videonya terunggah.
+  'video': d.video,
+  'music': d.music?.toMap(),
   'tags': d.tags,
   'desc': d.desc,
   'dayTitles': d.dayTitles,
@@ -180,8 +198,9 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   region: m['region'] as String,
   days: (m['days'] as num).toInt(),
   cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
+  video: m['video'] as String?,
+  music: PostMusic.fromMap(m['music']),
   creator: me,
-  price: (m['price'] as num).toInt(),
   tags: _strings(m['tags']),
   desc: m['desc'] as String,
   dayTitles: _strings(m['dayTitles']),

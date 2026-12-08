@@ -36,7 +36,12 @@ class _RecapPageState extends State<RecapPage> {
         for (final s in d) s.name,
     ];
     final others = t.places() - names.length;
-    final pins = spreadPins((t.visited()).clamp(0, 4), states: List.filled(4, MarkerState.done));
+    final allStops = [for (final d in t.plan) ...d];
+    final visitedStops = [
+      for (var d = 0; d < t.plan.length; d++)
+        for (var i = 0; i < t.plan[d].length; i++)
+          if (t.isChecked(d, i)) t.plan[d][i],
+    ];
     final photos = t.photos;
     final app = AppScope.of(context);
     final source = t.from;
@@ -63,7 +68,7 @@ class _RecapPageState extends State<RecapPage> {
               ),
               FactStrip([
                 ('Tempat dikunjungi', '${t.visited()} dari ${t.places()}'),
-                ('Total pengeluaran', rp(t.spending())),
+                ('Pengeluaran', rp(t.spending())),
                 ('Foto memori', '${photos.length} foto'),
               ]),
               Column(
@@ -71,7 +76,8 @@ class _RecapPageState extends State<RecapPage> {
                 children: [
                   Text('Destinasi yang dikunjungi', style: AppText.h2),
                   const SizedBox(height: 8),
-                  MapView(height: 170, pins: pins),
+                  // Tempat yang di-check-in, urut per hari; kalau belum ada, seluruh rute trip.
+                  StopsMapCard(stops: visitedStops.isEmpty ? allStops : visitedStops, title: 'Rute ${t.title}', height: 170),
                   const SizedBox(height: 8),
                   if (names.isNotEmpty)
                     Text(others > 0 ? '${names.take(4).join(', ')}, dan $others tempat lainnya.' : '${names.join(', ')}.', style: AppText.body.muted),

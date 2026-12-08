@@ -1,10 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart' show DocumentReference, FieldValue, FirebaseFirestore;
-import 'package:firebase_auth/firebase_auth.dart' show User;
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, User;
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../../data/app_state.dart';
 import '../../data/user_profile.dart';
 import 'data_service.dart';
+import 'friend_service.dart';
+import 'photo_upload.dart';
+import 'push_service.dart';
 import 'social_service.dart';
 import 'trip_store.dart';
 
@@ -89,6 +92,8 @@ String? _syncedUid;
 /// Sambungkan penyimpanan, lalu muat data akun di latar belakang.
 void _syncData(AppState app, String uid) {
   if (_syncedUid == uid && app.loggedIn) return;
+  // Hanya untuk akun Firebase yang sedang aktif; selain itu semua bacaan ditolak rules (permission-denied).
+  if (!_isCurrentFirebaseUser(uid)) return;
   _syncedUid = uid;
   void onChange() {
     if (app.loggedIn && app.uid == uid) return;
@@ -103,6 +108,14 @@ void _syncData(AppState app, String uid) {
   };
   final data = DataService(uid)..connect(app);
   final social = SocialService(uid)..connect(app);
+  social.watchActivity(app);
+  social.watchStories(app);
+  final friends = FriendService(uid)..connect(app);
+  PushService(uid).connect(app);
+  PhotoUploader().connect(app);
+  friends.publishProfile(app.me).catchError((Object e) => debugPrint('Gagal menyimpan profil publik: $e'));
+  friends.watch(app);
+  friends.startPresence(app);
   // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.
   // Angka sosial juga menunggu itinerary, supaya itinerary pengguna dan contoh bisa dibedakan.
   data.load(app).then((_) {
@@ -111,12 +124,29 @@ void _syncData(AppState app, String uid) {
   });
 }
 
+/// Tamu: muat itinerary yang diterbitkan pengguna dan angka sosialnya (koleksi yang boleh dibaca tanpa login).
+void startGuest(AppState app) {
+  if (app.loggedIn) return;
+  _syncedUid = null;
+  DataService('').refreshFeed(app);
+  SocialService('').watchStats(app);
+}
+
 /// Dipanggil saat aplikasi dibuka dengan sesi lama: hanya membaca, tidak menulis.
 Future<void> loadAccount(AppState app, User user) async {
   UserProfile? p;
   try {
-    p = await UserService().getProfile(user.uid);
+    // Sinyal jelek: jangan tertahan di layar pembuka; profil lengkap menyusul dari sinkronisasi.
+    p = await UserService().getProfile(user.uid).timeout(const Duration(seconds: 6));
   } catch (_) {}
   app.signInExternal(uid: user.uid, name: p?.name ?? user.displayName, handle: p?.handle, bio: p?.bio, interests: p?.interests);
   _syncData(app, user.uid);
+}
+
+bool _isCurrentFirebaseUser(String uid) {
+  try {
+    return FirebaseAuth.instance.currentUser?.uid == uid;
+  } catch (_) {
+    return true; // Firebase belum disiapkan (tes): tidak ada yang bisa dicek.
+  }
 }

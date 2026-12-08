@@ -101,7 +101,12 @@ class _CheckinPageState extends State<CheckinPage> {
       );
     }
     if (locating || f == null) {
-      return const NgBanner(kind: BannerKind.info, icon: 'my_location', title: 'Mencari posisimu', text: 'Pastikan lokasi HP menyala. Di tempat terbuka GPS lebih cepat terbaca.');
+      return const NgBanner(
+        kind: BannerKind.info,
+        icon: 'my_location',
+        title: 'Mencari posisimu',
+        text: 'Pastikan lokasi HP menyala. Di tempat terbuka GPS lebih cepat terbaca.',
+      );
     }
     return switch (f.status) {
       LocStatus.serviceOff => NgBanner(
@@ -113,7 +118,12 @@ class _CheckinPageState extends State<CheckinPage> {
           if (mounted) _locate();
         },
       ),
-      LocStatus.denied => NgBanner(title: 'Izin lokasi belum diberikan', text: 'Check-in memakai GPS untuk memastikan kamu ada di lokasi.', action: 'Minta izin lagi', onAction: _locate),
+      LocStatus.denied => NgBanner(
+        title: 'Izin lokasi belum diberikan',
+        text: 'Check-in memakai GPS untuk memastikan kamu ada di lokasi.',
+        action: 'Minta izin lagi',
+        onAction: _locate,
+      ),
       LocStatus.deniedForever => NgBanner(
         title: 'Izin lokasi diblokir',
         text: 'Aktifkan izin lokasi untuk NgikutAja di pengaturan HP.',
@@ -161,13 +171,15 @@ class _CheckinPageState extends State<CheckinPage> {
             children: [
               _map(app),
               if (done)
-                NgBanner(
-                  kind: BannerKind.success,
-                  icon: 'task_alt',
-                  title: 'Check-in berhasil pukul ${t.checkins['${widget.day}-${widget.i}']}',
-                  text: nextAfter == null
-                      ? '${st.name} tercatat. Semua aktivitas hari ini sudah selesai.'
-                      : '${st.name} tercatat. Berikutnya ${stops[nextAfter].name} pukul ${stops[nextAfter].start}.',
+                Entrance(
+                  child: NgBanner(
+                    kind: BannerKind.success,
+                    lead: const DrawnCheck(size: 20, color: AppColors.positiveInk),
+                    title: 'Check-in berhasil pukul ${t.checkins['${widget.day}-${widget.i}']}',
+                    text: nextAfter == null
+                        ? '${st.name} tercatat. Semua aktivitas hari ini sudah selesai.'
+                        : '${st.name} tercatat. Berikutnya ${stops[nextAfter].name} pukul ${stops[nextAfter].start}.',
+                  ),
                 )
               else
                 _status(),

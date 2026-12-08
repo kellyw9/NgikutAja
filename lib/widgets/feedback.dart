@@ -4,12 +4,16 @@ import '../core/colors.dart';
 import '../core/icons.dart';
 import '../core/text.dart';
 import 'basics.dart';
+import 'motion.dart';
 
 enum BannerKind { warning, error, info, offline, success }
 
 class NgBanner extends StatelessWidget {
-  const NgBanner({super.key, this.kind = BannerKind.warning, this.title, this.text, this.action, this.onAction, this.icon});
+  const NgBanner({super.key, this.kind = BannerKind.warning, this.title, this.text, this.action, this.onAction, this.icon, this.lead});
   final BannerKind kind;
+
+  /// Pengganti ikon, misalnya centang beranimasi di banner check-in berhasil.
+  final Widget? lead;
   final String? title;
   final String? text;
   final String? action;
@@ -26,42 +30,67 @@ class NgBanner extends StatelessWidget {
       BannerKind.success => (AppColors.positivePale, AppColors.positiveInk, 'check_circle'),
     };
     final offline = kind == BannerKind.offline;
+    // Teks panjang membuat aksi di kanan terjepit, jadi aksinya turun ke bawah teks.
+    final below = action != null && (title?.length ?? 0) + (text?.length ?? 0) > 60;
+    final trailing = action != null && !below;
+    Widget actionButton(Alignment align) => Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onAction,
+        borderRadius: BorderRadius.circular(4),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          child: Align(
+            alignment: align,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: trailing ? 8 : 0),
+              child: Text(action!, style: AppText.bodyStrong.c(fg)),
+            ),
+          ),
+        ),
+      ),
+    );
+    final padding = offline
+        ? const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10)
+        : trailing
+        ? const EdgeInsets.fromLTRB(12, 1, 4, 1)
+        : below
+        ? const EdgeInsets.fromLTRB(12, 12, 12, 0)
+        : const EdgeInsets.all(12);
+    // Saat aksi di kanan, isi diberi jarak sendiri supaya sejajar dengan area ketuk 44.
+    final inner = trailing ? const EdgeInsets.symmetric(vertical: 11) : EdgeInsets.zero;
     return Semantics(
       liveRegion: kind == BannerKind.error,
       container: true,
       child: Container(
         width: double.infinity,
-        padding: offline ? const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10) : const EdgeInsets.all(12),
+        padding: padding,
         decoration: BoxDecoration(color: bg, borderRadius: offline ? null : BorderRadius.circular(AppRadius.card)),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AppIcon(icon ?? ic, size: 20, color: fg),
+            Padding(
+              padding: inner,
+              child: lead ?? AppIcon(icon ?? ic, size: 20, color: fg),
+            ),
             const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (title != null) Text(title!, style: AppText.bodyStrong.c(fg)),
-                  if (title != null && text != null) const SizedBox(height: 2),
-                  if (text != null) Text(text!, style: (offline ? AppText.small : AppText.body).c(fg)),
-                ],
-              ),
-            ),
-            if (action != null) ...[
-              const SizedBox(width: 10),
-              Semantics(
-                button: true,
-                child: InkWell(
-                  onTap: onAction,
-                  borderRadius: BorderRadius.circular(4),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text(action!, style: AppText.bodyStrong.c(fg)),
-                  ),
+              child: Padding(
+                padding: inner,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (title != null) Text(title!, style: AppText.bodyStrong.c(fg)),
+                    if (title != null && text != null) const SizedBox(height: 2),
+                    if (text != null) Text(text!, style: (offline ? AppText.small : AppText.body).c(fg)),
+                    if (below) actionButton(Alignment.centerLeft),
+                  ],
                 ),
               ),
-            ],
+            ),
+            if (trailing) ...[const SizedBox(width: 2), actionButton(Alignment.center)],
           ],
         ),
       ),
@@ -251,13 +280,7 @@ Future<Object?> showNgDialog(BuildContext context, {String? icon, required Strin
               const SizedBox(height: 20),
               for (var i = 0; i < actions.length; i++) ...[
                 if (i > 0) const SizedBox(height: 8),
-                NgButton(
-                  actions[i].label,
-                  kind: actions[i].kind,
-                  size: BtnSize.md,
-                  expand: true,
-                  onPressed: () => Navigator.pop(ctx, actions[i].value ?? i),
-                ),
+                NgButton(actions[i].label, kind: actions[i].kind, size: BtnSize.md, expand: true, onPressed: () => Navigator.pop(ctx, actions[i].value ?? i)),
               ],
             ],
           ),
@@ -335,51 +358,6 @@ class ErrorBlock extends StatelessWidget {
   );
 }
 
-Widget _bar(double w, [double h = 14]) => Container(
-  width: w,
-  height: h,
-  decoration: BoxDecoration(color: AppColors.sunk, borderRadius: BorderRadius.circular(4)),
-);
-
-/// Skeleton datar seukuran Card Wisata (tanpa shimmer).
-class SkeletonCard extends StatelessWidget {
-  const SkeletonCard({super.key});
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Memuat itinerary',
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          height: 210,
-          decoration: BoxDecoration(color: AppColors.sunk, borderRadius: BorderRadius.circular(AppRadius.card)),
-        ),
-        const SizedBox(height: 10),
-        _bar(280, 18),
-        const SizedBox(height: 8),
-        _bar(200, 18),
-        const SizedBox(height: 8),
-        _bar(220, 12),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Container(
-              width: 24,
-              height: 24,
-              decoration: const BoxDecoration(color: AppColors.sunk, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 8),
-            _bar(120, 12),
-            const Spacer(),
-            _bar(90, 12),
-          ],
-        ),
-      ],
-    ),
-  );
-}
-
 /// Layar status penuh (proses, berhasil, gagal): ikon dalam kotak, judul h1, kalimat, aksi di bawah.
 class StatusView extends StatelessWidget {
   const StatusView({
@@ -392,6 +370,7 @@ class StatusView extends StatelessWidget {
     this.middle,
     required this.actions,
     this.top = false,
+    this.celebrate = false,
   });
   final String icon;
   final Color tone;
@@ -403,6 +382,16 @@ class StatusView extends StatelessWidget {
 
   /// true: isi mulai dari atas (status pembayaran), false: di tengah.
   final bool top;
+
+  /// Momen berhasil: ikon membesar, lalu judul dan rincian muncul berurutan.
+  final bool celebrate;
+
+  Widget _in(int step, Widget w) => celebrate
+      ? Entrance(
+          delay: Duration(milliseconds: 120 + 70 * step),
+          child: w,
+        )
+      : w;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -416,18 +405,25 @@ class StatusView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (!top) const Spacer(),
-                Container(
-                  width: 56,
-                  height: 56,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: tone, borderRadius: BorderRadius.circular(AppRadius.card)),
-                  child: icon == 'progress_activity' ? SpinIcon(size: 28, color: iconColor) : AppIcon(icon, size: 28, color: iconColor),
-                ),
+                () {
+                  final box = Container(
+                    width: 56,
+                    height: 56,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: tone, borderRadius: BorderRadius.circular(AppRadius.card)),
+                    child: icon == 'progress_activity'
+                        ? SpinIcon(size: 28, color: iconColor)
+                        : celebrate && icon == 'check'
+                        ? DrawnCheck(size: 32, color: iconColor, delay: const Duration(milliseconds: 260))
+                        : AppIcon(icon, size: 28, color: iconColor),
+                  );
+                  return celebrate ? PopIn(child: box) : box;
+                }(),
                 const SizedBox(height: 20),
-                Semantics(liveRegion: true, child: Text(title, style: AppText.h1)),
+                _in(0, Semantics(liveRegion: true, child: Text(title, style: AppText.h1))),
                 const SizedBox(height: 6),
-                Text(text, style: AppText.body.muted),
-                if (middle != null) ...[const SizedBox(height: 16), middle!],
+                _in(1, Text(text, style: AppText.body.muted)),
+                if (middle != null) ...[const SizedBox(height: 16), _in(2, middle!)],
                 const Spacer(),
                 const SizedBox(height: 20),
                 for (var i = 0; i < actions.length; i++) ...[if (i > 0) const SizedBox(height: 12), actions[i]],
@@ -436,6 +432,32 @@ class StatusView extends StatelessWidget {
           ),
         ),
       ),
+    ),
+  );
+}
+
+/// Peringatan kecil satu baris di bawah stop (jam buka, jarak). Tidak memblokir apa pun.
+class WarningNote extends StatelessWidget {
+  const WarningNote(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Warna peringatan mengikuti banner: dasar kuning pucat, ikon tinta.
+        Container(
+          width: 20,
+          height: 20,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: AppColors.yellowPale, borderRadius: BorderRadius.circular(4)),
+          child: const AppIcon('warning', size: 14),
+        ),
+        const SizedBox(width: 6),
+        Expanded(child: Text(text, style: AppText.small)),
+      ],
     ),
   );
 }
