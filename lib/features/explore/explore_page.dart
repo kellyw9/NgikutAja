@@ -103,12 +103,17 @@ class _ExplorePageState extends State<ExplorePage> {
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: kMargin),
-            child: TileGrid(app.trending().take(6).toList(), onTap: (it) => openPost(context, it)),
+            child: Builder(
+              builder: (context) {
+                final popular = app.trending().take(6).toList();
+                return TileGrid(popular, onTap: (it) => openPost(context, it, list: popular));
+              },
+            ),
           ),
         ];
       }
       return [
-        for (final it in items) PostCard(it),
+        for (final it in items) PostCard(it, onOpen: () => openPost(context, it, list: items)),
         Padding(
           padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 0),
           child: Center(child: TextLink('Jelajahi itinerary lain di Cari', onTap: () => goSearch(context, ''))),
@@ -154,8 +159,11 @@ class _ExplorePageState extends State<ExplorePage> {
 /// Postingan itinerary di beranda: kepala creator, foto besar (ketuk dua kali untuk suka),
 /// baris aksi, lalu judul dan ringkasan.
 class PostCard extends StatelessWidget {
-  const PostCard(this.it, {super.key});
+  const PostCard(this.it, {super.key, required this.onOpen});
   final Itinerary it;
+
+  /// Buka postingan layar penuh (bisa digeser ke postingan berikutnya).
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -195,8 +203,22 @@ class PostCard extends StatelessWidget {
               return true;
             },
             child: GestureDetector(
-              onTap: () => openPost(context, it),
-              child: AspectRatio(aspectRatio: 4 / 5, child: Photo(it.cover, placeholderIcon: 'landscape', semantic: 'Foto ${it.title}. Ketuk untuk membuka, ketuk dua kali untuk menyukai.')),
+              onTap: onOpen,
+              // Bingkai mengikuti bentuk foto: lanskap tetap lanskap, potret paling tinggi 4:5.
+              child: AspectFrame(
+                src: it.cover,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Photo(
+                      it.cover,
+                      placeholderIcon: 'landscape',
+                      semantic: '${it.hasVideo ? 'Video' : 'Foto'} ${it.title}. Ketuk untuk membuka, ketuk dua kali untuk menyukai.',
+                    ),
+                    if (it.hasVideo) const Positioned(top: 12, right: 12, child: VideoBadge(size: 32)),
+                  ],
+                ),
+              ),
             ),
           ),
           Padding(
@@ -219,7 +241,7 @@ class PostCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: kMargin),
             child: Tap(
-              onTap: () => openPost(context, it),
+              onTap: onOpen,
               label: 'Buka ${it.title}',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

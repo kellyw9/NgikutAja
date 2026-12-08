@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../data/places.dart';
 import '../../widgets/ui.dart';
 import '../service/location_service.dart';
 import '../service/weather_api.dart';
+import 'story_music.dart';
 
 /// Rasio bingkai cerita (tegak 9:16). Posisi hiasan disimpan relatif terhadap bingkai ini,
 /// jadi tampil di tempat yang sama di HP mana pun.
@@ -28,6 +30,8 @@ class StoryActions {
     required this.onAnswer,
     required this.onOpen,
     required this.onHold,
+    this.paused,
+    this.onMusicStart,
   });
   final List<StoryVote> votes;
   final int? myPoll;
@@ -41,6 +45,12 @@ class StoryActions {
 
   /// Jeda pemutar selama menyentuh stiker (geser slider).
   final void Function(bool hold) onHold;
+
+  /// True selama cerita dijeda (ditahan, lembar terbuka): musik ikut berhenti.
+  final ValueListenable<bool>? paused;
+
+  /// Lagu di stiker musik mulai berjalan.
+  final VoidCallback? onMusicStart;
 }
 
 /// Satu hiasan cerita, digambar dengan ukuran relatif terhadap lebar bingkai [w].
@@ -104,6 +114,9 @@ class StoryItemView extends StatelessWidget {
         return Text(it.str('text'), style: AppText.display.copyWith(fontSize: w * .14, color: AppColors.white, shadows: _shadow));
       case 'emoji':
         return Text(it.str('emoji'), style: TextStyle(fontSize: w * .18));
+      case 'music':
+        // Kunci per hiasan: pindah cerita membuat pemutar baru, bukan memakai yang lama.
+        return MusicSticker(it, key: ObjectKey(it), w: w, paused: actions?.paused, onStart: actions?.onMusicStart);
       case 'weather':
         return _card(
           Row(
@@ -387,6 +400,7 @@ Future<StoryItem?> pickSticker(BuildContext context) async {
     ('time', 'schedule', 'Jam'),
     ('hashtag', 'sell', 'Tagar'),
     ('emoji', 'mood', 'Emoji'),
+    ('music', 'music_note', 'Musik'),
   ];
   final kind = await showNgSheet<String>(
     context,
@@ -472,6 +486,8 @@ class _StickerTrayState extends State<_StickerTray> {
 Future<StoryItem?> configureSticker(BuildContext context, String kind) async {
   final app = AppScope.read(context);
   switch (kind) {
+    case 'music':
+      return pickMusic(context);
     case 'time':
       final now = DateTime.now();
       return StoryItem(type: 'time', data: {'text': fromMinutes(now.hour * 60 + now.minute)});

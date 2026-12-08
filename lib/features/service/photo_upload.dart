@@ -76,9 +76,9 @@ class PhotoUploader {
     ]);
   }
 
-  /// Alamat foto di Cloudinary, atau null kalau gagal atau Cloudinary belum diatur.
+  /// Alamat foto (atau video, kunci `vid:`) di Cloudinary, atau null kalau gagal atau Cloudinary belum diatur.
   Future<String?> upload(String key) {
-    if (!enabled || !key.startsWith('mem:')) return Future.value(null);
+    if (!enabled || !(key.startsWith('mem:') || key.startsWith('vid:'))) return Future.value(null);
     return _jobs.putIfAbsent(key, () async {
       final url = await _upload(key);
       if (url == null) {
@@ -90,19 +90,34 @@ class PhotoUploader {
   }
 
   Future<String?> _upload(String key) async {
+    if (key.startsWith('vid:')) {
+      final path = key.substring(4);
+      // Video dikirim langsung dari berkasnya, tidak dibaca utuh ke memori.
+      return _send(resource: 'video', timeout: const Duration(minutes: 5), file: () => http.MultipartFile.fromPath('file', path));
+    }
     final bytes = PhotoStore.get(key);
     if (bytes == null) return null;
     return uploadBytes(bytes);
   }
 
-  /// Unggah berkas ke Cloudinary. [resource] 'image' untuk foto, 'video' untuk suara
+  /// Unggah berkas ke Cloudinary. [resource] 'image' untuk foto, 'video' untuk video dan suara
   /// (Cloudinary menyimpan audio di jenis video). Mengembalikan alamat berkas, atau null.
-  Future<String?> uploadBytes(Uint8List bytes, {String resource = 'image', String filename = 'foto.jpg'}) async {
+  Future<String?> uploadBytes(Uint8List bytes, {String resource = 'image', String filename = 'foto.jpg'}) =>
+      _send(resource: resource, file: () async => http.MultipartFile.fromBytes('file', bytes, filename: filename));
+
+  Future<String?> _send({
+    required String resource,
+    required Future<http.MultipartFile> Function() file,
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
     if (!enabled) return null;
     final c = client ?? http.Client();
     try {
       final token = await _idToken();
-      if (token == null) return null;
+      if (token == null) {
+        debugPrint('Unggah $resource ditunda: belum masuk akun.');
+        return null;
+      }
       final sign = await c
           .post(Uri.parse('$api/api/upload-sign'), headers: {'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 15));
@@ -123,17 +138,17 @@ class PhotoUploader {
           'signature': '${t['signature']}',
           'folder': '${t['folder']}',
         })
-        ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
-      final res = await c.send(req).timeout(const Duration(seconds: 90));
+        ..files.add(await file());
+      final res = await c.send(req).timeout(timeout);
       final body = await res.stream.bytesToString();
       if (res.statusCode != 200) {
-        debugPrint('Unggah foto gagal: ${res.statusCode} $body');
+        debugPrint('Unggah $resource gagal: ${res.statusCode} $body');
         return null;
       }
       final url = (jsonDecode(body) as Map<String, dynamic>)['secure_url'];
       return url is String && url.startsWith('https://') ? url : null;
     } catch (e) {
-      debugPrint('Unggah foto gagal: $e');
+      debugPrint('Unggah $resource gagal: $e');
       return null;
     } finally {
       if (client == null) c.close();

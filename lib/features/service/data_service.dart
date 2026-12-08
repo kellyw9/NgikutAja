@@ -71,6 +71,7 @@ class DataService {
   /// Simpan setiap aksi pengguna di aplikasi ke Firestore.
   void connect(AppState app) {
     app.onPublished = (it) => _publishAndReport(app, it);
+    app.onVideoUploaded = (it) => _run(_db.collection('itineraries').doc(it.id).update({'video': it.video, 'cover': it.cover}));
     app.onFollowChanged = (c, on) => _run(
       setFollow(app.me, c, on).then((_) {
         if (on) app.onPushEvent?.call({'kind': 'follow', 'targetUid': c.id});
@@ -194,6 +195,8 @@ class DataService {
       'days': it.days,
       'cover': it.cover,
       'coverData': coverData,
+      // Hanya video yang sudah di Cloudinary; berkas di HP tidak bisa diputar akun lain.
+      'video': _remoteVideo(it.video),
       'adopted': it.adopted,
       'likes': it.likes,
       'tags': it.tags,
@@ -217,7 +220,15 @@ class DataService {
     // Paling lama satu menit; foto yang belum selesai disimpan dengan cara lama.
     final prepare = app.onPreparePhotos;
     if (prepare != null) {
-      await prepare(it).timeout(const Duration(minutes: 1), onTimeout: () {}).catchError((Object e) => debugPrint('Foto belum terunggah: $e'));
+      // Video butuh waktu lebih lama dari foto.
+      final localVideo = it.video?.startsWith('vid:') ?? false;
+      if (localVideo) _notify('Mengunggah video. Biarkan aplikasi tetap terbuka.');
+      await prepare(it)
+          .timeout(Duration(minutes: localVideo ? 5 : 1), onTimeout: () {})
+          .catchError((Object e) => debugPrint('Foto belum terunggah: $e'));
+      if (it.video?.startsWith('vid:') ?? false) {
+        _notify('Itinerary dipublish lebih dulu. Videonya menyusul setelah unggahan selesai, selama aplikasi tetap terbuka.');
+      }
     }
     final job = publish(it);
     try {
@@ -315,6 +326,7 @@ class DataService {
       region: m['region'] as String? ?? '',
       days: days,
       cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
+      video: _remoteVideo(m['video']),
       creator: creator,
       adopted: _int(m['adopted']),
       likes: _int(m['likes']),
@@ -493,3 +505,6 @@ DateTime? _date(Object? v) => switch (v) {
 int _int(Object? v, [int fallback = 0]) => (v as num?)?.toInt() ?? fallback;
 
 int tintOf(String id) => id.codeUnits.fold(0, (a, c) => a + c) % 6;
+
+/// Alamat video yang bisa diputar siapa saja (https), selain itu null.
+String? _remoteVideo(Object? v) => v is String && v.startsWith('https://') ? v : null;

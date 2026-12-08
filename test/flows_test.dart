@@ -235,7 +235,7 @@ void main() {
     expect(find.byType(PostPage), findsOneWidget, reason: 'postingan dibuka dulu, bukan langsung detail');
     expect(find.text('Masuk dulu ke akunmu'), findsNothing);
 
-    await tester.tap(find.bySemanticsLabel('Adopt itinerary ini, gratis'));
+    await tester.tap(find.text('Adopt itinerary'));
     await tester.pumpAndSettle();
     expect(find.text('Masuk dulu ke akunmu'), findsOneWidget);
     expect(find.byType(AdoptPage), findsNothing);
@@ -243,9 +243,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Masuk dulu ke akunmu'), findsNothing);
 
-    await tester.ensureVisible(find.text('Lihat jadwal dan rute'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Lihat jadwal dan rute'));
+    await tester.tap(find.text('Jadwal dan rute'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Jadwal lengkap, peta rute'), findsOneWidget);
     expect(find.byType(ItineraryDetailPage), findsNothing);
@@ -262,15 +260,13 @@ void main() {
     expect(find.byType(PostPage), findsOneWidget);
     expect(find.byType(ItineraryDetailPage), findsNothing);
 
-    await tester.tap(find.bySemanticsLabel('Adopt itinerary ini, gratis'));
+    await tester.tap(find.text('Adopt itinerary'));
     await tester.pumpAndSettle();
     expect(find.byType(AdoptPage), findsOneWidget);
     Navigator.of(tester.element(find.byType(AdoptPage))).pop();
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Lihat jadwal dan rute'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Lihat jadwal dan rute'));
+    await tester.tap(find.text('Jadwal dan rute'));
     await tester.pumpAndSettle();
     expect(find.byType(ItineraryDetailPage), findsOneWidget);
     expect(find.text('Masuk dulu ke akunmu'), findsNothing);

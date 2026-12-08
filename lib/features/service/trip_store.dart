@@ -165,6 +165,8 @@ _Json _draftTo(Itinerary d) => _withPhotos((photos) => {
   'days': d.days,
   'cover': d.cover,
   'coverData': encodePhoto(d.cover, photos),
+  // Draft hanya dibaca pemiliknya, jadi path video di HP ikut disimpan sampai videonya terunggah.
+  'video': d.video,
   'tags': d.tags,
   'desc': d.desc,
   'dayTitles': d.dayTitles,
@@ -179,6 +181,7 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   region: m['region'] as String,
   days: (m['days'] as num).toInt(),
   cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
+  video: m['video'] as String?,
   creator: me,
   tags: _strings(m['tags']),
   desc: m['desc'] as String,
