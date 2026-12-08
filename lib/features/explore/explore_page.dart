@@ -8,7 +8,7 @@ import '../shell/home_shell.dart';
 import '../friends/share_sheet.dart';
 import '../stories/story_pages.dart';
 import 'creator_profile_page.dart';
-import 'itinerary_detail_page.dart';
+import 'post_page.dart';
 import 'reviews_page.dart';
 
 /// 2.1 Explore: beranda. Cerita teman dan akun yang diikuti di atas, lalu itinerary mereka.
@@ -103,7 +103,7 @@ class _ExplorePageState extends State<ExplorePage> {
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: kMargin),
-            child: TileGrid(app.trending().take(6).toList(), onTap: (it) => openItinerary(context, it)),
+            child: TileGrid(app.trending().take(6).toList(), onTap: (it) => openPost(context, it)),
           ),
         ];
       }
@@ -195,7 +195,7 @@ class PostCard extends StatelessWidget {
               return true;
             },
             child: GestureDetector(
-              onTap: () => openItinerary(context, it),
+              onTap: () => openPost(context, it),
               child: AspectRatio(aspectRatio: 4 / 5, child: Photo(it.cover, placeholderIcon: 'landscape', semantic: 'Foto ${it.title}. Ketuk untuk membuka, ketuk dua kali untuk menyukai.')),
             ),
           ),
@@ -219,7 +219,7 @@ class PostCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: kMargin),
             child: Tap(
-              onTap: () => openItinerary(context, it),
+              onTap: () => openPost(context, it),
               label: 'Buka ${it.title}',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

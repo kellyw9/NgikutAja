@@ -15,4 +15,5 @@ export 'layout.dart';
 export 'map_view.dart';
 export 'motion.dart';
 export 'pickers.dart';
+export 'route_map_card.dart';
 export 'social.dart';

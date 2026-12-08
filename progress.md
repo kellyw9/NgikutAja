@@ -161,6 +161,13 @@ Rules diuji di emulator: 200 dari 200. Tes otomatis: 333.
 
 Perlu dipasang: `firebase deploy --only firestore:rules --project ngikutaja-f9341` (rules cerita dan Teman Dekat belum ada di server) dan `npx vercel --prod` di `backend/` kalau belum. Sebelum itu, server menolak reaksi, dilihat, mengetik, status aktif, foto, suara, dan notifikasi (aplikasi tetap jalan, fitur itu belum tersimpan).
 
+### Halaman postingan dan peta rute asli (8 Desember)
+
+- **Postingan dulu, baru detail**: mengetuk postingan di Explore (foto, judul, atau kartu itinerary populer) membuka halaman Postingan (`post_page.dart`): kepala creator dengan tombol Ikuti, foto (ketuk dua kali untuk suka), bilah **Adopt itinerary** tepat di bawah foto, baris aksi, judul dan deskripsi, "Lihat jadwal dan rute", pratinjau dua komentar, "Tulis komentar", dan tanggal. Tamu boleh melihat postingan; adopt dan jadwal lengkap meminta masuk.
+- **Peta rute asli** menggantikan gambar "Peta sementara" di detail itinerary (per hari) dan di rekap trip: peta OpenStreetMap, garis rute mengikuti jalan (OSRM, kalau gagal jadi garis lurus), penanda bernomor sesuai urutan. Ketuk peta untuk membukanya layar penuh (bisa digeser dan dicubit). Tempat tanpa titik lokasi tidak digambar dan disebut jumlahnya; hari tanpa titik sama sekali menampilkan catatan, bukan peta palsu.
+
+Diuji di emulator: postingan "iya" (bilah adopt, jadwal), peta Hari 1 "3 Hari Kuliner dan Sejarah di Medan" dan layar penuhnya. Tes otomatis: 333.
+
 ### Uji di HP Samsung dengan akun (8 Desember)
 
 Build debug di Samsung SM-S908E, setelah `firestore.rules` terbaru dipasang. Semua lolos, tanpa error di log:
