@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../widgets/ui.dart';
 import '../shell/home_shell.dart';
 import 'day_editor_page.dart';
+import 'post_music_picker.dart';
 
 const tagOptions = ['Alam', 'Kuliner', 'Budaya', 'Sejarah', 'Hemat', 'Keluarga', 'Petualangan'];
 
@@ -159,6 +160,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
                     text: 'Pastikan judul itinerary sudah terisi sebelum melanjutkan.',
                   ),
                 _cover(),
+                _music(),
                 NgField(
                   label: 'Judul itinerary',
                   icon: 'notes',
@@ -327,6 +329,73 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     if (length.inMilliseconds <= (maxVideoSeconds + 1) * 1000 || !mounted) return;
     setState(() => d.video = null);
     showNgSnack(context, 'Video ${length.inSeconds} detik, paling lama $maxVideoSeconds detik. Potong dulu atau pilih video lain.', kind: SnackKind.error);
+  }
+
+  Future<void> _pickMusic() async {
+    final m = await pickPostMusic(context);
+    if (m != null && mounted) setState(() => d.music = m);
+  }
+
+  /// Musik latar postingan (opsional): lagu Jamendo, diputar saat postingan dibuka.
+  Widget _music() {
+    final m = d.music;
+    if (m == null) {
+      return Tap(
+        onTap: _pickMusic,
+        radius: AppRadius.card,
+        label: 'Tambah musik postingan',
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.card), border: Border.all(color: AppColors.line)),
+          child: Row(
+            children: [
+              const AppIcon('music_note', size: 22, color: AppColors.primaryStrong),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Tambah musik', style: AppText.bodyStrong),
+                    Text('Opsional. Lagu berlisensi bebas, diputar saat postingan dibuka.', style: AppText.small.muted),
+                  ],
+                ),
+              ),
+              const AppIcon('chevron_right', size: 20, color: AppColors.muted),
+            ],
+          ),
+        ),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.card), border: Border.all(color: AppColors.line)),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox.square(
+              dimension: 44,
+              child: m.image.isEmpty
+                  ? const ColoredBox(color: AppColors.sunk, child: Center(child: AppIcon('music_note', color: AppColors.muted)))
+                  : Image.network(m.image, fit: BoxFit.cover, errorBuilder: (_, _, _) => const ColoredBox(color: AppColors.sunk)),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(m.title, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text('${m.artist}, ${mmss(m.start)} sampai ${mmss(m.end)}', style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+          IconBtn('edit', label: 'Ganti musik', onTap: _pickMusic),
+          IconBtn('delete', label: 'Hapus musik', onTap: () => setState(() => d.music = null)),
+        ],
+      ),
+    );
   }
 
   /// Video: kotak tetap berlatar hitam (video tampil utuh). Foto: bingkai mengikuti bentuk foto.

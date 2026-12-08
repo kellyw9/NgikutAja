@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -135,12 +138,90 @@ class _ReelState extends State<_Reel> {
   bool paused = false;
   bool more = false;
 
+  /// Musik latar dimatikan penonton.
+  bool muted = false;
+  AudioPlayer? _music;
+  StreamSubscription<Duration>? _musicPos;
+  late final AppLifecycleListener _life = AppLifecycleListener(onHide: () => _music?.pause(), onShow: _syncMusic);
+
+  @override
+  void initState() {
+    super.initState();
+    _life;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncMusic());
+  }
+
   @override
   void didUpdateWidget(_Reel old) {
     super.didUpdateWidget(old);
     // Kembali ke halaman ini: video diputar lagi.
     if (widget.active && !old.active) paused = false;
+    if (widget.active != old.active) _syncMusic();
   }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    _musicPos?.cancel();
+    _music?.dispose();
+    super.dispose();
+  }
+
+  /// Musik berputar hanya di postingan yang sedang tampil, tidak dijeda, dan tidak dimatikan.
+  /// Bagian [PostMusic.start] sampai [PostMusic.end] diulang terus.
+  Future<void> _syncMusic() async {
+    final m = widget.it.music;
+    if (m == null || !mounted || !AppScope.read(context).liveApis) return;
+    try {
+      if (!widget.active || paused || muted) {
+        await _music?.pause();
+        return;
+      }
+      final p = _music ??= AudioPlayer();
+      if (_musicPos == null) {
+        _musicPos = p.onPositionChanged.listen((d) {
+          if (d.inSeconds >= m.end) p.seek(Duration(seconds: m.start));
+        });
+        await p.play(UrlSource(m.audio), position: Duration(seconds: m.start));
+      } else {
+        await p.resume();
+      }
+    } catch (e) {
+      debugPrint('Musik postingan tidak bisa diputar: $e');
+    }
+  }
+
+  void _toggleMute() {
+    setState(() => muted = !muted);
+    _syncMusic();
+  }
+
+  /// Info lagu: pencipta, Jamendo sebagai penyedia, lisensi, dan tautan ke halaman lagunya.
+  Future<void> _musicInfo(PostMusic m) => showNgSheet<void>(
+    context,
+    title: m.title,
+    sub: m.artist.isEmpty ? null : 'Pencipta: ${m.artist}',
+    builder: (ctx) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Lagu dari Jamendo, berlisensi Creative Commons.', style: AppText.body.muted),
+        if (m.license.isNotEmpty) Align(alignment: Alignment.centerLeft, child: TextLink('Lihat lisensinya', onTap: () => openLink(m.license))),
+        const SizedBox(height: 4),
+        if (m.url.isNotEmpty) ListRow(icon: 'north_east', title: 'Buka halaman lagu di Jamendo', padH: 0, onTap: () => openLink(m.url)),
+        ListRow(
+          icon: 'music_note',
+          title: muted ? 'Nyalakan musik' : 'Matikan musik',
+          padH: 0,
+          trailing: null,
+          onTap: () {
+            Navigator.pop(ctx);
+            _toggleMute();
+          },
+        ),
+      ],
+    ),
+  );
 
   void _adopt() {
     if (requireLogin(context, reason: 'Masuk dulu untuk menyalin itinerary ini ke trip kamu.')) {
@@ -172,7 +253,12 @@ class _ReelState extends State<_Reel> {
             return true;
           },
           child: GestureDetector(
-            onTap: it.hasVideo ? () => setState(() => paused = !paused) : null,
+            onTap: it.hasVideo
+                ? () {
+                    setState(() => paused = !paused);
+                    _syncMusic();
+                  }
+                : null,
             child: Semantics(
               label: it.hasVideo
                   ? 'Video ${it.title}. ${paused ? 'Dijeda, ketuk untuk memutar' : 'Ketuk untuk menjeda'}, ketuk dua kali untuk menyukai.'
@@ -180,7 +266,8 @@ class _ReelState extends State<_Reel> {
               child: SizedBox.expand(
                 // Seluruh foto atau video tampil (tidak dipotong); sisanya hitam.
                 child: it.hasVideo
-                    ? ItineraryVideo(src: it.video!, poster: it.cover, playing: widget.active && !paused, progress: true, fit: BoxFit.contain)
+                    // Postingan bermusik: suara video dimatikan supaya tidak bertabrakan dengan lagunya.
+                    ? ItineraryVideo(src: it.video!, poster: it.cover, playing: widget.active && !paused, progress: true, fit: BoxFit.contain, muted: it.music != null)
                     : Photo(it.cover, placeholderIcon: 'landscape', fit: BoxFit.contain),
               ),
             ),
@@ -280,6 +367,34 @@ class _ReelState extends State<_Reel> {
                   ],
                 ],
               ),
+              if (it.music != null)
+                Tap(
+                  onTap: () => _musicInfo(it.music!),
+                  radius: 6,
+                  label: 'Musik: ${it.music!.title}, oleh ${it.music!.artist}${muted ? ', dimatikan' : ''}. Ketuk untuk info lagu',
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const AppIcon('music_note', size: 16, color: AppColors.white),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            [it.music!.title, if (it.music!.artist.isNotEmpty) it.music!.artist].join(', '),
+                            style: AppText.smallStrong.copyWith(color: AppColors.white, shadows: _shade),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (muted) ...[
+                          const SizedBox(width: 6),
+                          Text('dimatikan', style: AppText.small.copyWith(color: AppColors.white, shadows: _shade)),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
               const SizedBox(height: 8),
               Text(it.title, style: AppText.title.copyWith(color: AppColors.white, shadows: _shade), maxLines: 2, overflow: TextOverflow.ellipsis),
               if (it.desc.isNotEmpty)

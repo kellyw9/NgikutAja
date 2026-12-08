@@ -83,6 +83,73 @@ List<List<Stop>> copyPlan(List<List<Stop>> plan) => [
   for (final d in plan) [for (final s in d) s.copy()],
 ];
 
+/// Musik latar postingan itinerary: lagu berlisensi Creative Commons dari Jamendo, diputar dari
+/// detik [start] sampai [end] lalu diulang. Jamendo mensyaratkan nama artis, nama Jamendo, dan
+/// tautan ke halaman lagu ([url]) ditampilkan.
+class PostMusic {
+  const PostMusic({
+    required this.id,
+    required this.title,
+    required this.artist,
+    required this.audio,
+    required this.start,
+    required this.end,
+    this.image = '',
+    this.url = '',
+    this.license = '',
+  });
+  final String id;
+  final String title;
+  final String artist;
+
+  /// Alamat streaming mp3 dari Jamendo.
+  final String audio;
+  final String image;
+
+  /// Halaman lagu di Jamendo (wajib ditautkan).
+  final String url;
+
+  /// Alamat lisensi Creative Commons lagu ini.
+  final String license;
+  final int start;
+  final int end;
+
+  Map<String, dynamic> toMap() => {
+    'source': 'jamendo',
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'audio': audio,
+    'image': image,
+    'url': url,
+    'license': license,
+    'start': start,
+    'end': end,
+  };
+
+  /// Null kalau data kosong atau rusak (misalnya tanpa alamat audio).
+  static PostMusic? fromMap(Object? v) {
+    if (v is! Map) return null;
+    final audio = v['audio'];
+    if (audio is! String || !audio.startsWith('https://')) return null;
+    int n(Object? x) => x is num ? x.toInt() : 0;
+    String t(Object? x) => x is String ? x : '';
+    final start = n(v['start']);
+    final end = n(v['end']);
+    return PostMusic(
+      id: t(v['id']),
+      title: t(v['title']).isEmpty ? 'Tanpa judul' : t(v['title']),
+      artist: t(v['artist']),
+      audio: audio,
+      image: t(v['image']),
+      url: t(v['url']),
+      license: t(v['license']),
+      start: start,
+      end: end > start ? end : start + 30,
+    );
+  }
+}
+
 class Itinerary {
   Itinerary({
     required this.id,
@@ -93,6 +160,7 @@ class Itinerary {
     required this.cover,
     required this.creator,
     this.video,
+    this.music,
     this.adopted = 0,
     this.likes = 0,
     this.rating,
@@ -120,6 +188,9 @@ class Itinerary {
   /// Video itinerary (opsional): `vid:<path berkas di HP>` sebelum diunggah, lalu alamat Cloudinary.
   /// [cover] tetap dipakai sebagai gambar diam di grid dan feed.
   String? video;
+
+  /// Musik latar postingan (opsional).
+  PostMusic? music;
   Creator creator;
   int adopted;
   int likes;
