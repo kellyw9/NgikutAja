@@ -189,6 +189,21 @@ class PostCard extends StatelessWidget {
                       children: [
                         Text(c.handle.isEmpty ? c.name : c.handle, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                         Text('${it.city}, ${timeAgo(it.publishedAt, DateTime.now())}', style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        if (it.music != null)
+                          Row(
+                            children: [
+                              const AppIcon('music_note', size: 13, color: AppColors.muted),
+                              const SizedBox(width: 3),
+                              Flexible(
+                                child: Text(
+                                  [it.music!.title, if (it.music!.artist.isNotEmpty) it.music!.artist].join(', '),
+                                  style: AppText.small.muted,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),

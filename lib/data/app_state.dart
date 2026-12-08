@@ -499,6 +499,7 @@ class AppState extends ChangeNotifier {
         ..dayTitles = fresh.dayTitles;
       // Video milik sendiri yang masih diunggah (`vid:`) jangan ditimpa versi server yang belum punya video.
       if (!(it.video?.startsWith('vid:') ?? false)) it.video = fresh.video;
+      it.music = fresh.music;
       notifyListeners();
     } catch (_) {}
     return true;

@@ -90,6 +90,17 @@ String mapsUrl(String query, {bool directions = false, double? lat, double? lng}
 }
 
 /// Buka Google Maps (aplikasi atau browser) untuk mencari tempat atau rute.
+/// Buka alamat web di browser atau aplikasinya. False kalau gagal atau alamatnya kosong.
+Future<bool> openLink(String url) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.hasScheme) return false;
+  try {
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<bool> openMaps(String query, {bool directions = false, double? lat, double? lng}) =>
     launchUrl(Uri.parse(mapsUrl(query, directions: directions, lat: lat, lng: lng)), mode: LaunchMode.externalApplication);
 

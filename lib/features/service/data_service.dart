@@ -197,6 +197,7 @@ class DataService {
       'coverData': coverData,
       // Hanya video yang sudah di Cloudinary; berkas di HP tidak bisa diputar akun lain.
       'video': _remoteVideo(it.video),
+      'music': it.music?.toMap(),
       'adopted': it.adopted,
       'likes': it.likes,
       'tags': it.tags,
@@ -327,6 +328,7 @@ class DataService {
       days: days,
       cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
       video: _remoteVideo(m['video']),
+      music: PostMusic.fromMap(m['music']),
       creator: creator,
       adopted: _int(m['adopted']),
       likes: _int(m['likes']),
