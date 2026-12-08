@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart' show DocumentReference, FieldValue, FirebaseFirestore;
-import 'package:firebase_auth/firebase_auth.dart' show User;
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, User;
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../../data/app_state.dart';
@@ -92,6 +92,8 @@ String? _syncedUid;
 /// Sambungkan penyimpanan, lalu muat data akun di latar belakang.
 void _syncData(AppState app, String uid) {
   if (_syncedUid == uid && app.loggedIn) return;
+  // Hanya untuk akun Firebase yang sedang aktif; selain itu semua bacaan ditolak rules (permission-denied).
+  if (!_isCurrentFirebaseUser(uid)) return;
   _syncedUid = uid;
   void onChange() {
     if (app.loggedIn && app.uid == uid) return;
@@ -139,4 +141,12 @@ Future<void> loadAccount(AppState app, User user) async {
   } catch (_) {}
   app.signInExternal(uid: user.uid, name: p?.name ?? user.displayName, handle: p?.handle, bio: p?.bio, interests: p?.interests);
   _syncData(app, user.uid);
+}
+
+bool _isCurrentFirebaseUser(String uid) {
+  try {
+    return FirebaseAuth.instance.currentUser?.uid == uid;
+  } catch (_) {
+    return true; // Firebase belum disiapkan (tes): tidak ada yang bisa dicek.
+  }
 }

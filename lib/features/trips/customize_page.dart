@@ -320,7 +320,7 @@ class _CustomizePageState extends State<CustomizePage> {
           title: 'Customize trip',
           back: 'close',
           onBack: () => Navigator.maybePop(context),
-          actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: saving ? null : _save)],
+          // Satu tombol simpan saja: "Simpan perubahan" di bawah, yang juga menampilkan status menyimpan.
         ),
         body: ListView(
           padding: const EdgeInsets.only(bottom: 20),

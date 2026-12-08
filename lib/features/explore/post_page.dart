@@ -10,6 +10,7 @@ import '../trips/adopt_page.dart';
 import 'creator_profile_page.dart';
 import 'explore_page.dart' show goSearch;
 import 'itinerary_detail_page.dart';
+import 'post_sound.dart';
 import 'reviews_page.dart';
 
 /// Buka postingan layar penuh. Geser ke atas untuk postingan berikutnya di [list]
@@ -138,8 +139,6 @@ class _ReelState extends State<_Reel> {
   bool paused = false;
   bool more = false;
 
-  /// Musik latar dimatikan penonton.
-  bool muted = false;
   final _music = ClipPlayer();
   late final AppLifecycleListener _life = AppLifecycleListener(onHide: () => _music.pause(), onShow: _syncMusic);
 
@@ -147,7 +146,13 @@ class _ReelState extends State<_Reel> {
   void initState() {
     super.initState();
     _life;
+    postSound.addListener(_onSound);
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncMusic());
+  }
+
+  void _onSound() {
+    if (mounted) setState(() {});
+    _syncMusic();
   }
 
   @override
@@ -160,6 +165,7 @@ class _ReelState extends State<_Reel> {
 
   @override
   void dispose() {
+    postSound.removeListener(_onSound);
     _life.dispose();
     _music.dispose();
     super.dispose();
@@ -171,7 +177,8 @@ class _ReelState extends State<_Reel> {
     final m = widget.it.music;
     if (m == null || !mounted || !AppScope.read(context).liveApis) return;
     try {
-      if (!widget.active || paused || muted) {
+      // Suara postingan mati (bawaan, seperti Instagram): lagu tidak diputar sama sekali.
+      if (!widget.active || paused || !postSound.value) {
         await _music.pause();
         return;
       }
@@ -181,10 +188,7 @@ class _ReelState extends State<_Reel> {
     }
   }
 
-  void _toggleMute() {
-    setState(() => muted = !muted);
-    _syncMusic();
-  }
+  void _toggleMute() => postSound.value = !postSound.value;
 
   /// Info lagu: pencipta, Jamendo sebagai penyedia, lisensi, dan tautan ke halaman lagunya.
   Future<void> _musicInfo(PostMusic m) => showNgSheet<void>(
@@ -201,7 +205,7 @@ class _ReelState extends State<_Reel> {
         if (m.url.isNotEmpty) ListRow(icon: 'north_east', title: 'Buka halaman lagu di Jamendo', padH: 0, onTap: () => openLink(m.url)),
         ListRow(
           icon: 'music_note',
-          title: muted ? 'Nyalakan musik' : 'Matikan musik',
+          title: postSound.value ? 'Matikan suara' : 'Nyalakan suara',
           padH: 0,
           trailing: null,
           onTap: () {
@@ -257,7 +261,14 @@ class _ReelState extends State<_Reel> {
                 // Seluruh foto atau video tampil (tidak dipotong); sisanya hitam.
                 child: it.hasVideo
                     // Postingan bermusik: suara video dimatikan supaya tidak bertabrakan dengan lagunya.
-                    ? ItineraryVideo(src: it.video!, poster: it.cover, playing: widget.active && !paused, progress: true, fit: BoxFit.contain, muted: it.music != null)
+                    ? ItineraryVideo(
+                        src: it.video!,
+                        poster: it.cover,
+                        playing: widget.active && !paused,
+                        progress: true,
+                        fit: BoxFit.contain,
+                        muted: it.music != null || !postSound.value,
+                      )
                     : Photo(it.cover, placeholderIcon: 'landscape', fit: BoxFit.contain),
               ),
             ),
@@ -276,6 +287,8 @@ class _ReelState extends State<_Reel> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Suara video dan musik, sama dengan tombol di feed (pilihannya berlaku untuk semua postingan).
+              if (it.hasVideo || it.music != null) const Padding(padding: EdgeInsets.only(bottom: 4), child: SoundToggle(size: 40)),
               _Side(
                 icon: HeartIcon(on: liked, size: 30, color: AppColors.white),
                 count: compactCount(it.likes),
@@ -361,7 +374,7 @@ class _ReelState extends State<_Reel> {
                 Tap(
                   onTap: () => _musicInfo(it.music!),
                   radius: 6,
-                  label: 'Musik: ${it.music!.title}, oleh ${it.music!.artist}${muted ? ', dimatikan' : ''}. Ketuk untuk info lagu',
+                  label: 'Musik: ${it.music!.title}, oleh ${it.music!.artist}. Ketuk untuk info lagu',
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Row(
@@ -377,10 +390,6 @@ class _ReelState extends State<_Reel> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (muted) ...[
-                          const SizedBox(width: 6),
-                          Text('dimatikan', style: AppText.small.copyWith(color: AppColors.white, shadows: _shade)),
-                        ],
                       ],
                     ),
                   ),
@@ -409,7 +418,7 @@ class _ReelState extends State<_Reel> {
                 spacing: 14,
                 runSpacing: 4,
                 children: [
-                  _Meta('location_on', it.city.isEmpty ? it.region : it.city),
+                  if (it.city.isNotEmpty || it.region.isNotEmpty) _Meta('location_on', it.city.isEmpty ? it.region : it.city),
                   _Meta('schedule', '${it.days} hari'),
                   _Meta('pin_drop', '${it.places} tempat'),
                   if (it.estimate != null && it.estimate! > 0) _Meta('payments', rp(it.estimate!)),

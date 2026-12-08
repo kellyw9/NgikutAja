@@ -20,7 +20,7 @@ class TermsPage extends StatelessWidget {
       ),
     ]),
     _Section('2. Akun', [
-      _P('Untuk mendaftar, Anda mengisi nama, email @gmail.com, dan password. Proses masuk dan pendaftaran dikelola oleh Firebase Authentication.'),
+      _P('Untuk mendaftar, Anda mengisi nama, alamat email yang aktif, dan password. Proses masuk dan pendaftaran dikelola oleh Firebase Authentication.'),
       _P('Anda bertanggung jawab menjaga kerahasiaan password dan seluruh aktivitas yang terjadi melalui akun Anda.'),
       _P('Anda dapat menghapus akun kapan saja melalui Pengaturan, menu Hapus akun.'),
     ]),
