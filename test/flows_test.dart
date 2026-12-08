@@ -16,7 +16,7 @@ import 'package:ngikutaja/features/trips/trip_detail_page.dart';
 import 'package:ngikutaja/widgets/layout.dart' show HeroScrim;
 import 'package:ngikutaja/core/format.dart';
 import 'package:ngikutaja/widgets/basics.dart';
-import 'package:ngikutaja/widgets/inputs.dart' show NgChip, NgField;
+import 'package:ngikutaja/widgets/inputs.dart' show NgField;
 
 AppState newState({bool loggedIn = true}) => AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwork: false)
   ..onboarded = true
@@ -212,7 +212,8 @@ void main() {
     // Grid feed Explore tidak punya tombol simpan; tombolnya ada di hasil Cari dan di detail.
     await tester.tap(find.text('Cari').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(NgChip, 'Medan'));
+    // Kota populer di halaman jelajah Cari.
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Medan, ')).first);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Simpan ke Wishlist').first);
     await tester.pumpAndSettle();
@@ -225,7 +226,8 @@ void main() {
     final s = newState(loggedIn: false);
     await tester.pumpWidget(host(s, const HomeShell()));
     await tester.pump(const Duration(seconds: 1));
-    final it = s.itinerary('medan');
+    // Beranda menampilkan itinerary dari lingkaran akun (atau yang populer kalau belum ada).
+    final it = s.homeFeed().isNotEmpty ? s.homeFeed().first : s.trending().first;
     await tester.tap(find.text(it.title).first);
     await tester.pumpAndSettle();
     expect(find.text('Masuk dulu ke akunmu'), findsOneWidget);
@@ -238,7 +240,8 @@ void main() {
     final s = newState();
     await tester.pumpWidget(host(s, const HomeShell()));
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text(s.itinerary('medan').title).first);
+    final it = s.homeFeed().isNotEmpty ? s.homeFeed().first : s.trending().first;
+    await tester.tap(find.text(it.title).first);
     await tester.pumpAndSettle();
     expect(find.byType(ItineraryDetailPage), findsOneWidget);
     expect(find.text('Masuk dulu ke akunmu'), findsNothing);

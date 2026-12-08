@@ -298,6 +298,24 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.from == request.auth.uid;
     }
 
+    // Cerita (story): satu foto Cloudinary dengan teks pendek, berlaku paling lama sekitar 24 jam.
+    // Dibaca akun yang login (aplikasi menampilkan hanya milik teman dan yang diikuti). Tidak bisa diubah.
+    match /stories/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'handle', 'photo', 'text', 'at', 'expiresAt'])
+        && request.resource.data.photo is string
+        && request.resource.data.photo.matches('https://res[.]cloudinary[.]com/.+')
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 200
+        && request.resource.data.at == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
     // Status aktif (online, kapan terakhir aktif): ditulis pemiliknya, dibaca teman saja.
     match /presence/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid

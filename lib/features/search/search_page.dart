@@ -18,8 +18,11 @@ List<Place> placesMatching(String q) {
 }
 
 class SearchRequest {
-  SearchRequest(this.query);
+  SearchRequest(this.query, {this.mode});
   final String query;
+
+  /// 'Kota', 'Itinerary', atau 'Akun'. Null = tidak diubah.
+  final String? mode;
 }
 
 /// Permintaan pencarian dari halaman lain (misalnya kartu kota di Explore).
@@ -91,11 +94,14 @@ class _SearchPageState extends State<SearchPage> {
     final r = searchRequest.value;
     if (r == null) return;
     searchRequest.value = null;
+    if (r.mode != null) setState(() => mode = r.mode!);
     if (r.query.isEmpty) {
       setState(() {
         submitted = null;
         input.clear();
       });
+      // Dari tombol "Cari creator": langsung siap mengetik nama atau username.
+      if (r.mode == 'Akun') focus.requestFocus();
     } else {
       _submit(r.query);
     }
@@ -156,14 +162,16 @@ class _SearchPageState extends State<SearchPage> {
       children: [
         const TabHeader('Cari'),
         _searchRow(),
-        // Tab tetap terlihat di hasil, supaya kata kunci yang sama bisa dicari sebagai kota, itinerary, atau akun.
-        TabStrip(items: const ['Kota', 'Itinerary', 'Akun'], active: mode, onChanged: (m) => setState(() => mode = m)),
+        // Tab muncul saat mencari (dan tetap di hasil), supaya kata kunci yang sama bisa dicari sebagai
+        // kota, itinerary, atau akun. Saat tidak mencari, halaman ini untuk jelajah.
+        if (focus.hasFocus || submitted != null || input.text.isNotEmpty)
+          TabStrip(items: const ['Kota', 'Itinerary', 'Akun'], active: mode, onChanged: (m) => setState(() => mode = m)),
         Expanded(
           child: mode == 'Akun' && (typing || submitted != null)
               ? PeopleResults(query: typing ? input.text.trim() : submitted!)
               : typing
               ? _suggestions(app)
-              : (submitted == null ? _idle(app) : _results(app, submitted!)),
+              : (submitted == null ? (focus.hasFocus ? _idle(app) : _discover(app)) : _results(app, submitted!)),
         ),
       ],
     );
@@ -246,17 +254,46 @@ class _SearchPageState extends State<SearchPage> {
     ),
   );
 
-  Widget _idle(AppState app) => ListView(
-    padding: const EdgeInsets.only(top: 8, bottom: 24),
+  /// Jelajah (kolom cari tidak aktif): kota populer, tempat wisata, dan itinerary trending.
+  Widget _discover(AppState app) => ListView(
+    padding: const EdgeInsets.only(top: 4, bottom: 24),
     children: [
-      // Pintasan katalog tempat wisata (dulu kotak di Explore): tempat mencari tiket masuk.
+      SizedBox(
+        height: 100,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            for (final c in AppState.cities)
+              StoryCircle(
+                label: c.name,
+                photo: c.photo,
+                semantic: '${c.name}, ${app.cityCount(c) == 0 ? 'belum ada itinerary' : '${app.cityCount(c)} itinerary'}',
+                onTap: () => _submit(c.name),
+              ),
+          ],
+        ),
+      ),
       ListRow(
         icon: 'local_activity',
         title: 'Tempat wisata dan tiket masuk',
         sub: 'Jam buka, info, dan tiket di ${placeCatalog.length} tempat',
         onTap: () => push(context, const PlacesPage()),
       ),
+      const SizedBox(height: 16),
+      const SectionHead('Trending'),
       const SizedBox(height: 12),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: kMargin),
+        child: TileGrid(app.trending(), onTap: (it) => openItinerary(context, it)),
+      ),
+    ],
+  );
+
+  /// Kolom cari diketuk tapi belum diisi: riwayat pencarian dan kota populer.
+  Widget _idle(AppState app) => ListView(
+    padding: const EdgeInsets.only(top: 8, bottom: 24),
+    children: [
       if (app.recentSearches.isNotEmpty) ...[
         SectionHead('Pencarian terakhir', action: 'Hapus', onAction: app.clearRecent),
         const SizedBox(height: 8),

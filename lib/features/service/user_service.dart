@@ -107,6 +107,7 @@ void _syncData(AppState app, String uid) {
   final data = DataService(uid)..connect(app);
   final social = SocialService(uid)..connect(app);
   social.watchActivity(app);
+  social.watchStories(app);
   final friends = FriendService(uid)..connect(app);
   PushService(uid).connect(app);
   PhotoUploader().connect(app);

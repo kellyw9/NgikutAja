@@ -140,7 +140,15 @@ Masukan: chat seperti DM (contoh foto di `assets/`), komentar bisa disukai dan d
 
 Struktur data baru: pesan chat boleh berisi `photo`, `audio`, `duration`, `replyTo`, `itinerary`, `reactions`; dokumen pertemanan menyimpan `seen` dan `typing`; `presence/{uid}` (hanya teman yang bisa membaca); `users/{uid}/notifications` (hanya dibuat backend); komentar menyimpan `likedBy` dan `editedAt`. Rules diuji di emulator: 169 dari 169.
 
-Perlu dipasang: `firebase deploy --only firestore:rules` dan `npx vercel --prod` di `backend/`. Sebelum itu, server menolak reaksi, dilihat, mengetik, status aktif, foto, suara, dan notifikasi (aplikasi tetap jalan, fitur itu belum tersimpan).
+Diuji di emulator dan HP Samsung (8 Desember, setelah rules dan backend dipasang): status aktif (titik hijau dan "Aktif sekarang" di kedua HP), "sedang mengetik..." dengan titik bergerak, "Dilihat", reaksi ❤️ terlihat di HP lain, foto chat terunggah ("Mengirim..." lalu "Dilihat"), pesan suara dua arah (bug: setelah pesan baru masuk, keadaan pemutar sempat pindah ke gelembung lain; sudah diperbaiki dengan kunci per pesan), dan kartu itinerary yang dibagikan dari HP lain.
+
+### Beranda dan cerita (8 Desember)
+
+- **Explore jadi beranda**: deretan cerita (Cerita Anda, lalu teman dan akun yang diikuti; cincin teal = belum dilihat), lalu postingan itinerary dari teman, yang diikuti, dan milik sendiri (kepala creator, foto besar yang bisa diketuk dua kali untuk suka, baris aksi, judul). Belum mengikuti siapa pun: ajakan "Cari creator" dan "Tambah teman" plus itinerary populer.
+- **Cari jadi jelajah**: kota populer, tempat wisata, dan grid Trending yang dulu di Explore. Tab Kota/Itinerary/Akun dan riwayat pencarian muncul saat kolom cari diketuk.
+- **Cerita**: foto (kamera atau galeri) dengan teks pendek, berlaku 24 jam (`stories/{id}`, foto di Cloudinary). Pemutar layar penuh: garis kemajuan, ketuk kanan/kiri, tahan untuk jeda, geser ke bawah untuk menutup, balas teman lewat chat (berkutipan "Cerita") atau kirim hati, hapus cerita sendiri. Rules diuji di emulator: 179 dari 179.
+
+Perlu dipasang: `firebase deploy --only firestore:rules --project ngikutaja-f9341` (rules cerita belum ada di server) dan `npx vercel --prod` di `backend/`. Sebelum itu, server menolak reaksi, dilihat, mengetik, status aktif, foto, suara, dan notifikasi (aplikasi tetap jalan, fitur itu belum tersimpan).
 
 ### Uji di HP Samsung dengan akun (8 Desember)
 
