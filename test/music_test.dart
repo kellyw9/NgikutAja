@@ -136,20 +136,23 @@ void main() {
       ]);
       await pump(tester, s, StoryViewerPage(groups: s.storyGroups(), start: 0));
       expect(find.byType(MusicSticker), findsOneWidget);
-      // Kartu kecil seperti stiker musik Instagram: judul dan channel.
-      expect(find.bySemanticsLabel(RegExp('^Musik: Lagu Perjalanan, 0:30 sampai 0:40. Ketuk untuk memutar')), findsOneWidget);
-      expect(tester.getSize(find.byType(MusicSticker)).width, lessThan(musicPlayerMin + 60));
-      expect(tester.getSize(find.byType(MusicSticker)).height, lessThan(80));
-
-      // Diketuk: membesar menjadi pemutar, sisinya tidak boleh di bawah 200 x 200.
-      await tester.tap(find.byType(MusicSticker));
+      // Cerita dibuka: stiker langsung menjadi pemutar, sisinya tidak boleh di bawah 200 x 200.
       await tester.pump();
+      expect(find.bySemanticsLabel(RegExp('^Musik: Lagu Perjalanan, 0:30 sampai 0:40')), findsOneWidget);
       final size = tester.getSize(find.byType(MusicSticker));
       expect(size.width, greaterThanOrEqualTo(musicPlayerMin));
       expect(size.height, greaterThan(musicPlayerMin));
     });
 
-    testWidgets('setelah stiker musik diketuk, cerita menunggu lagu diputar (tidak pindah sendiri)', (tester) async {
+    testWidgets('di editor stiker musik tetap kecil seperti stiker musik Instagram', (tester) async {
+      final s = demo();
+      await pump(tester, s, Scaffold(body: Center(child: MusicSticker(music(), w: 390))));
+      expect(find.bySemanticsLabel(RegExp('^Musik: Lagu Perjalanan')), findsOneWidget);
+      expect(tester.getSize(find.byType(MusicSticker)).height, lessThan(80));
+      expect(find.text('Band Uji'), findsOneWidget);
+    });
+
+    testWidgets('cerita bermusik menunggu lagu berjalan (tidak pindah sendiri)', (tester) async {
       final s = demo();
       final kevin = s.friends[0];
       s.applyStories([
@@ -157,7 +160,7 @@ void main() {
         Story(id: 'm2', uid: kevin.id, name: kevin.name, photo: 'toba', at: DateTime(2026, 11, 4, 9, 5), text: 'Cerita berikutnya'),
       ]);
       await pump(tester, s, StoryViewerPage(groups: s.storyGroups(), start: 0));
-      await tester.tap(find.byType(MusicSticker));
+      // Pemutar terbuka sendiri; waktu cerita berhenti sampai lagu benar-benar berjalan.
       await tester.pump();
       await tester.pump(const Duration(seconds: 30));
       expect(find.byType(MusicSticker), findsOneWidget);
