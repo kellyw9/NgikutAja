@@ -92,6 +92,7 @@ class Itinerary {
     required this.days,
     required this.cover,
     required this.creator,
+    this.video,
     this.adopted = 0,
     this.likes = 0,
     this.rating,
@@ -115,6 +116,10 @@ class Itinerary {
   String region;
   int days;
   String? cover;
+
+  /// Video itinerary (opsional): `vid:<path berkas di HP>` sebelum diunggah, lalu alamat Cloudinary.
+  /// [cover] tetap dipakai sebagai gambar diam di grid dan feed.
+  String? video;
   Creator creator;
   int adopted;
   int likes;
@@ -136,6 +141,8 @@ class Itinerary {
   int? placesSeed;
   DateTime publishedAt;
   bool isDraft;
+
+  bool get hasVideo => video != null && video!.isNotEmpty;
 
   bool get hasFullPlan => plan.length == days && plan.every((d) => d.isNotEmpty);
 

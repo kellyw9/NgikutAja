@@ -9,6 +9,7 @@ import '../data/app_state.dart';
 import '../data/models.dart';
 import 'basics.dart';
 import 'motion.dart';
+import 'video_view.dart';
 
 /// Hati suka. Saat berubah menjadi disukai, hati membesar sebentar lalu kembali, sebagai tanda
 /// bahwa ketukan diterima. Dengan "kurangi gerakan", hati langsung berganti tanpa animasi.
@@ -262,7 +263,7 @@ class ItineraryTile extends StatelessWidget {
     return Tap(
       onTap: onTap,
       radius: AppRadius.card,
-      label: '${it.title}, ${it.city}, ${it.days} hari, ${it.likes} suka, oleh ${it.creator.handle}',
+      label: '${it.title}, ${it.city}, ${it.days} hari, ${it.likes} suka, oleh ${it.creator.handle}${it.hasVideo ? ', ada video' : ''}',
       child: ExcludeSemantics(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -274,6 +275,7 @@ class ItineraryTile extends StatelessWidget {
                 children: [
                   Photo(it.cover, radius: AppRadius.card, placeholderIcon: 'landscape'),
                   const _BottomScrim(radius: AppRadius.card),
+                  if (it.hasVideo) const Positioned(top: 8, right: 8, child: VideoBadge()),
                   Positioned(
                     left: 8,
                     right: 8,
@@ -379,7 +381,7 @@ class ProfileGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget cell(Itinerary it) => Tap(
       onTap: () => onTap(it),
-      label: '${it.title}, ${it.days} hari',
+      label: '${it.title}, ${it.days} hari${it.hasVideo ? ', ada video' : ''}',
       child: ExcludeSemantics(
         child: AspectRatio(
           aspectRatio: 3 / 4,
@@ -388,6 +390,7 @@ class ProfileGrid extends StatelessWidget {
             children: [
               Photo(it.cover, placeholderIcon: 'landscape'),
               const _BottomScrim(radius: 0, height: 64),
+              if (it.hasVideo) const Positioned(top: 6, right: 6, child: VideoBadge(size: 24)),
               Positioned(
                 left: 6,
                 right: 6,

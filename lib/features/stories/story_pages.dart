@@ -8,6 +8,7 @@ import '../explore/explore_page.dart' show goSearch;
 import '../explore/itinerary_detail_page.dart';
 import '../friends/friends_pages.dart' show openChat;
 import 'story_items.dart';
+import 'story_music.dart';
 
 /// Tambah cerita: dari kamera, galeri, atau teks saja di atas latar warna.
 Future<void> addStory(BuildContext context) async {
@@ -258,7 +259,23 @@ class _StoryEditorPageState extends State<StoryEditorPage> {
 
   Future<void> _sticker() async {
     final it = await pickSticker(context);
-    if (it != null && mounted) setState(() => items.add(it..y = _nextY));
+    if (it != null && mounted) _add(it);
+  }
+
+  /// Pasang hiasan baru. Satu cerita hanya punya satu lagu: lagu baru menggantikan yang lama.
+  void _add(StoryItem it) => setState(() {
+    if (it.type == 'music') {
+      items.removeWhere((x) => x.type == 'music');
+      it.y = .3;
+    } else {
+      it.y = _nextY;
+    }
+    items.add(it);
+  });
+
+  Future<void> _music() async {
+    final it = await pickMusic(context);
+    if (it != null && mounted) _add(it);
   }
 
   Future<void> _share(String audience) async {
@@ -324,9 +341,13 @@ class _StoryEditorPageState extends State<StoryEditorPage> {
       onScaleUpdate: (d) => setState(() {
         it
           ..x = (it.x + d.focalPointDelta.dx / w).clamp(0.0, 1.0)
-          ..y = (it.y + d.focalPointDelta.dy / h).clamp(0.0, 1.0)
-          ..scale = (_startScale * d.scale).clamp(.4, 4.0)
-          ..rotation = _startRot + d.rotation;
+          ..y = (it.y + d.focalPointDelta.dy / h).clamp(0.0, 1.0);
+        // Stiker musik tidak diperkecil atau diputar: pemutar YouTube minimal 200 x 200 dan tegak.
+        if (it.type != 'music') {
+          it
+            ..scale = (_startScale * d.scale).clamp(.4, 4.0)
+            ..rotation = _startRot + d.rotation;
+        }
         overTrash = it.y > .85 && (it.x - .5).abs() < .16;
       }),
       onScaleEnd: (_) => setState(() {
@@ -393,8 +414,9 @@ class _StoryEditorPageState extends State<StoryEditorPage> {
                               _tool('Stiker', _sticker, icon: 'add_reaction'),
                               _tool('Sebut teman', () async {
                                 final it = await configureSticker(context, 'mention');
-                                if (it != null && mounted) setState(() => items.add(it..y = _nextY));
+                                if (it != null && mounted) _add(it);
                               }, icon: 'alternate_email'),
+                              _tool('Musik dari YouTube', _music, icon: 'music_note'),
                               if (widget.photoKey == null)
                                 _tool('Ganti warna latar', () => setState(() => bg = storyBackgrounds[(storyBackgrounds.indexOf(bg) + 1) % storyBackgrounds.length]), icon: 'palette'),
                             ],
@@ -614,6 +636,19 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
     });
   final reply = TextEditingController();
   final focus = FocusNode();
+
+  /// True selama cerita dijeda; stiker musik ikut berhenti.
+  final _halted = ValueNotifier<bool>(false);
+
+  void _stop() {
+    _c.stop();
+    _halted.value = true;
+  }
+
+  void _go() {
+    _c.forward();
+    _halted.value = false;
+  }
   void Function()? _unwatch;
 
   List<Story> get group => widget.groups[g];
@@ -622,7 +657,7 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    focus.addListener(() => focus.hasFocus ? _c.stop() : _c.forward());
+    focus.addListener(() => focus.hasFocus ? _stop() : _go());
     _play();
   }
 
@@ -630,6 +665,7 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
   void dispose() {
     _unwatch?.call();
     _c.dispose();
+    _halted.dispose();
     reply.dispose();
     focus.dispose();
     super.dispose();
@@ -642,6 +678,9 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) app.markStorySeen(story);
     });
+    // Cerita bermusik berjalan sepanjang bagian lagunya (5 sampai 15 detik).
+    _c.duration = storyLength(story, fallback: show);
+    _halted.value = false;
     _c.forward(from: 0);
   }
 
@@ -674,9 +713,9 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
 
   /// Jeda selama [run] (lembar atau dialog), lalu lanjut.
   Future<T?> _paused<T>(Future<T?> Function() run) async {
-    _c.stop();
+    _stop();
     final r = await run();
-    if (mounted) _c.forward();
+    if (mounted) _go();
     return r;
   }
 
@@ -833,7 +872,12 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
       onSlider: (v) => mine ? null : app.voteStory(s, slider: v),
       onAnswer: () => mine ? _insights(app) : _answer(app, s.items.firstWhere((x) => x.type == 'question')),
       onOpen: (it) => _open(app, it),
-      onHold: (hold) => hold ? _c.stop() : _c.forward(),
+      onHold: (hold) => hold ? _stop() : _go(),
+      paused: _halted,
+      // Hitungan cerita diulang saat lagu mulai, supaya seluruh bagian lagu terdengar.
+      onMusicStart: () {
+        if (mounted && !_halted.value) _c.forward(from: 0);
+      },
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -851,8 +895,8 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
                       (w, h) => GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTapUp: (d) => d.localPosition.dx < w / 3 ? _prev() : _next(),
-                        onLongPressStart: (_) => _c.stop(),
-                        onLongPressEnd: (_) => _c.forward(),
+                        onLongPressStart: (_) => _stop(),
+                        onLongPressEnd: (_) => _go(),
                         onVerticalDragEnd: (d) {
                           if ((d.primaryVelocity ?? 0) > 300) Navigator.maybePop(context);
                         },

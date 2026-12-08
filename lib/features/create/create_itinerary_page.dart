@@ -262,32 +262,121 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     );
   }
 
-  Widget _cover() {
-    Future<void> pick() async {
-      final p = await pickPhotoSheet(context, title: 'Foto sampul', canRemove: d.cover != null);
-      if (p != null) setState(() => d.cover = p.isEmpty ? null : p);
+  /// Pilih foto atau video sampul. Foto dipakai di grid dan feed; video diputar saat postingan dibuka.
+  Future<void> _pickMedia() async {
+    final hasPhoto = d.cover != null && d.cover!.isNotEmpty;
+    Widget row(String icon, String title, String value, {String? sub, bool danger = false}) => Builder(
+      builder: (ctx) => ListRow(icon: icon, title: title, sub: sub, danger: danger, trailing: null, padH: 0, onTap: () => Navigator.pop(ctx, value)),
+    );
+    const line = NgDivider(inset: 36, color: AppColors.line);
+    final choice = await showNgSheet<String>(
+      context,
+      title: 'Foto atau video sampul',
+      builder: (ctx) => Column(
+        children: [
+          row('photo_camera', 'Ambil foto', 'photo-camera'),
+          line,
+          row('photo_library', 'Pilih foto dari galeri', 'photo-gallery'),
+          line,
+          row('videocam', 'Rekam video', 'video-camera', sub: 'Paling lama $maxVideoSeconds detik'),
+          line,
+          row('video_library', 'Pilih video dari galeri', 'video-gallery', sub: 'Paling lama $maxVideoSeconds detik, maksimal ${maxVideoBytes ~/ (1024 * 1024)} MB'),
+          if (d.hasVideo) ...[line, row('delete', 'Hapus video', 'video-remove', danger: true)],
+          if (hasPhoto) ...[line, row('delete', 'Hapus foto', 'photo-remove', danger: true)],
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    try {
+      switch (choice) {
+        case 'photo-camera' || 'photo-gallery':
+          final k = await pickPhoto(choice == 'photo-camera' ? PhotoSource.camera : PhotoSource.gallery);
+          if (k != null && mounted) setState(() => d.cover = k);
+        case 'video-camera' || 'video-gallery':
+          final k = await pickVideo(choice == 'video-camera' ? PhotoSource.camera : PhotoSource.gallery);
+          if (k != null && mounted) {
+            setState(() {
+              // Sampul lama yang diambil dari video sebelumnya ikut diganti.
+              if (d.video != null && d.cover == videoThumbUrl(d.video!)) d.cover = null;
+              d.video = k;
+            });
+          }
+        case 'video-remove':
+          setState(() {
+            if (d.video != null && d.cover == videoThumbUrl(d.video!)) d.cover = null;
+            d.video = null;
+          });
+        case 'photo-remove':
+          setState(() => d.cover = null);
+      }
+    } on VideoTooLarge catch (e) {
+      if (mounted) {
+        showNgSnack(
+          context,
+          'Video ${(e.bytes / (1024 * 1024)).ceil()} MB, maksimal ${maxVideoBytes ~/ (1024 * 1024)} MB. Pilih video yang lebih pendek.',
+          kind: SnackKind.error,
+        );
+      }
+    } catch (_) {
+      if (mounted) showNgSnack(context, choice.endsWith('camera') ? 'Kamera tidak bisa dibuka di perangkat ini.' : 'Galeri tidak bisa dibuka.', kind: SnackKind.error);
     }
+  }
 
-    if (d.cover != null) {
-      return SizedBox(
-        height: 180,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Photo(d.cover, radius: AppRadius.card, semantic: 'Foto sampul'),
-            Positioned(
-              right: 10,
-              bottom: 10,
-              child: NgButton('Ganti foto', kind: BtnKind.secondary, size: BtnSize.md, icon: 'photo_camera', onPressed: pick),
+  /// Video dari galeri bisa lebih dari batas (rekaman kamera sudah dibatasi saat merekam).
+  void _checkLength(Duration length) {
+    if (length.inMilliseconds <= (maxVideoSeconds + 1) * 1000 || !mounted) return;
+    setState(() => d.video = null);
+    showNgSnack(context, 'Video ${length.inSeconds} detik, paling lama $maxVideoSeconds detik. Potong dulu atau pilih video lain.', kind: SnackKind.error);
+  }
+
+  /// Video: kotak tetap berlatar hitam (video tampil utuh). Foto: bingkai mengikuti bentuk foto.
+  Widget _previewFrame(Widget child) => d.hasVideo ? SizedBox(height: 240, child: child) : AspectFrame(src: d.cover, child: child);
+
+  Widget _cover() {
+    if (d.hasVideo || d.cover != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Pratinjau memakai bingkai yang sama dengan feed, jadi creator melihat bagian yang tampil.
+          ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.card),
+            child: _previewFrame(
+              Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (d.hasVideo)
+                    ColoredBox(
+                      color: Colors.black,
+                      child: ItineraryVideo(key: ValueKey(d.video), src: d.video!, poster: d.cover, muted: true, fit: BoxFit.contain, onDuration: _checkLength),
+                    )
+                  else
+                    Photo(d.cover, semantic: 'Foto sampul'),
+                  if (d.hasVideo) const Positioned(left: 10, top: 10, child: VideoBadge()),
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: NgButton('Ganti', kind: BtnKind.secondary, size: BtnSize.md, icon: 'edit', onPressed: _pickMedia),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (d.hasVideo) ...[
+            const SizedBox(height: 6),
+            Text(
+              d.cover != null && d.cover!.isNotEmpty && d.cover != videoThumbUrl(d.video!)
+                  ? 'Foto sampul tampil di grid dan feed; videonya diputar saat postingan dibuka.'
+                  : 'Video diputar saat postingan dibuka. Tanpa foto sampul, bingkai pertama video jadi sampulnya.',
+              style: AppText.small.muted,
             ),
           ],
-        ),
+        ],
       );
     }
     return Tap(
-      onTap: pick,
+      onTap: _pickMedia,
       radius: AppRadius.card,
-      label: 'Tambah foto sampul',
+      label: 'Tambah foto atau video sampul',
       child: DashedBox(
         radius: AppRadius.card,
         child: SizedBox(
@@ -298,9 +387,9 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
             children: [
               const IconTile('add_photo_alternate', size: 48, fill: AppColors.surface, iconSize: 24),
               const SizedBox(height: 10),
-              Text('Tambah foto sampul', style: AppText.bodyStrong),
+              Text('Tambah foto atau video', style: AppText.bodyStrong),
               const SizedBox(height: 2),
-              Text('Maks. 5 MB (JPG, PNG)', style: AppText.small.muted),
+              Text('Foto maks. 5 MB, video maks. $maxVideoSeconds detik', style: AppText.small.muted),
             ],
           ),
         ),

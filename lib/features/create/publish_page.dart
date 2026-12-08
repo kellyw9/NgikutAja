@@ -40,7 +40,17 @@ class _PublishPageState extends State<PublishPage> {
               NgCard(
                 child: Row(
                   children: [
-                    Photo(d.cover, width: 80, height: 80, radius: AppRadius.card),
+                    SizedBox(
+                      width: 80,
+                      height: 80,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Photo(d.cover, radius: AppRadius.card, placeholderIcon: d.hasVideo ? 'videocam' : 'add_a_photo'),
+                          if (d.hasVideo) const Positioned(right: 6, bottom: 6, child: VideoBadge(size: 22)),
+                        ],
+                      ),
+                    ),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
@@ -169,7 +179,17 @@ class PublishedPage extends StatelessWidget {
                         onTap: () => openItinerary(context, d),
                         child: Row(
                           children: [
-                            Photo(d.cover, width: 88, height: 88, radius: AppRadius.card),
+                            SizedBox(
+                      width: 88,
+                      height: 88,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Photo(d.cover, radius: AppRadius.card, placeholderIcon: d.hasVideo ? 'videocam' : 'add_a_photo'),
+                          if (d.hasVideo) const Positioned(right: 6, bottom: 6, child: VideoBadge(size: 22)),
+                        ],
+                      ),
+                    ),
                             const SizedBox(width: 14),
                             Expanded(
                               child: Column(

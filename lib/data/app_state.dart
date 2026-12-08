@@ -258,6 +258,9 @@ class AppState extends ChangeNotifier {
   List<Person> myFollowers = [];
   List<Person> myFollowing = [];
   void Function(Itinerary it)? onPublished;
+
+  /// Video itinerary yang sudah dipublish baru selesai diunggah: alamat video dan sampulnya perlu ditulis ke server.
+  void Function(Itinerary it)? onVideoUploaded;
   void Function(Creator c, bool on)? onFollowChanged;
   void Function(String itineraryId, bool on)? onWishChanged;
   void Function(Transaction tx)? onPaymentChanged;
@@ -494,6 +497,8 @@ class AppState extends ChangeNotifier {
         ..days = fresh.days
         ..plan = fresh.plan
         ..dayTitles = fresh.dayTitles;
+      // Video milik sendiri yang masih diunggah (`vid:`) jangan ditimpa versi server yang belum punya video.
+      if (!(it.video?.startsWith('vid:') ?? false)) it.video = fresh.video;
       notifyListeners();
     } catch (_) {}
     return true;
@@ -1543,7 +1548,8 @@ class AppState extends ChangeNotifier {
   Future<void> Function(Itinerary it)? onPreparePhotos;
 
   /// Foto pilihan pengguna yang masih di memori HP (kunci `mem:`), di draft, itinerary milik
-  /// sendiri, dan trip. Foto ini hilang saat aplikasi ditutup kalau belum diunggah.
+  /// sendiri, dan trip, ditambah video itinerary yang belum diunggah (kunci `vid:`).
+  /// Foto ini hilang saat aplikasi ditutup kalau belum diunggah.
   Set<String> pendingPhotoKeys([Itinerary? only]) {
     final out = <String>{};
     void add(String? k) {
@@ -1560,6 +1566,8 @@ class AppState extends ChangeNotifier {
 
     for (final it in only != null ? [only] : [...drafts, ...mine]) {
       add(it.cover);
+      final v = it.video;
+      if (v != null && v.startsWith('vid:')) out.add(v);
       plan(it.plan);
     }
     if (only == null) {
@@ -1600,6 +1608,13 @@ class AppState extends ChangeNotifier {
 
     for (final it in [...drafts, ...itineraries]) {
       it.cover = swap(it.cover);
+      if (it.video == old) {
+        it.video = url;
+        changed = true;
+        // Tanpa foto sampul: bingkai pertama video dari Cloudinary jadi sampulnya.
+        if (it.cover == null || it.cover!.isEmpty) it.cover = videoThumbUrl(url);
+        if (!it.isDraft) onVideoUploaded?.call(it);
+      }
       plan(it.plan);
     }
     for (final t in trips) {

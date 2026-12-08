@@ -45,6 +45,39 @@ Future<String?> pickPhoto(PhotoSource source) async {
   return PhotoStore.put(await x.readAsBytes());
 }
 
+/// Batas video itinerary: 60 detik dan 40 MB. Di atas 40 MB, Cloudinary paket gratis tidak lagi
+/// membuat gambar sampul dari video secara langsung.
+const maxVideoSeconds = 60;
+const maxVideoBytes = 40 * 1024 * 1024;
+
+/// Video terlalu besar untuk diunggah.
+class VideoTooLarge implements Exception {
+  const VideoTooLarge(this.bytes);
+  final int bytes;
+}
+
+/// Rekam atau pilih video. Mengembalikan kunci `vid:<path>`, atau null kalau dibatalkan.
+/// Melempar [VideoTooLarge] kalau berkasnya di atas [maxVideoBytes].
+Future<String?> pickVideo(PhotoSource source) async {
+  final x = await ImagePicker().pickVideo(
+    source: source == PhotoSource.camera ? ImageSource.camera : ImageSource.gallery,
+    maxDuration: const Duration(seconds: maxVideoSeconds),
+  );
+  if (x == null) return null;
+  final size = await x.length();
+  if (size > maxVideoBytes) throw VideoTooLarge(size);
+  return 'vid:${x.path}';
+}
+
+/// Gambar diam dari video Cloudinary (bingkai pertama, JPG), untuk sampul. Null untuk alamat lain.
+String? videoThumbUrl(String url) {
+  const marker = '/video/upload/';
+  if (!url.contains('res.cloudinary.com') || !url.contains(marker)) return null;
+  final dot = url.lastIndexOf('.');
+  final base = dot > url.lastIndexOf('/') ? url.substring(0, dot) : url;
+  return '${base.replaceFirst(marker, '${marker}so_0,w_900,c_limit/')}.jpg';
+}
+
 Future<void> shareText(String text, {String? subject}) async {
   await SharePlus.instance.share(ShareParams(text: text, subject: subject));
 }

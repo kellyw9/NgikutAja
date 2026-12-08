@@ -229,13 +229,25 @@ class Tap extends StatelessWidget {
 /// Foto bawaan (nama aset di assets/photos) atau foto pengguna (`mem:<id>`).
 /// Tanpa sumber: kotak sunk dengan ikon.
 class Photo extends StatelessWidget {
-  const Photo(this.src, {super.key, this.width, this.height, this.radius = 0, this.placeholderIcon = 'add_a_photo', this.semantic});
+  const Photo(
+    this.src, {
+    super.key,
+    this.width,
+    this.height,
+    this.radius = 0,
+    this.placeholderIcon = 'add_a_photo',
+    this.semantic,
+    this.fit = BoxFit.cover,
+  });
   final String? src;
   final double? width;
   final double? height;
   final double radius;
   final String placeholderIcon;
   final String? semantic;
+
+  /// Cover (default) memenuhi bingkai; contain menampilkan seluruh foto.
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
@@ -253,7 +265,7 @@ class Photo extends StatelessWidget {
       final px = width != null && width!.isFinite ? ((width! * 2.5 / 160).ceil() * 160) : 1120;
       img = Image.network(
         sizedPhotoUrl(s, px),
-        fit: BoxFit.cover,
+        fit: fit,
         width: width,
         height: height,
         gaplessPlayback: true,
@@ -268,11 +280,11 @@ class Photo extends StatelessWidget {
       final bytes = PhotoStore.get(s);
       img = bytes == null
           ? Container(color: AppColors.sunk)
-          : Image.memory(bytes, fit: BoxFit.cover, width: width, height: height, gaplessPlayback: true);
+          : Image.memory(bytes, fit: fit, width: width, height: height, gaplessPlayback: true);
     } else {
       img = Image.asset(
         'assets/photos/$s.jpg',
-        fit: BoxFit.cover,
+        fit: fit,
         width: width,
         height: height,
         cacheWidth: width != null && width!.isFinite ? (width! * 2.5).round() : null,
@@ -282,6 +294,96 @@ class Photo extends StatelessWidget {
     final box = SizedBox(width: width, height: height, child: img);
     final wrapped = semantic == null ? ExcludeSemantics(child: box) : Semantics(image: true, label: semantic, child: box);
     return radius > 0 ? ClipRRect(borderRadius: BorderRadius.circular(radius), child: wrapped) : wrapped;
+  }
+}
+
+/// Gambar yang sama dengan yang dipakai [Photo], untuk membaca ukuran aslinya.
+ImageProvider? photoProvider(String? src) {
+  if (src == null || src.isEmpty) return null;
+  if (src.startsWith('https://')) return NetworkImage(sizedPhotoUrl(src, 1120));
+  if (src.startsWith('mem:')) {
+    final bytes = PhotoStore.get(src);
+    return bytes == null ? null : MemoryImage(bytes);
+  }
+  return AssetImage('assets/photos/$src.jpg');
+}
+
+/// Bingkai yang mengikuti bentuk foto [src] (lebar dibagi tinggi), dibatasi antara [min] dan [max].
+/// Selama ukuran foto belum diketahui, [fallback] yang dipakai. Ukuran yang sudah dibaca disimpan
+/// per sumber, jadi bingkai tidak melompat saat feed digulir lagi.
+class AspectFrame extends StatefulWidget {
+  const AspectFrame({super.key, required this.src, required this.child, this.min = 4 / 5, this.max = 1.91, this.fallback = 4 / 5});
+  final String? src;
+  final Widget child;
+  final double min;
+  final double max;
+  final double fallback;
+
+  static final _known = <String, double>{};
+
+  /// Rasio yang sudah diketahui untuk [src], atau null.
+  static double? known(String? src) => src == null ? null : _known[src];
+
+  @override
+  State<AspectFrame> createState() => _AspectFrameState();
+}
+
+class _AspectFrameState extends State<AspectFrame> {
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(AspectFrame old) {
+    super.didUpdateWidget(old);
+    if (old.src != widget.src) {
+      _stop();
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final src = widget.src;
+    if (src == null || AspectFrame._known.containsKey(src)) return;
+    final provider = photoProvider(src);
+    if (provider == null) return;
+    final stream = provider.resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener(
+      (info, _) {
+        final h = info.image.height;
+        if (h > 0) AspectFrame._known[src] = info.image.width / h;
+        if (mounted && widget.src == src) setState(() {});
+        _stop();
+      },
+      onError: (_, _) => _stop(),
+    );
+    stream.addListener(listener);
+    _stream = stream;
+    _listener = listener;
+  }
+
+  void _stop() {
+    final l = _listener;
+    if (l != null) _stream?.removeListener(l);
+    _stream = null;
+    _listener = null;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = (AspectFrame.known(widget.src) ?? widget.fallback).clamp(widget.min, widget.max);
+    return AspectRatio(aspectRatio: r, child: widget.child);
   }
 }
 
