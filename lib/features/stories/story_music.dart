@@ -345,6 +345,17 @@ class _MusicStickerState extends State<MusicSticker> {
   int get end => (it.data['end'] as num?)?.toInt() ?? start + musicMax;
   bool get _viewer => widget.paused != null;
 
+  @override
+  void initState() {
+    super.initState();
+    // Di pemutar cerita, pemutar YouTube langsung dibuka dan mencoba memutar sendiri.
+    if (_viewer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openPlayer();
+      });
+    }
+  }
+
   /// Buka pemutar. Kalau perangkat mengizinkan, bagian lagu langsung diputar; kalau tidak,
   /// tombol putar YouTube tampil di pemutar dan cukup ditekan sekali.
   void _openPlayer() {
