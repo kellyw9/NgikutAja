@@ -13,6 +13,9 @@ class ClipPlayer {
   ja.AudioPlayer? _p;
   String? _key;
 
+  /// Nomor permintaan putar terakhir. Pemuatan yang dibatalkan permintaan lebih baru diabaikan.
+  int _gen = 0;
+
   /// Selesai memutar bagian tanpa diulang (pratinjau): dipakai untuk mengganti ikon putar.
   VoidCallback? onComplete;
   StreamSubscription<ja.ProcessingState>? _done;
@@ -24,19 +27,26 @@ class ClipPlayer {
     });
     final u = streamUrl(url);
     final key = '$u|$start|$end|$loop';
+    final gen = ++_gen;
     try {
       if (key != _key) {
         _key = key;
-        await p.setUrl(u);
-        await p.setClip(start: Duration(seconds: start), end: Duration(seconds: end));
+        // Langsung dimuat sebagai potongan (sekali muat), bukan seluruh lagu lalu dipotong.
         await p.setLoopMode(loop ? ja.LoopMode.one : ja.LoopMode.off);
+        await p.setAudioSource(
+          ja.ClippingAudioSource(child: ja.AudioSource.uri(Uri.parse(u)), start: Duration(seconds: start), end: Duration(seconds: end)),
+        );
       } else if (p.processingState == ja.ProcessingState.completed) {
         await p.seek(Duration.zero);
       }
+      if (gen != _gen) return;
       // play() baru selesai saat lagu berhenti, jadi tidak ditunggu.
       unawaited(p.play());
+    } on ja.PlayerInterruptedException {
+      // Dibatalkan permintaan lain (ganti lagu, berhenti, pindah halaman): bukan kegagalan.
+      if (gen == _gen) _key = null;
     } catch (e) {
-      _key = null;
+      if (gen == _gen) _key = null;
       rethrow;
     }
   }
@@ -44,8 +54,9 @@ class ClipPlayer {
   Future<void> pause() async => _p?.pause();
 
   Future<void> stop() async {
-    await _p?.stop();
+    _gen++;
     _key = null;
+    await _p?.stop();
   }
 
   void dispose() {

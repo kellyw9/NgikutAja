@@ -107,10 +107,12 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
   }
 
   void _pick(JamendoTrack t) {
-    _player.stop();
+    // Pratinjau lagu yang sama tetap berjalan; pratinjau lagu lain dihentikan.
+    final keep = playingId == t.id;
+    if (!keep) _player.stop();
     setState(() {
       picked = t;
-      playingId = null;
+      if (!keep) playingId = null;
       start = 0;
       length = postMusicLengths.first;
     });
