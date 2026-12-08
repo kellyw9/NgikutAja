@@ -358,51 +358,6 @@ class ErrorBlock extends StatelessWidget {
   );
 }
 
-Widget _bar(double w, [double h = 14]) => Container(
-  width: w,
-  height: h,
-  decoration: BoxDecoration(color: AppColors.sunk, borderRadius: BorderRadius.circular(4)),
-);
-
-/// Skeleton datar seukuran Card Wisata (tanpa shimmer).
-class SkeletonCard extends StatelessWidget {
-  const SkeletonCard({super.key});
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Memuat itinerary',
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          height: 210,
-          decoration: BoxDecoration(color: AppColors.sunk, borderRadius: BorderRadius.circular(AppRadius.card)),
-        ),
-        const SizedBox(height: 10),
-        _bar(280, 18),
-        const SizedBox(height: 8),
-        _bar(200, 18),
-        const SizedBox(height: 8),
-        _bar(220, 12),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Container(
-              width: 24,
-              height: 24,
-              decoration: const BoxDecoration(color: AppColors.sunk, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 8),
-            _bar(120, 12),
-            const Spacer(),
-            _bar(90, 12),
-          ],
-        ),
-      ],
-    ),
-  );
-}
-
 /// Layar status penuh (proses, berhasil, gagal): ikon dalam kotak, judul h1, kalimat, aksi di bawah.
 class StatusView extends StatelessWidget {
   const StatusView({

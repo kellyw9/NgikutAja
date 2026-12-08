@@ -60,7 +60,7 @@ Aplikasi ini menggabungkan perencana perjalanan, media sosial, dan marketplace t
 | Nominatim (OpenStreetMap) | Mencari tempat berdasarkan nama di pemilih titik peta, saat menambah stop | Tanpa kunci |
 | OSRM | Jarak dan waktu tempuh lewat jalan di Travel Mode dan halaman navigasi | Tanpa kunci |
 | Open-Meteo | Prakiraan cuaca per hari di detail trip dan Travel Mode, sampai 16 hari ke depan | Tanpa kunci |
-| Firebase Cloud Messaging | Notifikasi like, komentar, pengikut baru, dan status pembayaran | Lewat backend di `backend/` |
+| Firebase Cloud Messaging | Notifikasi like, komentar, pengikut baru, pesan dari teman, dan status pembayaran | Lewat backend di `backend/` |
 | Cloudinary | Menyimpan foto itinerary, stop, check-in, dan journal | Lewat backend di `backend/` |
 | Midtrans (sandbox) | Pembayaran tiket masuk | Lewat backend di `backend/` |
 
