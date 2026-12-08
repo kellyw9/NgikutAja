@@ -77,6 +77,12 @@ void main() {
       expect(asked.last.queryParameters.containsKey('search'), isFalse);
     });
 
+    test('kode HTML di nama dari Jamendo dikembalikan ke teks biasa', () {
+      expect(unescapeHtml('Bessonn&amp;sa'), 'Bessonn&sa');
+      expect(unescapeHtml('Rock &#039;n&#039; Roll &quot;Live&quot;'), "Rock 'n' Roll \"Live\"");
+      expect(unescapeHtml('Tanpa kode'), 'Tanpa kode');
+    });
+
     test('tanpa client id dan saat Jamendo menolak, pesannya jelas', () async {
       await expectLater(searchJamendo('toba', clientId: ''), throwsA(isA<MusicProblem>().having((e) => e.notConfigured, 'belum diatur', isTrue)));
       final refused = MockClient(
@@ -169,6 +175,16 @@ void main() {
       await tester.pump();
       expect(d.music, isNull);
       expect(find.text('Tambah musik'), findsOneWidget);
+    });
+
+    testWidgets('form baru yang sudah diberi musik menawarkan simpan draft saat ditutup', (tester) async {
+      final s = demo();
+      await pump(tester, s, const CreateItineraryPage());
+      final state = tester.state(find.byType(CreateItineraryPage));
+      (state as dynamic).d.music = music;
+      await tester.tap(find.bySemanticsLabel('Kembali'));
+      await tester.pumpAndSettle();
+      expect(find.text('Simpan sebagai draft?'), findsOneWidget);
     });
 
     testWidgets('postingan menampilkan baris lagu; ketuk untuk kredit Jamendo dan mematikan musik', (tester) async {
