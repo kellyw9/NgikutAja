@@ -5,7 +5,7 @@ Backend kecil di Vercel (gratis, tanpa kartu kredit) untuk tiga hal yang butuh k
 | Endpoint | Fungsi |
 |---|---|
 | `/api/snap`, `/api/notify` | Pembayaran tiket lewat Midtrans Snap (lihat di bawah) |
-| `/api/push` | Notifikasi push FCM untuk like, komentar, dan pengikut baru |
+| `/api/push` | Notifikasi push FCM untuk like, komentar, pengikut baru, dan pesan dari teman |
 | `/api/upload-sign` | Tanda tangan unggah foto ke Cloudinary |
 
 Kunci-kunci ini hanya disimpan di environment variables Vercel. Jangan ditaruh di aplikasi atau di repo.
@@ -123,9 +123,10 @@ Kalau status tidak berubah, lihat log di dashboard Vercel (project > Logs) untuk
 
 ## Notifikasi push (FCM)
 
-1. Setelah login, aplikasi meminta izin notifikasi (Android 13 ke atas), lalu menyimpan token HP di `users/{uid}.fcmTokens` dan pilihan notifikasi di `users/{uid}.pushPrefs` (dari Pengaturan: "Interaksi sosial" bawaan mati, "Status transaksi" bawaan nyala).
+1. Setelah login, aplikasi meminta izin notifikasi (Android 13 ke atas), lalu menyimpan token HP di `users/{uid}.fcmTokens` dan pilihan notifikasi di `users/{uid}.pushPrefs` (dari Pengaturan: "Interaksi sosial" bawaan mati, "Pesan dari teman" dan "Status transaksi" bawaan nyala).
 2. Saat pengguna me-like, berkomentar, atau mengikuti, aplikasi memanggil `POST /api/push`. Backend memeriksa kejadiannya benar ada di Firestore dan dibuat oleh pengguna itu, lalu mengirim push ke penerimanya kalau pilihan notifikasinya mengizinkan. Kejadian yang sama dalam 10 menit hanya dikabarkan sekali.
-3. Saat Midtrans melaporkan pembayaran berhasil atau gagal, `/api/notify` mengirim push ke pembeli.
+3. Setiap pesan chat juga dikabarkan lewat `/api/push`, setelah backend memastikan kedua akun berteman dan pesan itu memang dikirim pengirimnya. Judul notifikasi berisi nama pengirim dan isinya potongan pesan. Pesan beruntun dari satu teman menggantikan notifikasi sebelumnya, dan tidak muncul kalau chat dengan teman itu sedang dibuka.
+4. Saat Midtrans melaporkan pembayaran berhasil atau gagal, `/api/notify` mengirim push ke pembeli.
 
 Token HP yang sudah tidak berlaku dihapus otomatis. Saat keluar akun, token HP itu dilepas dari akun.
 

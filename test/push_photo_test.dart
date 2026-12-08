@@ -10,6 +10,7 @@ import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/data/services.dart';
 import 'package:ngikutaja/features/service/data_service.dart';
+import 'package:ngikutaja/features/service/friend_service.dart';
 import 'package:ngikutaja/features/service/photo_upload.dart';
 import 'package:ngikutaja/features/service/push_service.dart';
 
@@ -148,7 +149,7 @@ void main() {
       await push.savePrefs(s);
       final u = (await db.collection('users').doc('budi').get()).data()!;
       expect(u['fcmTokens'], ['hp-1'], reason: 'token yang sama tidak dobel');
-      expect(u['pushPrefs'], {'social': true, 'payments': true});
+      expect(u['pushPrefs'], {'social': true, 'chat': true, 'payments': true}, reason: 'pesan dari teman bawaan nyala');
     });
 
     test('follow tersimpan dulu, baru event push dikirim', () async {
@@ -165,6 +166,30 @@ void main() {
       s.onFollowChanged!(target, false);
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(events.length, 1, reason: 'berhenti mengikuti tidak dikabarkan');
+    });
+
+    test('pesan chat tersimpan dulu, baru event push dikirim', () async {
+      final db = FakeFirebaseFirestore();
+      await db.collection('friendships').doc('ani_budi').set({'members': ['ani', 'budi']});
+      final s = newState();
+      final ani = Person('Ani', '@ani', s.me.tint, 'ani');
+      s.friends = [ani];
+      final events = <Map<String, dynamic>>[];
+      s.onPushEvent = events.add;
+      FriendService('budi', db: db).connect(s);
+      final m = s.sendMessage(ani, 'Jadi besok?')!;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final saved = await db.collection('chats').doc('ani_budi').collection('messages').doc(m.id).get();
+      expect(saved.data()?['text'], 'Jadi besok?');
+      expect(events.single, {'kind': 'chat', 'friendId': 'ani', 'messageId': m.id});
+    });
+
+    test('pesan dari teman yang chatnya sedang dibuka tidak ditampilkan lagi sebagai notifikasi', () {
+      final chat = {'kind': 'chat', 'fromUid': 'ani'};
+      expect(PushService.hideWhileOpen(chat, 'ani'), isTrue);
+      expect(PushService.hideWhileOpen(chat, 'budi'), isFalse, reason: 'chat lain yang terbuka');
+      expect(PushService.hideWhileOpen(chat, null), isFalse);
+      expect(PushService.hideWhileOpen({'kind': 'like'}, 'ani'), isFalse);
     });
   });
 }

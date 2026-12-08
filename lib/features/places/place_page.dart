@@ -17,25 +17,14 @@ void openPlace(BuildContext context, Place p, {Trip? trip, int? day}) => Navigat
 /// "Buka 08.00 sampai 17.00" atau "Buka setiap saat".
 String hoursText(Place p) => p.hours == null ? 'Buka setiap saat' : 'Buka ${p.hours!.$1} sampai ${p.hours!.$2}';
 
-/// Tautan kecil di bawah stop: ke halaman tempat di katalog. Kosong kalau stop tidak ada di katalog.
-class PlaceLink extends StatelessWidget {
-  const PlaceLink(this.stop, {super.key, this.trip, this.day});
-  final Stop stop;
-  final Trip? trip;
-  final int? day;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = placeForStop(stop);
-    if (p == null) return const SizedBox.shrink();
-    return TextLink(
-      p.offers.isEmpty ? 'Info tempat' : 'Tiket masuk',
-      icon: 'chevron_right',
-      style: AppText.smallStrong,
-      onTap: () => openPlace(context, p, trip: trip, day: day),
-    );
-  }
+/// Ketukan pada stop di jadwal: buka halaman tempat kalau stop itu ada di katalog, null kalau tidak.
+VoidCallback? placeTap(BuildContext context, Stop stop, {Trip? trip, int? day}) {
+  final p = placeForStop(stop);
+  return p == null ? null : () => openPlace(context, p, trip: trip, day: day);
 }
+
+/// Stop ini tempat yang menjual tiket masuk di NgikutAja.
+bool sellsTickets(Stop stop) => placeForStop(stop)?.offers.isNotEmpty ?? false;
 
 /// Detail tempat wisata: info, jam buka, tiket yang bisa dibeli, dan hal lain di tempat itu
 /// (sewa, pemandu, souvenir) sebagai keterangan saja.

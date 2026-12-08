@@ -170,3 +170,54 @@ test('notify: push gagal tidak membuat notifikasi Midtrans dibalas error', async
   assert.equal(res.code, 200);
   assert.equal(store['purchases/budi_1'].status, 'gagal');
 });
+
+const chatStore = () => ({
+  ...baseStore(),
+  'friendships/ani_budi': { members: ['ani', 'budi'] },
+  'chats/ani_budi/messages/m1': { from: 'ani', text: 'Besok jadi ke Istana Maimun?' },
+  'chats/ani_budi/messages/m2': { from: 'ani', text: 'y'.repeat(150) },
+  'chats/ani_budi/messages/m3': { from: 'budi', text: 'Jadi' },
+});
+
+test('chat: push ke teman dengan nama pengirim sebagai judul, isi pesan, dan tag per pengirim', async () => {
+  const f = fakeAdmin(chatStore());
+  const handler = createPushHandler({ firebase: f.firebase });
+  const res = await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm1' });
+  assert.equal(res.code, 200);
+  assert.equal(res.body.sent, 2);
+  assert.equal(f.sent[0].notification.title, 'Ani Lubis');
+  assert.equal(f.sent[0].notification.body, 'Besok jadi ke Istana Maimun?');
+  assert.equal(f.sent[0].android.notification.tag, 'chat_ani');
+  assert.equal(f.sent[0].data.kind, 'chat');
+  assert.equal(f.sent[0].data.fromUid, 'ani');
+
+  await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm2' });
+  assert.equal(f.sent.length, 2, 'pesan berikutnya tetap dikabarkan, tanpa jeda 10 menit');
+  assert.equal(f.sent[1].notification.body.length, 100, 'pesan panjang dipotong');
+
+  const again = await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm2' });
+  assert.equal(again.body.reason, 'sudah dikabarkan');
+  assert.equal(f.sent.length, 2, 'pesan yang sama tidak dikabarkan dua kali');
+});
+
+test('chat: bukan teman, pesan tidak ada, atau pesan milik orang lain ditolak', async () => {
+  const store = chatStore();
+  const handler = createPushHandler({ firebase: fakeAdmin(store).firebase });
+  assert.equal((await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm9' })).code, 404);
+  assert.equal((await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm3' })).code, 404, 'pesan dari Budi, bukan Ani');
+  delete store['friendships/ani_budi'];
+  assert.equal((await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm1' })).code, 404);
+  assert.equal((await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi' })).code, 400);
+});
+
+test('chat: bawaan nyala walau interaksi sosial mati, bisa dimatikan dengan pilihan "Pesan dari teman"', async () => {
+  assert.equal(allowed({ social: false }, 'chat'), true);
+  assert.equal(allowed({}, 'chat'), true);
+  assert.equal(allowed({ chat: false }, 'chat'), false);
+  const store = chatStore();
+  store['users/budi'].pushPrefs = { social: false, payments: true, chat: false };
+  const f = fakeAdmin(store);
+  const res = await call(createPushHandler({ firebase: f.firebase }), 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm1' });
+  assert.equal(res.body.sent, 0);
+  assert.equal(f.sent.length, 0);
+});

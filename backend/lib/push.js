@@ -9,15 +9,18 @@ const DEAD_TOKEN = new Set([
 ]);
 
 /**
- * kind 'payment' mengikuti pilihan "Status transaksi" (bawaan nyala);
- * jenis lain mengikuti "Interaksi sosial" (bawaan mati, sama dengan aplikasi).
+ * kind 'payment' mengikuti pilihan "Status transaksi" dan 'chat' mengikuti "Pesan dari teman"
+ * (keduanya bawaan nyala); jenis lain mengikuti "Interaksi sosial" (bawaan mati, sama dengan aplikasi).
  */
 function allowed(prefs, kind) {
   const p = prefs || {};
-  return kind === 'payment' ? p.payments !== false : p.social === true;
+  if (kind === 'payment') return p.payments !== false;
+  if (kind === 'chat') return p.chat !== false;
+  return p.social === true;
 }
 
-async function pushToUser(admin, uid, { kind, title, body, data = {} }) {
+/** `tag`: notifikasi baru dengan tag yang sama menggantikan yang lama (misalnya pesan beruntun dari satu teman). */
+async function pushToUser(admin, uid, { kind, title, body, data = {}, tag }) {
   const ref = admin.firestore().collection('users').doc(uid);
   const doc = await ref.get();
   if (!doc.exists) return { sent: 0, reason: 'akun tidak ditemukan' };
@@ -32,7 +35,7 @@ async function pushToUser(admin, uid, { kind, title, body, data = {} }) {
     tokens,
     notification: { title, body },
     data: strData,
-    android: { priority: 'high', notification: { channelId: 'account_activity' } },
+    android: { priority: 'high', notification: { channelId: 'account_activity', ...(tag ? { tag } : {}) } },
   });
   const dead = tokens.filter((_, i) => {
     const e = res.responses[i] && res.responses[i].error;

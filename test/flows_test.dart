@@ -16,7 +16,7 @@ import 'package:ngikutaja/features/trips/trip_detail_page.dart';
 import 'package:ngikutaja/widgets/layout.dart' show HeroScrim;
 import 'package:ngikutaja/core/format.dart';
 import 'package:ngikutaja/widgets/basics.dart';
-import 'package:ngikutaja/widgets/inputs.dart' show NgField;
+import 'package:ngikutaja/widgets/inputs.dart' show NgChip, NgField;
 
 AppState newState({bool loggedIn = true}) => AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwork: false)
   ..onboarded = true
@@ -202,11 +202,18 @@ void main() {
     expect(s.wishlist.length, 3);
   });
 
-  testWidgets('Tamu: tombol wishlist membuka sheet login', (tester) async {
+  testWidgets('Tamu: tombol wishlist di hasil Cari membuka sheet login', (tester) async {
     await phone(tester);
     final s = newState(loggedIn: false);
+    // Tab aktif disimpan global: kembalikan ke Explore supaya tes berikutnya tidak mulai di Cari.
+    addTearDown(() => shellTab.value = tabExplore);
     await tester.pumpWidget(host(s, const HomeShell()));
     await tester.pump(const Duration(seconds: 1));
+    // Grid feed Explore tidak punya tombol simpan; tombolnya ada di hasil Cari dan di detail.
+    await tester.tap(find.text('Cari').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NgChip, 'Medan'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Simpan ke Wishlist').first);
     await tester.pumpAndSettle();
     expect(find.text('Masuk dulu ke akunmu'), findsOneWidget);

@@ -97,6 +97,17 @@ class _TripDetailPageState extends State<TripDetailPage> {
                 ],
               ),
             ),
+          if (placeTap(context, st, trip: t, day: day) case final open?)
+            NgButton(
+              sellsTickets(st) ? 'Tiket masuk' : 'Info tempat',
+              kind: BtnKind.secondary,
+              icon: sellsTickets(st) ? 'local_activity' : 'info',
+              expand: true,
+              onPressed: () {
+                Navigator.pop(ctx);
+                open();
+              },
+            ),
           Row(
             children: [
               Expanded(
@@ -203,93 +214,77 @@ class _TripDetailPageState extends State<TripDetailPage> {
                       ],
                     ),
                   ),
+                // Satu tombol utama sesuai keadaan trip; Customize dan Anggota sebagai tombol ikon di sampingnya.
                 Row(
                   children: [
                     Expanded(
-                      child: NgButton(
-                        'Customize',
-                        icon: 'edit',
-                        expand: true,
-                        onPressed: status == TripStatus.selesai ? null : () => push(context, CustomizePage(trip: t, initialDay: day)),
-                      ),
+                      child: status == TripStatus.berjalan
+                          ? NgButton('Buka Travel Mode', icon: 'near_me', expand: true, onPressed: () => push(context, TravelModePage(trip: t), fullscreen: true))
+                          : NgButton(
+                              'Customize',
+                              icon: 'edit',
+                              expand: true,
+                              onPressed: status == TripStatus.selesai ? null : () => push(context, CustomizePage(trip: t, initialDay: day)),
+                            ),
                     ),
+                    if (status == TripStatus.berjalan) ...[
+                      const SizedBox(width: 8),
+                      IconBtn('edit', label: 'Customize', bg: AppColors.sunk, size: 48, onTap: () => push(context, CustomizePage(trip: t, initialDay: day))),
+                    ],
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: NgButton(
-                        'Anggota',
-                        kind: BtnKind.secondary,
-                        icon: 'group',
-                        expand: true,
-                        onPressed: () => push(context, MembersPage(trip: t)),
-                      ),
-                    ),
+                    IconBtn('group', label: 'Anggota', bg: AppColors.sunk, size: 48, onTap: () => push(context, MembersPage(trip: t))),
                   ],
                 ),
-                if (status == TripStatus.berjalan)
-                  NgButton(
-                    'Buka Travel Mode',
-                    kind: BtnKind.secondary,
-                    icon: 'near_me',
-                    expand: true,
-                    onPressed: () => push(context, TravelModePage(trip: t), fullscreen: true),
-                  )
-                else if (status == TripStatus.diadopsi && t.start != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(AppRadius.card),
-                      border: Border.all(color: AppColors.line),
-                    ),
-                    child: Row(
-                      children: [
-                        const AppIcon('near_me', size: 18, color: AppColors.muted),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text('Travel Mode aktif mulai ${dateLong(t.start!)}.', style: AppText.small.muted)),
-                      ],
-                    ),
+                if (status == TripStatus.diadopsi && t.start != null)
+                  Row(
+                    children: [
+                      const AppIcon('near_me', size: 16, color: AppColors.muted),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text('Travel Mode aktif mulai ${dateLong(t.start!)}.', style: AppText.small.muted)),
+                    ],
                   ),
                 // Cuaca hanya untuk trip yang belum lewat; tes otomatis tidak memanggil internet.
                 if (app.liveApis && (status == TripStatus.diadopsi || status == TripStatus.berjalan)) TripWeather(trip: t),
-                const NgDivider(),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Fitur perjalanan', style: AppText.h2),
-                    const SizedBox(height: 2),
-                    for (final (i, (icon, title, key)) in const [
-                      ('call_split', 'Split budget', 'split'),
-                      ('backpack', 'Packing list', 'pack'),
-                      ('lightbulb', 'Local tips', 'tips'),
-                      ('menu_book', 'Trip journal', 'journal'),
-                      ('photo_library', 'Photo memory', 'photo'),
-                      ('flag', 'Trip recap', 'recap'),
-                    ].indexed) ...[
-                      if (i > 0) const NgDivider(inset: 36),
-                      ListRow(
-                        icon: icon,
-                        title: title,
-                        sub: toolSub(key),
-                        padH: 0,
-                        onTap: () => switch (key) {
-                          'split' => push(context, SplitBudgetPage(trip: t)),
-                          'pack' => push(context, PackingPage(trip: t)),
-                          'tips' => push(context, TipsPage(trip: t)),
-                          'journal' => push(context, JournalPage(trip: t)),
-                          'photo' => push(context, PhotoMemoryPage(trip: t)),
-                          _ =>
-                            status == TripStatus.selesai
-                                ? push(context, RecapPage(trip: t))
-                                : Future.sync(() => showNgSnack(context, 'Trip recap tersedia setelah trip selesai.')),
-                        },
-                      ),
-                    ],
-                  ],
-                ),
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
+          // Fitur perjalanan sebagai deretan ikon yang bisa digeser, menggantikan enam baris daftar.
+          SizedBox(
+            height: 104,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              children: [
+                for (final (icon, title, key) in const [
+                  ('call_split', 'Split budget', 'split'),
+                  ('backpack', 'Packing list', 'pack'),
+                  ('lightbulb', 'Local tips', 'tips'),
+                  ('menu_book', 'Trip journal', 'journal'),
+                  ('photo_library', 'Photo memory', 'photo'),
+                  ('flag', 'Trip recap', 'recap'),
+                ])
+                  _ToolButton(
+                    icon: icon,
+                    title: title,
+                    detail: toolSub(key),
+                    dimmed: key == 'recap' && status != TripStatus.selesai,
+                    onTap: () => switch (key) {
+                      'split' => push(context, SplitBudgetPage(trip: t)),
+                      'pack' => push(context, PackingPage(trip: t)),
+                      'tips' => push(context, TipsPage(trip: t)),
+                      'journal' => push(context, JournalPage(trip: t)),
+                      'photo' => push(context, PhotoMemoryPage(trip: t)),
+                      _ =>
+                        status == TripStatus.selesai
+                            ? push(context, RecapPage(trip: t))
+                            : Future.sync(() => showNgSnack(context, 'Trip recap tersedia setelah trip selesai.')),
+                    },
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           const SectionHead('Jadwal harian'),
           const SizedBox(height: 8),
           DayStrip(
@@ -315,13 +310,8 @@ class _TripDetailPageState extends State<TripDetailPage> {
                           note: false,
                           state: t.isChecked(day, i) ? MarkerState.done : (i == next ? MarkerState.next : MarkerState.todo),
                           onTap: () => _stopSheet(t, day, i),
-                          extra: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              for (final w in warns[i] ?? const <String>[]) WarningNote(w),
-                              PlaceLink(stops[i], trip: t, day: day),
-                            ],
-                          ),
+                          ticket: sellsTickets(stops[i]),
+                          extra: warns[i] == null ? null : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final w in warns[i]!) WarningNote(w)]),
                         ),
                     ],
                   ),
@@ -330,4 +320,49 @@ class _TripDetailPageState extends State<TripDetailPage> {
       ),
     );
   }
+}
+
+/// Pintasan fitur perjalanan: lingkaran ikon dengan nama di bawahnya. Keterangan (misalnya
+/// "3 foto") dibacakan pembaca layar dan muncul saat ditekan lama.
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({required this.icon, required this.title, required this.detail, required this.onTap, this.dimmed = false});
+  final String icon;
+  final String title;
+  final String detail;
+  final VoidCallback onTap;
+  final bool dimmed;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: detail,
+    excludeFromSemantics: true,
+    child: Tap(
+      onTap: onTap,
+      radius: 8,
+      label: '$title, $detail',
+      child: SizedBox(
+        width: 80,
+        child: Column(
+          children: [
+            const SizedBox(height: 4),
+            Container(
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(color: AppColors.surface, shape: BoxShape.circle),
+              child: AppIcon(icon, color: dimmed ? AppColors.control : AppColors.ink),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              title,
+              style: AppText.small.c(dimmed ? AppColors.muted : AppColors.ink),
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

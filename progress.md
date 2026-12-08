@@ -105,7 +105,24 @@ Uji dua akun (8 Desember): HP Samsung dengan akun `@privatevitt` ("Interaksi sos
 - Permintaan teman dari emulator lewat username: di Samsung langsung muncul "1 permintaan baru", diterima, lalu kedua akun saling ada di daftar Teman.
 - Chat dua arah: pesan dari Samsung muncul di emulator dan balasannya muncul di Samsung tanpa perlu dimuat ulang.
 
-Belum diuji: cari teman dari kontak HP (butuh nomor HP salah satu akun tersimpan di kontak HP lainnya). Chat memang tidak mengirim notifikasi push; push hanya untuk like, komentar, pengikut baru, dan pembayaran.
+Belum diuji: cari teman dari kontak HP (butuh nomor HP salah satu akun tersimpan di kontak HP lainnya).
+
+**Push untuk chat (ditambahkan setelah uji ini).** Setiap pesan ke teman dikabarkan lewat `/api/push` (jenis `chat`): backend memastikan kedua akun berteman dan pesannya memang dikirim pengirim, lalu mengirim notifikasi berjudul nama pengirim dengan potongan pesannya. Pesan beruntun dari satu teman menggantikan notifikasi sebelumnya, dan tidak muncul kalau chat dengan teman itu sedang dibuka. Pilihan baru di Pengaturan: "Pesan dari teman" (bawaan nyala). Kode dan tes selesai (backend 27 tes); perlu `npx vercel --prod` sebelum bisa dicoba di HP.
+
+### Tampilan baru gaya feed (8 Desember)
+
+Masukan: tampilan terasa numpuk. Pola tata letak diambil dari rekaman TikTok dan Instagram (pencarian, feed, kotak masuk, profil), warna dan huruf NgikutAja tetap.
+
+| Layar | Perubahan |
+|---|---|
+| Explore | Tab teks bergaris bawah. Kota populer jadi deretan lingkaran (plus "Semua kota"). Feed jadi grid dua kolom foto tegak: kota dan jumlah suka di atas foto, judul dan creator di bawahnya. Kotak "Tempat wisata" pindah ke Cari. |
+| Detail itinerary | Ketuk dua kali foto untuk suka (hati besar muncul lalu memudar; tidak pernah membatalkan suka). Baris ikon suka, komentar, bagikan, simpan di bawah foto. Rating, tagar, dan ringkasan (hari, tempat, biaya, adopsi) masing-masing satu baris. Satu pemilih hari untuk peta dan jadwal. Baris tautan "Info tempat/Tiket masuk" dihapus: stop diketuk langsung, dan stop yang menjual tiket bertulisan "Tiket Rp...". |
+| Detail trip | Satu tombol utama (Buka Travel Mode saat berjalan, Customize sebelum itu), Customize dan Anggota sebagai tombol ikon. Fitur perjalanan jadi deretan ikon bulat yang bisa digeser, keterangannya dibacakan pembaca layar. Akses halaman tempat pindah ke lembar stop. |
+| Profil | Menu (Teman, Creator dashboard, Pesanan, Pengaturan) di ikon menu kanan atas. Tombol Edit profil dan Teman bersebelahan. Grid tiga kolom dengan tab Itinerary saya dan Disimpan. Profil creator lain memakai grid yang sama. |
+| Pesan | Kotak masuk dengan tab Pesan dan Permintaan. Setiap baris: pesan terakhir (dari ringkasan di dokumen pertemanan, tanpa membuka chat), waktu, dan titik teal kalau belum dibaca. Ikon chat di Explore diberi titik kalau ada pesan belum dibaca atau permintaan teman. |
+| Detail kecil | Angka ringkas (1,2 rb), getar halus saat menyukai, hati membesar sebentar saat disukai, kotak hari tanpa bingkai, tab yang sama di Cari, Trip Saya, dan ulasan. Semua animasi mati kalau "kurangi animasi" aktif. |
+
+Diuji di emulator (Explore, detail itinerary, ketuk dua kali, detail trip, profil, menu, kotak masuk). Tes otomatis 301 lolos, termasuk tes baru di `test/social_ui_test.dart`.
 
 ### Uji di HP Samsung dengan akun (8 Desember)
 

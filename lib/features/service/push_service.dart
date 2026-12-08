@@ -15,8 +15,8 @@ import 'payment_api.dart' show paymentApi;
 ///
 /// HP ini menyimpan tokennya di `users/{uid}.fcmTokens`, beserta pilihan notifikasi di
 /// `users/{uid}.pushPrefs` (dari Pengaturan). Yang mengirim push adalah backend `backend/`:
-/// `/api/push` untuk like, komentar, dan pengikut baru (dicek dulu bahwa kejadiannya ada di
-/// Firestore), dan `/api/notify` untuk pembayaran Midtrans yang berhasil.
+/// `/api/push` untuk like, komentar, pengikut baru, dan pesan dari teman (dicek dulu bahwa
+/// kejadiannya ada di Firestore), dan `/api/notify` untuk pembayaran Midtrans yang berhasil.
 /// Tanpa backend (PAYMENT_API kosong) tidak ada pengirim, jadi HP tidak didaftarkan.
 class PushService {
   PushService(
@@ -42,11 +42,14 @@ class PushService {
   static final _local = FlutterLocalNotificationsPlugin();
   static bool _localReady = false;
 
+  /// Teman yang chatnya sedang terbuka (dari AppState), supaya pesannya tidak muncul lagi sebagai notifikasi.
+  static String? Function()? _openChat;
+
   /// Sama dengan channelId yang dikirim backend (backend/lib/push.js).
   static const _channel = AndroidNotificationChannel(
     'account_activity',
     'Aktivitas akun',
-    description: 'Like, komentar, pengikut baru, dan status pembayaran',
+    description: 'Like, komentar, pengikut baru, pesan dari teman, dan status pembayaran',
     importance: Importance.high,
   );
 
@@ -55,10 +58,11 @@ class PushService {
   /// Sambungkan hook AppState lalu daftarkan HP ini. Kegagalan FCM tidak mengganggu aplikasi.
   void connect(AppState app) {
     app.onSettingChanged = (key, _) {
-      if (key == 'social' || key == 'payments') savePrefs(app).catchError((Object e) => debugPrint('Gagal menyimpan pilihan notifikasi: $e'));
+      if (key == 'social' || key == 'chat' || key == 'payments') savePrefs(app).catchError((Object e) => debugPrint('Gagal menyimpan pilihan notifikasi: $e'));
     };
     app.onPushEvent = (event) => sendEvent(event);
     app.onSigningOut = removeToken;
+    _openChat = () => app.openChatWith;
     if (api.isEmpty || kIsWeb) return;
     unawaited(_register(app));
   }
@@ -112,12 +116,16 @@ class PushService {
 
   /// Pilihan di Pengaturan, dibaca backend sebelum mengirim push.
   Future<void> savePrefs(AppState app) => _user.set({
-    'pushPrefs': {'social': app.settings['social'] ?? false, 'payments': app.settings['payments'] ?? true},
+    'pushPrefs': {
+      'social': app.settings['social'] ?? false,
+      'chat': app.settings['chat'] ?? true,
+      'payments': app.settings['payments'] ?? true,
+    },
   }, fs.SetOptions(merge: true));
 
   /// Beri tahu backend ada kejadian yang perlu dikabarkan ke orang lain. Gagal = tidak ada push, bukan error.
   /// Contoh: `{'kind': 'like', 'itineraryId': '...'}`, `{'kind': 'comment', 'commentId': '...'}`,
-  /// `{'kind': 'follow', 'targetUid': '...'}`.
+  /// `{'kind': 'follow', 'targetUid': '...'}`, `{'kind': 'chat', 'friendId': '...', 'messageId': '...'}`.
   Future<void> sendEvent(Map<String, dynamic> event) async {
     if (api.isEmpty) return;
     final c = client ?? http.Client();
@@ -139,23 +147,30 @@ class PushService {
     }
   }
 
+  /// Push yang tidak perlu ditampilkan saat aplikasi terbuka: pesan dari teman yang chatnya sedang dibuka.
+  @visibleForTesting
+  static bool hideWhileOpen(Map<String, dynamic> data, String? openChat) =>
+      data['kind'] == 'chat' && openChat != null && data['fromUid'] == openChat;
+
   static Future<void> _showForeground(RemoteMessage m) async {
     final n = m.notification;
-    if (n == null) return;
+    if (n == null || hideWhileOpen(m.data, _openChat?.call())) return;
+    // Pesan beruntun dari satu teman memakai id yang sama, jadi yang terbaru menggantikan yang lama.
+    final id = m.data['kind'] == 'chat' ? 'chat_${m.data['fromUid']}'.hashCode : m.messageId.hashCode;
     try {
       if (!_localReady) {
         await _local.initialize(settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
         _localReady = true;
       }
       await _local.show(
-        id: m.messageId.hashCode,
+        id: id,
         title: n.title,
         body: n.body,
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
             'account_activity',
             'Aktivitas akun',
-            channelDescription: 'Like, komentar, pengikut baru, dan status pembayaran',
+            channelDescription: 'Like, komentar, pengikut baru, pesan dari teman, dan status pembayaran',
             importance: Importance.high,
             priority: Priority.high,
           ),

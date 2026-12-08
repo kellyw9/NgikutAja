@@ -91,10 +91,8 @@ class _ReviewsPageState extends State<ReviewsPage> {
       appBar: NgAppBar(title: 'Ulasan dan komentar', sub: it.title, rule: true),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 0),
-            child: Segmented(items: const ['Review', 'Komentar'], active: tab, onChanged: (t) => setState(() => tab = t)),
-          ),
+          const SizedBox(height: 4),
+          TabStrip(items: const ['Review', 'Komentar'], active: tab, onChanged: (t) => setState(() => tab = t)),
           Expanded(child: tab == 'Review' ? _reviews(app, it) : _comments(app, it)),
         ],
       ),

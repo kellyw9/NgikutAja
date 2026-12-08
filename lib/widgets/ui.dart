@@ -15,3 +15,4 @@ export 'layout.dart';
 export 'map_view.dart';
 export 'motion.dart';
 export 'pickers.dart';
+export 'social.dart';

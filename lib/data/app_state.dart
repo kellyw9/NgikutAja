@@ -298,6 +298,7 @@ class AppState extends ChangeNotifier {
     requestsIn = [];
     requestsOut.clear();
     chats = {};
+    lastChats.clear();
     phone = null;
     _userReviews.clear();
     _viewed.clear();
@@ -870,9 +871,55 @@ class AppState extends ChangeNotifier {
 
   List<ChatMessage> chatWith(String id) => chats[id] ?? const [];
 
+  /// Teman yang chatnya sedang terbuka di layar. Push pesan dari teman ini tidak ditampilkan lagi.
+  String? openChatWith;
+
+  /// Pesan terakhir per teman dari ringkasan di dokumen pertemanan (server). Dipakai kotak masuk
+  /// sebelum percakapannya dibuka.
+  final Map<String, ChatMessage> lastChats = {};
+
+  /// Kapan chat dengan setiap teman terakhir dibuka di HP ini (untuk tanda belum dibaca).
+  late final Map<String, DateTime> chatReadAt = {
+    for (final e in ((jsonDecode(_prefs?.getString('chatReadAt') ?? '{}') as Map?) ?? const {}).entries)
+      if (e.value is int) '${e.key}': DateTime.fromMillisecondsSinceEpoch(e.value as int),
+  };
+
+  /// Pesan terakhir dengan teman: yang terbaru antara isi percakapan di memori dan ringkasan server.
+  ChatMessage? lastMessageWith(String id) {
+    final local = chats[id]?.lastOrNull;
+    final remote = lastChats[id];
+    if (local == null || remote == null) return local ?? remote;
+    return remote.at.isAfter(local.at) ? remote : local;
+  }
+
+  /// Pesan terakhir dari teman ini belum dibaca: datang setelah chatnya terakhir dibuka.
+  bool isUnread(String id) {
+    final m = lastMessageWith(id);
+    if (m == null || m.from == me.id) return false;
+    final read = chatReadAt[id];
+    return read == null || m.at.isAfter(read);
+  }
+
+  int get unreadChats => friends.where((p) => isUnread(p.id)).length;
+
+  void markChatRead(String id) {
+    chatReadAt[id] = DateTime.now();
+    _prefs?.setString('chatReadAt', jsonEncode({for (final e in chatReadAt.entries) e.key: e.value.millisecondsSinceEpoch}));
+    notifyListeners();
+  }
+
+  /// Ringkasan pesan terakhir dari server.
+  void applyLastChats(String uid, Map<String, ChatMessage> last) {
+    if (uid != _uid) return;
+    lastChats
+      ..clear()
+      ..addAll(last);
+    notifyListeners();
+  }
+
   /// Teman diurutkan dari percakapan terbaru. Teman tanpa pesan di bawah, urut nama.
   List<Person> get friendsByChat {
-    DateTime? last(Person p) => chats[p.id]?.lastOrNull?.at;
+    DateTime? last(Person p) => lastMessageWith(p.id)?.at;
     return [...friends]..sort((a, b) {
       final la = last(a), lb = last(b);
       if (la != null && lb != null) return lb.compareTo(la);
@@ -882,9 +929,11 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  /// Pesan dari server (menggantikan yang ada di memori untuk percakapan itu).
+  /// Pesan dari server (menggantikan yang ada di memori untuk percakapan itu). Kalau chatnya
+  /// sedang terbuka, pesan yang datang langsung dianggap sudah dibaca.
   void applyChat(String friendId, List<ChatMessage> list) {
     chats[friendId] = [...list]..sort((a, b) => a.at.compareTo(b.at));
+    if (openChatWith == friendId) markChatRead(friendId);
     notifyListeners();
   }
 
@@ -1140,6 +1189,7 @@ class AppState extends ChangeNotifier {
     'remindDayBefore': true,
     'invites': true,
     'social': false,
+    'chat': true,
     'payments': true,
     'autoDownload': true,
   };

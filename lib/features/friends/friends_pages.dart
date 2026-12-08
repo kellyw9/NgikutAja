@@ -127,14 +127,12 @@ class _FriendsPageState extends State<FriendsPage> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(kMargin, 4, kMargin, 8),
-            child: Segmented(
-              items: ['Teman', reqLabel],
-              active: tab == 'Teman' ? 'Teman' : reqLabel,
-              onChanged: (v) => setState(() => tab = v == 'Teman' ? 'Teman' : 'Permintaan'),
-            ),
+          TabStrip(
+            items: ['Teman', reqLabel],
+            active: tab == 'Teman' ? 'Teman' : reqLabel,
+            onChanged: (v) => setState(() => tab = v == 'Teman' ? 'Teman' : 'Permintaan'),
           ),
+          const SizedBox(height: 8),
           if (tab == 'Teman') ...[
             if (app.friends.isEmpty)
               EmptyState(
@@ -178,25 +176,15 @@ class _RequestRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.read(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
+    // Satu baris seperti kotak masuk: terima di kanan, tolak sebagai ikon di sebelahnya.
+    return PersonRow(
+      r.from,
+      sub: '${r.from.handle}, ${timeAgo(r.at, DateTime.now())}',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          PersonRow(r.from, sub: '${r.from.handle}, ${timeAgo(r.at, DateTime.now())}'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(kMargin + 52, 0, kMargin, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: NgButton('Terima', size: BtnSize.md, expand: true, onPressed: () => app.answerFriend(r, accept: true)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: NgButton('Tolak', kind: BtnKind.secondary, size: BtnSize.md, expand: true, onPressed: () => app.answerFriend(r, accept: false)),
-                ),
-              ],
-            ),
-          ),
+          NgButton('Terima', size: BtnSize.md, onPressed: () => app.answerFriend(r, accept: true)),
+          IconBtn('close', label: 'Tolak permintaan ${r.from.name}', color: AppColors.muted, onTap: () => app.answerFriend(r, accept: false)),
         ],
       ),
     );
@@ -416,56 +404,122 @@ String chatTime(DateTime t, DateTime now) {
   return '${t.day} ${monthsShort[t.month - 1]}';
 }
 
-/// Daftar percakapan: semua teman, yang terakhir chat paling atas.
-class ChatListPage extends StatelessWidget {
-  const ChatListPage({super.key});
+/// Kotak masuk: percakapan dengan teman (terbaru di atas) dan permintaan pertemanan.
+class ChatListPage extends StatefulWidget {
+  const ChatListPage({super.key, this.requests = false});
+
+  /// Buka langsung di tab Permintaan.
+  final bool requests;
+
+  @override
+  State<ChatListPage> createState() => _ChatListPageState();
+}
+
+class _ChatListPageState extends State<ChatListPage> {
+  late bool requests = widget.requests;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final list = app.friendsByChat;
     final now = DateTime.now();
+    final reqLabel = app.requestsIn.isEmpty ? 'Permintaan' : 'Permintaan (${app.requestsIn.length})';
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
-        title: 'Chat',
-        actions: [IconBtn('group', label: 'Teman', onTap: () => push(context, const FriendsPage()))],
+        title: 'Pesan',
+        actions: [IconBtn('person_add', label: 'Tambah teman', onTap: () => push(context, const AddFriendPage()))],
       ),
-      body: list.isEmpty
-          ? EmptyState(
-              icon: 'chat_bubble',
-              title: 'Belum ada teman untuk diajak chat',
-              text: 'Chat hanya bisa dengan teman. Tambahkan teman lewat username atau kontak HP.',
-              action: NgButton('Tambah teman', kind: BtnKind.secondary, icon: 'person_add', onPressed: () => push(context, const AddFriendPage())),
-            )
-          : ListView(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              children: [
-                if (app.requestsIn.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 8),
-                    child: NgBanner(
-                      kind: BannerKind.info,
-                      icon: 'person_add',
-                      text: '${app.requestsIn.length} permintaan pertemanan menunggu jawaban.',
-                      action: 'Lihat',
-                      onAction: () => push(context, const FriendsPage(requests: true)),
-                    ),
+      body: Column(
+        children: [
+          TabStrip(items: ['Pesan', reqLabel], active: requests ? reqLabel : 'Pesan', onChanged: (v) => setState(() => requests = v != 'Pesan')),
+          Expanded(
+            child: requests
+                ? (app.requestsIn.isEmpty
+                      ? const EmptyState(icon: 'person_add', title: 'Tidak ada permintaan', text: 'Permintaan pertemanan yang masuk muncul di sini.')
+                      : ListView(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          children: [for (final r in app.requestsIn) _RequestRow(r)],
+                        ))
+                : list.isEmpty
+                ? EmptyState(
+                    icon: 'chat_bubble',
+                    title: 'Belum ada teman untuk diajak chat',
+                    text: 'Chat hanya bisa dengan teman. Tambahkan teman lewat username atau kontak HP.',
+                    action: NgButton('Tambah teman', kind: BtnKind.secondary, icon: 'person_add', onPressed: () => push(context, const AddFriendPage())),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    children: [for (final p in list) _InboxRow(p, last: app.lastMessageWith(p.id), unread: app.isUnread(p.id), mine: app.me.id, now: now)],
                   ),
-                for (var i = 0; i < list.length; i++) ...[
-                  if (i > 0) const NgDivider(inset: kMargin + 52),
-                  () {
-                    final last = app.chatWith(list[i].id).lastOrNull;
-                    return PersonRow(
-                      list[i],
-                      sub: last == null ? 'Belum ada pesan' : '${last.from == app.me.id ? 'Kamu: ' : ''}${last.text}',
-                      trailing: last == null ? null : Text(chatTime(last.at, now), style: AppText.small.muted),
-                      onTap: () => openChat(context, list[i]),
-                    );
-                  }(),
-                ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Satu percakapan: avatar, nama dan waktu, potongan pesan terakhir, titik teal kalau belum dibaca.
+class _InboxRow extends StatelessWidget {
+  const _InboxRow(this.p, {required this.last, required this.unread, required this.mine, required this.now});
+  final Person p;
+  final ChatMessage? last;
+  final bool unread;
+  final String mine;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = last;
+    final preview = m == null ? 'Belum ada pesan' : '${m.from == mine ? 'Kamu: ' : ''}${m.text}';
+    return Semantics(
+      button: true,
+      label: '${p.name}${unread ? ', pesan baru' : ''}. $preview${m == null ? '' : ', ${chatTime(m.at, now)}'}',
+      child: InkWell(
+        onTap: () => openChat(context, p),
+        focusColor: AppColors.teal.withValues(alpha: .18),
+        child: ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10),
+            child: Row(
+              children: [
+                Avatar(p.name, size: 52, tint: p.tint),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: Text(p.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                          if (m != null) ...[const SizedBox(width: 8), Text(chatTime(m.at, now), style: AppText.small.c(unread ? AppColors.ink : AppColors.muted))],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              preview,
+                              style: unread ? AppText.smallStrong : AppText.small.muted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (unread) ...[
+                            const SizedBox(width: 8),
+                            Container(width: 10, height: 10, decoration: const BoxDecoration(color: AppColors.teal, shape: BoxShape.circle)),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -483,11 +537,14 @@ class _ChatPageState extends State<ChatPage> {
   final input = TextEditingController();
   final scroll = ScrollController();
   StreamSubscription<List<ChatMessage>>? _sub;
+  late final AppState _app;
 
   @override
   void initState() {
     super.initState();
-    final app = AppScope.read(context);
+    final app = _app = AppScope.read(context);
+    app.openChatWith = widget.friend.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) => app.markChatRead(widget.friend.id));
     final watch = app.onWatchChat;
     if (watch != null) {
       _sub = watch(widget.friend.id).listen((list) => app.applyChat(widget.friend.id, list), onError: (Object _) {});
@@ -496,6 +553,9 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    if (_app.openChatWith == widget.friend.id) _app.openChatWith = null;
+    final app = _app, id = widget.friend.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) => app.markChatRead(id));
     _sub?.cancel();
     input.dispose();
     scroll.dispose();

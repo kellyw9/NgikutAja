@@ -49,19 +49,13 @@ class CreatorProfilePage extends StatelessWidget {
                     ],
                   ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(kMargin, 20, kMargin, 0),
-            child: Column(
-              children: [
-                Align(alignment: Alignment.centerLeft, child: Text('Itinerary', style: AppText.h2)),
-                const SizedBox(height: 14),
-                if (all.isEmpty)
-                  const EmptyState(icon: 'map', title: 'Belum ada itinerary', text: 'Creator ini belum mempublish itinerary.', height: 200)
-                else
-                  Grid2(all, onTap: (it) => openItinerary(context, it), onGuest: () => requireLogin(context)),
-              ],
-            ),
-          ),
+          const SizedBox(height: 16),
+          Container(height: 1, color: AppColors.rule),
+          const SizedBox(height: 2),
+          if (all.isEmpty)
+            const EmptyState(icon: 'map', title: 'Belum ada itinerary', text: 'Creator ini belum mempublish itinerary.', height: 200)
+          else
+            ProfileGrid(all, onTap: (it) => openItinerary(context, it)),
         ],
       ),
     );

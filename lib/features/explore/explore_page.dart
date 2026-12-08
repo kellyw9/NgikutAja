@@ -3,8 +3,6 @@ import 'package:flutter/material.dart';
 import '../../widgets/ui.dart';
 import '../friends/friends_pages.dart';
 import '../notifications/notifications_page.dart';
-import '../../data/places.dart';
-import '../places/place_page.dart';
 import '../search/search_page.dart';
 import '../shell/home_shell.dart';
 import 'itinerary_detail_page.dart';
@@ -59,7 +57,7 @@ class _ExplorePageState extends State<ExplorePage> {
       if (loading) {
         return const Padding(
           padding: EdgeInsets.symmetric(horizontal: kMargin),
-          child: Column(children: [SkeletonCard(), SizedBox(height: 20), NgDivider(), SizedBox(height: 20), SkeletonCard()]),
+          child: Column(children: [TileGridSkeleton(), SizedBox(height: 20), TileGridSkeleton()]),
         );
       }
       if (error != null) {
@@ -93,16 +91,10 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
         );
       }
+      // Grid dua kolom: lebih banyak itinerary terlihat sekaligus, fotonya yang bicara.
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: kMargin),
-        child: Column(
-          children: [
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: NgDivider()),
-              WisataCard(items[i], onTap: () => openItinerary(context, items[i]), onGuest: () => requireLogin(context)),
-            ],
-          ],
-        ),
+        child: TileGrid(items, onTap: (it) => openItinerary(context, it)),
       );
     }
 
@@ -113,8 +105,8 @@ class _ExplorePageState extends State<ExplorePage> {
           actions: [
             Bell(
               icon: 'chat_bubble',
-              label: 'Chat',
-              dot: AppScope.of(context).requestsIn.isNotEmpty,
+              label: 'Pesan',
+              dot: app.requestsIn.isNotEmpty || app.unreadChats > 0,
               onTap: () {
                 if (requireLogin(context)) push(context, const ChatListPage());
               },
@@ -122,10 +114,7 @@ class _ExplorePageState extends State<ExplorePage> {
             Bell(onTap: () => push(context, const NotificationsPage())),
           ],
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: kMargin),
-          child: Segmented(items: const ['Trending', 'Terbaru', 'Following'], active: tab, onChanged: _switch),
-        ),
+        TabStrip(items: const ['Trending', 'Terbaru', 'Following'], active: tab, onChanged: _switch),
         Expanded(
           child: RefreshIndicator(
             color: AppColors.ink,
@@ -134,45 +123,30 @@ class _ExplorePageState extends State<ExplorePage> {
               padding: const EdgeInsets.only(top: 16, bottom: 24),
               children: [
                 if (tab == 'Trending' && !loading) ...[
-                  SectionHead('Kota populer', action: 'Lihat semua', onAction: () => goSearch(context, '')),
-                  const SizedBox(height: 12),
+                  // Kota populer sebagai deretan lingkaran: ringkas, satu baris, langsung ke hasil Cari.
                   SizedBox(
-                    height: 190,
+                    height: 96,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: kMargin),
-                      itemCount: AppState.cities.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 12),
-                      itemBuilder: (_, i) => CityCard(AppState.cities[i]),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      itemCount: AppState.cities.length + 1,
+                      separatorBuilder: (_, _) => const SizedBox(width: 4),
+                      itemBuilder: (_, i) {
+                        if (i == AppState.cities.length) {
+                          return StoryCircle(label: 'Semua kota', icon: 'search', onTap: () => goSearch(context, ''));
+                        }
+                        final c = AppState.cities[i];
+                        final n = app.cityCount(c);
+                        return StoryCircle(
+                          label: c.name,
+                          photo: c.photo,
+                          semantic: '${c.name}, ${n == 0 ? 'belum ada itinerary' : '$n itinerary'}',
+                          onTap: () => goSearch(context, c.name),
+                        );
+                      },
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: kMargin),
-                    child: NgCard(
-                      padding: const EdgeInsets.all(12),
-                      onTap: () => push(context, const PlacesPage()),
-                      child: Row(
-                        children: [
-                          const IconTile('local_activity', size: 44, iconSize: 22, fill: AppColors.tealPale),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Tempat wisata', style: AppText.bodyStrong),
-                                const SizedBox(height: 2),
-                                Text('Jam buka, info, dan tiket masuk di ${placeCatalog.length} tempat', style: AppText.small.muted),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const AppIcon('chevron_right', color: AppColors.muted),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 12),
                 ],
                 feed(),
               ],
@@ -180,34 +154,6 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class CityCard extends StatelessWidget {
-  const CityCard(this.c, {super.key});
-  final CityInfo c;
-
-  @override
-  Widget build(BuildContext context) {
-    final n = AppScope.of(context).cityCount(c);
-    return SizedBox(
-      width: 124,
-      child: Tap(
-        onTap: () => goSearch(context, c.name),
-        radius: AppRadius.card,
-        label: '${c.name}, $n itinerary',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Photo(c.photo, width: 124, height: 140, radius: AppRadius.card),
-            const SizedBox(height: 6),
-            Text(c.name, style: AppText.bodyStrong),
-            const SizedBox(height: 2),
-            Text(n == 0 ? 'Belum ada itinerary' : '$n itinerary', style: AppText.small.muted),
-          ],
-        ),
-      ),
     );
   }
 }

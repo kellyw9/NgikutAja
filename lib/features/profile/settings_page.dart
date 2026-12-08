@@ -129,6 +129,7 @@ class SettingsPage extends StatelessWidget {
                 sw('remindDayBefore', 'Pengingat H-1 perjalanan', 'Pukul 19.00 malam sebelum berangkat'),
                 sw('invites', 'Undangan trip bersama'),
                 sw('social', 'Interaksi sosial (like, komentar, pengikut baru)'),
+                sw('chat', 'Pesan dari teman'),
                 sw('payments', 'Status transaksi dan pembelian'),
               ]),
               group('Penyimpanan offline', [

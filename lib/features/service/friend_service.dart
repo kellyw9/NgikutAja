@@ -53,7 +53,8 @@ class FriendService {
     app.onFriendRequestCanceled = (to) => _run(_request(uid, to.id).delete());
     app.onFriendAnswered = (r, accept) => _run(answer(app.me, r, accept: accept));
     app.onUnfriend = (p) => _run(_friendships.doc(pairId(uid, p.id)).delete());
-    app.onMessageSent = (to, m) => _run(sendMessage(to.id, m));
+    // Pesan tersimpan dulu, baru backend diminta mengabari teman (backend memeriksa pesannya ada).
+    app.onMessageSent = (to, m) => _run(sendMessage(to.id, m).then((_) => app.onPushEvent?.call({'kind': 'chat', 'friendId': to.id, 'messageId': m.id})));
     app.onWatchChat = messages;
     app.onSearchPeople = search;
     app.onMatchContacts = matchContacts;
@@ -101,14 +102,22 @@ class FriendService {
       ..add(
         _friendships.where('members', arrayContains: uid).snapshots().listen((snap) {
           final list = <Person>[];
+          final last = <String, ChatMessage>{};
           for (final d in snap.docs) {
             final members = List<String>.from(d.data()['members'] as List? ?? const []);
             final other = members.firstWhere((m) => m != uid, orElse: () => '');
             if (other.isEmpty) continue;
             final people = d.data()['people'] as Map<String, dynamic>? ?? const {};
             list.add(_person(other, people[other] as Map<String, dynamic>?));
+            // Ringkasan pesan terakhir untuk kotak masuk, tanpa membuka percakapannya.
+            final text = d.data()['lastText'] as String?;
+            final at = (d.data()['lastAt'] as fs.Timestamp?)?.toDate();
+            if (text != null && at != null) {
+              last[other] = ChatMessage(id: 'last_$other', from: d.data()['lastFrom'] as String? ?? '', text: text, at: at);
+            }
           }
           app.applyFriends(uid, friends: list..sort((a, b) => a.name.compareTo(b.name)));
+          app.applyLastChats(uid, last);
         }, onError: (Object e) => debugPrint('Gagal memuat teman: $e')),
       );
     _db.collection('users').doc(uid).get().then((d) => app.applyPhone(uid, d.data()?['phone'] as String?), onError: (Object e) => debugPrint('Gagal memuat nomor HP: $e'));
