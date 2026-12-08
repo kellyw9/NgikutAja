@@ -172,7 +172,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 0),
-              child: MapView(height: 180, pins: spreadPins(dayStops.length)),
+              child: StopsMapCard(key: ValueKey('rute-$day'), stops: dayStops, title: 'Rute Hari ${day + 1}'),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(kMargin, 16, kMargin, 24),

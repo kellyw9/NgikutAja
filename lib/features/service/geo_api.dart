@@ -95,3 +95,36 @@ Future<RoadRoute?> roadRoute(double fromLat, double fromLng, double toLat, doubl
     if (client == null) c.close();
   }
 }
+
+final _pathCache = <String, List<(double, double)>?>{};
+
+/// Bentuk jalan yang melewati semua titik berurutan (lat, lng), dari OSRM. Untuk garis rute di peta.
+/// Null kalau OSRM tidak menemukan rute. Paling banyak 25 titik (batas wajar server demo).
+Future<List<(double, double)>?> roadPath(List<(double, double)> points, {http.Client? client}) async {
+  if (points.length < 2 || points.length > 25) return null;
+  final key = points.map((p) => '${p.$1.toStringAsFixed(4)},${p.$2.toStringAsFixed(4)}').join(';');
+  if (_pathCache.containsKey(key)) return _pathCache[key];
+  final c = client ?? http.Client();
+  try {
+    final coords = points.map((p) => '${p.$2},${p.$1}').join(';');
+    final uri = Uri.parse('https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
+    final res = await c.get(uri, headers: {'User-Agent': geoUserAgent}).timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) throw http.ClientException('OSRM ${res.statusCode}', uri);
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final routes = body['routes'];
+    List<(double, double)>? out;
+    if (body['code'] == 'Ok' && routes is List && routes.isNotEmpty) {
+      final line = ((routes.first as Map)['geometry'] as Map?)?['coordinates'];
+      if (line is List) {
+        out = [
+          for (final xy in line)
+            if (xy is List && xy.length >= 2) ((xy[1] as num).toDouble(), (xy[0] as num).toDouble()),
+        ];
+      }
+    }
+    _pathCache[key] = out;
+    return out;
+  } finally {
+    if (client == null) c.close();
+  }
+}

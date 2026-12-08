@@ -8,6 +8,8 @@ import 'package:ngikutaja/features/auth/login_page.dart';
 import 'package:ngikutaja/features/create/create_itinerary_page.dart';
 import 'package:ngikutaja/data/places.dart';
 import 'package:ngikutaja/features/explore/itinerary_detail_page.dart';
+import 'package:ngikutaja/features/explore/post_page.dart';
+import 'package:ngikutaja/features/trips/adopt_page.dart';
 import 'package:ngikutaja/features/places/place_page.dart';
 import 'package:ngikutaja/features/profile/wishlist_page.dart';
 import 'package:ngikutaja/features/shell/home_shell.dart';
@@ -221,7 +223,7 @@ void main() {
     expect(s.wishlist.length, 3); // tidak berubah
   });
 
-  testWidgets('Tamu: membuka detail itinerary langsung diminta masuk', (tester) async {
+  testWidgets('Tamu: postingan bisa dilihat, jadwal dan adopt diminta masuk', (tester) async {
     await phone(tester);
     final s = newState(loggedIn: false);
     await tester.pumpWidget(host(s, const HomeShell()));
@@ -230,18 +232,45 @@ void main() {
     final it = s.homeFeed().isNotEmpty ? s.homeFeed().first : s.trending().first;
     await tester.tap(find.text(it.title).first);
     await tester.pumpAndSettle();
+    expect(find.byType(PostPage), findsOneWidget, reason: 'postingan dibuka dulu, bukan langsung detail');
+    expect(find.text('Masuk dulu ke akunmu'), findsNothing);
+
+    await tester.tap(find.bySemanticsLabel('Adopt itinerary ini, gratis'));
+    await tester.pumpAndSettle();
     expect(find.text('Masuk dulu ke akunmu'), findsOneWidget);
+    expect(find.byType(AdoptPage), findsNothing);
+    Navigator.of(tester.element(find.text('Masuk dulu ke akunmu'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Masuk dulu ke akunmu'), findsNothing);
+
+    await tester.ensureVisible(find.text('Lihat jadwal dan rute'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lihat jadwal dan rute'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Jadwal lengkap, peta rute'), findsOneWidget);
     expect(find.byType(ItineraryDetailPage), findsNothing);
   });
 
-  testWidgets('Sudah masuk: kartu itinerary membuka detail', (tester) async {
+  testWidgets('Sudah masuk: postingan punya tombol adopt dan tautan ke detail', (tester) async {
     await phone(tester);
     final s = newState();
     await tester.pumpWidget(host(s, const HomeShell()));
     await tester.pump(const Duration(seconds: 1));
     final it = s.homeFeed().isNotEmpty ? s.homeFeed().first : s.trending().first;
     await tester.tap(find.text(it.title).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(PostPage), findsOneWidget);
+    expect(find.byType(ItineraryDetailPage), findsNothing);
+
+    await tester.tap(find.bySemanticsLabel('Adopt itinerary ini, gratis'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AdoptPage), findsOneWidget);
+    Navigator.of(tester.element(find.byType(AdoptPage))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Lihat jadwal dan rute'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lihat jadwal dan rute'));
     await tester.pumpAndSettle();
     expect(find.byType(ItineraryDetailPage), findsOneWidget);
     expect(find.text('Masuk dulu ke akunmu'), findsNothing);
