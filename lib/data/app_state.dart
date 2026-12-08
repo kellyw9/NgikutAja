@@ -27,7 +27,9 @@ class CityInfo {
 /// State aplikasi di memori. Belum ada backend: semua data berasal dari [Seed],
 /// lalu berubah sesuai aksi pengguna selama aplikasi berjalan.
 class AppState extends ChangeNotifier {
-    AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo}) : seed = Seed(now ?? DateTime.now()) {
+    AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo, bool? liveApis})
+    : seed = Seed(now ?? DateTime.now()),
+      liveApis = liveApis ?? watchNetwork {
     me = seed.me;
     itineraries = [...seed.itineraries];
     for (final it in itineraries) {
@@ -106,6 +108,10 @@ class AppState extends ChangeNotifier {
 
   final SharedPreferences? _prefs;
   final ItineraryRepository? repo;
+
+  /// Memakai layanan internet pihak ketiga (cari tempat, rute jalan, cuaca). Mati di tes otomatis,
+  /// yang membuat AppState dengan watchNetwork: false, supaya tes tidak bergantung internet.
+  final bool liveApis;
   final Seed seed;
   StreamSubscription<bool>? _netSub;
   Timer? _poll;
@@ -1138,9 +1144,101 @@ class AppState extends ChangeNotifier {
     'autoDownload': true,
   };
 
+  // ---------------- foto ----------------
+  /// Unggah foto itinerary ini (Cloudinary) sebelum dipublish, lalu ganti kuncinya dengan alamat foto.
+  Future<void> Function(Itinerary it)? onPreparePhotos;
+
+  /// Foto pilihan pengguna yang masih di memori HP (kunci `mem:`), di draft, itinerary milik
+  /// sendiri, dan trip. Foto ini hilang saat aplikasi ditutup kalau belum diunggah.
+  Set<String> pendingPhotoKeys([Itinerary? only]) {
+    final out = <String>{};
+    void add(String? k) {
+      if (k != null && k.startsWith('mem:')) out.add(k);
+    }
+
+    void plan(List<List<Stop>> p) {
+      for (final day in p) {
+        for (final s in day) {
+          add(s.photo);
+        }
+      }
+    }
+
+    for (final it in only != null ? [only] : [...drafts, ...mine]) {
+      add(it.cover);
+      plan(it.plan);
+    }
+    if (only == null) {
+      for (final t in trips) {
+        add(t.cover);
+        plan(t.plan);
+        for (final p in t.photos) {
+          add(p.src);
+        }
+        for (final e in t.expenses) {
+          add(e.receipt);
+        }
+        for (final j in t.journal.values) {
+          j.photos.forEach(add);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Ganti kunci foto [old] dengan [url] di semua tempat (setelah diunggah). Penyimpanan biasa
+  /// lalu menulis alamatnya, bukan isi foto.
+  void replacePhotoKey(String old, String url) {
+    var changed = false;
+    String? swap(String? k) {
+      if (k != old) return k;
+      changed = true;
+      return url;
+    }
+
+    void plan(List<List<Stop>> p) {
+      for (final day in p) {
+        for (final s in day) {
+          s.photo = swap(s.photo);
+        }
+      }
+    }
+
+    for (final it in [...drafts, ...itineraries]) {
+      it.cover = swap(it.cover);
+      plan(it.plan);
+    }
+    for (final t in trips) {
+      t.cover = swap(t.cover);
+      plan(t.plan);
+      t.photos = [
+        for (final p in t.photos)
+          p.src == old ? TripPhoto(src: swap(p.src)!, day: p.day, caption: p.caption, time: p.time, publicVisible: p.publicVisible) : p,
+      ];
+      for (final e in t.expenses) {
+        e.receipt = swap(e.receipt);
+      }
+      for (final j in t.journal.values) {
+        j.photos = [for (final k in j.photos) swap(k)!];
+      }
+    }
+    me.photo = swap(me.photo);
+    if (changed) notifyListeners();
+  }
+
+  /// Pengaturan berubah (push: pilihan notifikasi disimpan di akun supaya dihormati backend).
+  void Function(String key, bool v)? onSettingChanged;
+
+  /// Kabarkan kejadian ke backend supaya orang lain menerima notifikasi push (like, komentar, follow).
+  void Function(Map<String, dynamic> event)? onPushEvent;
+
+  /// Dipanggil sebelum keluar akun, selagi masih login (melepas token push HP ini).
+  Future<void> Function()? onSigningOut;
+
   void setSetting(String key, bool v) {
     settings[key] = v;
     _prefs?.setBool('setting_$key', v);
+    onSettingChanged?.call(key, v);
     notifyListeners();
   }
 

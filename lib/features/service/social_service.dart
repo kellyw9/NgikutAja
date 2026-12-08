@@ -43,8 +43,17 @@ class SocialService {
   /// Sambungkan aksi di aplikasi ke Firestore.
   void connect(AppState app) {
     stopAll();
-    app.onLikeChanged = (it, on) => _run(setLike(it.id, on, remote: app.isRemote(it)));
-    app.onCommentAdded = (it, c) => _run(addComment(it.id, c));
+    // Push dikirim setelah tersimpan: backend memeriksa like atau komentarnya ada di Firestore.
+    app.onLikeChanged = (it, on) => _run(
+      setLike(it.id, on, remote: app.isRemote(it)).then((_) {
+        if (on && app.isRemote(it)) app.onPushEvent?.call({'kind': 'like', 'itineraryId': it.id});
+      }),
+    );
+    app.onCommentAdded = (it, c) => _run(
+      addComment(it.id, c).then((_) {
+        if (app.isRemote(it)) app.onPushEvent?.call({'kind': 'comment', 'commentId': c.id});
+      }),
+    );
     app.onCommentDeleted = (it, c) => _run(deleteComment(c));
     app.onReviewSaved = (it, r, old) => _run(saveReview(it.id, r, old, remote: app.isRemote(it)));
     app.onReviewDeleted = (it, old) => _run(deleteReview(it.id, old, remote: app.isRemote(it)));

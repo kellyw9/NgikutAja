@@ -6,6 +6,8 @@ import '../../data/app_state.dart';
 import '../../data/user_profile.dart';
 import 'data_service.dart';
 import 'friend_service.dart';
+import 'photo_upload.dart';
+import 'push_service.dart';
 import 'social_service.dart';
 import 'trip_store.dart';
 
@@ -105,6 +107,8 @@ void _syncData(AppState app, String uid) {
   final data = DataService(uid)..connect(app);
   final social = SocialService(uid)..connect(app);
   final friends = FriendService(uid)..connect(app);
+  PushService(uid).connect(app);
+  PhotoUploader().connect(app);
   friends.publishProfile(app.me).catchError((Object e) => debugPrint('Gagal menyimpan profil publik: $e'));
   friends.watch(app);
   // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.

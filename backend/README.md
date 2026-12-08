@@ -1,6 +1,14 @@
-# Backend pembayaran NgikutAja (Midtrans Snap)
+# Backend NgikutAja (Midtrans, notifikasi push, foto)
 
-Backend kecil untuk membayar tiket tempat wisata lewat Midtrans. Dipasang di Vercel (gratis, tanpa kartu kredit). Server Key Midtrans hanya disimpan di sini. Jangan ditaruh di aplikasi atau di repo.
+Backend kecil di Vercel (gratis, tanpa kartu kredit) untuk tiga hal yang butuh kunci rahasia, jadi tidak boleh ada di aplikasi:
+
+| Endpoint | Fungsi |
+|---|---|
+| `/api/snap`, `/api/notify` | Pembayaran tiket lewat Midtrans Snap (lihat di bawah) |
+| `/api/push` | Notifikasi push FCM untuk like, komentar, dan pengikut baru |
+| `/api/upload-sign` | Tanda tangan unggah foto ke Cloudinary |
+
+Kunci-kunci ini hanya disimpan di environment variables Vercel. Jangan ditaruh di aplikasi atau di repo.
 
 ## Cara kerjanya
 
@@ -20,6 +28,11 @@ Aplikasi tidak bisa menandai pesanan Midtrans lunas sendiri: `firestore.rules` m
 | `FIREBASE_SERVICE_ACCOUNT` | Isi file JSON dari Firebase Console > Project settings > Service accounts > Generate new private key | Ya |
 | `MIDTRANS_SIGNATURE_KEY` | Signature Secret Key dari dashboard Midtrans. Hanya untuk mencatat di log kalau tanda tangan notifikasi tidak cocok | Tidak |
 | `MIDTRANS_IS_PRODUCTION` | `false` untuk sandbox. Isi `true` hanya saat memakai kunci produksi | Tidak (bawaan sandbox) |
+| `CLOUDINARY_CLOUD_NAME` | Cloud name dari dashboard Cloudinary | Untuk foto |
+| `CLOUDINARY_API_KEY` | API Key dari dashboard Cloudinary | Untuk foto |
+| `CLOUDINARY_API_SECRET` | API Secret dari dashboard Cloudinary (rahasia) | Untuk foto |
+
+Notifikasi push memakai `FIREBASE_SERVICE_ACCOUNT` yang sama, tanpa variabel tambahan. Tanpa tiga variabel Cloudinary, `/api/upload-sign` membalas 501 dan aplikasi tetap menyimpan foto dengan cara lama (di dalam dokumen Firestore).
 
 Client Key dan Merchant ID tidak dipakai, karena aplikasi membuka halaman Snap lewat alamatnya, bukan lewat Snap.js.
 
@@ -107,6 +120,20 @@ Tidak ada uang sungguhan yang berpindah di sandbox.
 Nomor uji di atas dari dokumentasi Midtrans per Desember 2026. Kalau ditolak, cek halaman "Testing Payment on Sandbox" di dokumentasi Midtrans.
 
 Kalau status tidak berubah, lihat log di dashboard Vercel (project > Logs) untuk `/api/notify`, dan riwayat notifikasi di dashboard Midtrans.
+
+## Notifikasi push (FCM)
+
+1. Setelah login, aplikasi meminta izin notifikasi (Android 13 ke atas), lalu menyimpan token HP di `users/{uid}.fcmTokens` dan pilihan notifikasi di `users/{uid}.pushPrefs` (dari Pengaturan: "Interaksi sosial" bawaan mati, "Status transaksi" bawaan nyala).
+2. Saat pengguna me-like, berkomentar, atau mengikuti, aplikasi memanggil `POST /api/push`. Backend memeriksa kejadiannya benar ada di Firestore dan dibuat oleh pengguna itu, lalu mengirim push ke penerimanya kalau pilihan notifikasinya mengizinkan. Kejadian yang sama dalam 10 menit hanya dikabarkan sekali.
+3. Saat Midtrans melaporkan pembayaran berhasil atau gagal, `/api/notify` mengirim push ke pembeli.
+
+Token HP yang sudah tidak berlaku dihapus otomatis. Saat keluar akun, token HP itu dilepas dari akun.
+
+## Foto (Cloudinary)
+
+1. Buat akun gratis di cloudinary.com. Di dashboard (Settings, API Keys) catat Cloud name, API Key, dan API Secret.
+2. Isi `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, dan `CLOUDINARY_API_SECRET` di Vercel (API Secret pilih Secret/Sensitive), lalu `npx vercel --prod`.
+3. Aplikasi meminta tanda tangan ke `/api/upload-sign`, lalu mengunggah foto langsung ke Cloudinary di folder `ngikutaja/{uid}`. Dokumen Firestore hanya menyimpan alamat foto, jadi foto tidak lagi dibatasi 400 KB, dan foto kenangan, struk, serta jurnal ikut tersimpan.
 
 ## Tes
 

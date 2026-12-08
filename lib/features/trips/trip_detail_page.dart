@@ -14,6 +14,7 @@ import '../travel/travel_mode_page.dart';
 import 'customize_page.dart';
 import 'members_page.dart';
 import 'schedule_logic.dart';
+import 'trip_weather.dart';
 
 /// 5.3 Detail Trip.
 class TripDetailPage extends StatefulWidget {
@@ -248,6 +249,8 @@ class _TripDetailPageState extends State<TripDetailPage> {
                       ],
                     ),
                   ),
+                // Cuaca hanya untuk trip yang belum lewat; tes otomatis tidak memanggil internet.
+                if (app.liveApis && (status == TripStatus.diadopsi || status == TripStatus.berjalan)) TripWeather(trip: t),
                 const NgDivider(),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

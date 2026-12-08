@@ -52,3 +52,16 @@ Aplikasi ini menggabungkan perencana perjalanan, media sosial, dan marketplace t
 14. **Offline Mode**: Trip yang diadopsi disimpan di database lokal sehingga tetap bisa dibuka tanpa koneksi internet.
 15. **Notifikasi Jadwal**: Pengingat sebelum tempat berikutnya dan sebelum hari keberangkatan.
 16. **Kamera & Share**: Mengambil foto untuk tempat, check-in, dan review, serta membagikan itinerary ke aplikasi lain.
+
+### Layanan pihak ketiga
+
+| Layanan | Dipakai untuk | Kunci |
+|---|---|---|
+| Nominatim (OpenStreetMap) | Mencari tempat berdasarkan nama di pemilih titik peta, saat menambah stop | Tanpa kunci |
+| OSRM | Jarak dan waktu tempuh lewat jalan di Travel Mode dan halaman navigasi | Tanpa kunci |
+| Open-Meteo | Prakiraan cuaca per hari di detail trip dan Travel Mode, sampai 16 hari ke depan | Tanpa kunci |
+| Firebase Cloud Messaging | Notifikasi like, komentar, pengikut baru, dan status pembayaran | Lewat backend di `backend/` |
+| Cloudinary | Menyimpan foto itinerary, stop, check-in, dan journal | Lewat backend di `backend/` |
+| Midtrans (sandbox) | Pembayaran tiket masuk | Lewat backend di `backend/` |
+
+Tiga layanan pertama gratis dan langsung jalan. Push, foto, dan pembayaran butuh backend Vercel serta build dengan `--dart-define=PAYMENT_API=<alamat Vercel>`; panduannya di [`backend/README.md`](backend/README.md).

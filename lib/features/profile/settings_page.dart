@@ -34,7 +34,10 @@ class SettingsPage extends StatelessWidget {
       ],
     );
     if (r == true && context.mounted) {
-      await AuthService().logout();          
+      // Selagi masih login: HP ini berhenti menerima push untuk akun ini.
+      await AppScope.read(context).onSigningOut?.call();
+      if (!context.mounted) return;
+      await AuthService().logout();
       if (!context.mounted) return;
       AppScope.read(context).logout();
       shellTab.value = tabExplore;
@@ -125,7 +128,7 @@ class SettingsPage extends StatelessWidget {
                 sw('remindEach', 'Pengingat sebelum aktivitas', '30 menit sebelumnya'),
                 sw('remindDayBefore', 'Pengingat H-1 perjalanan', 'Pukul 19.00 malam sebelum berangkat'),
                 sw('invites', 'Undangan trip bersama'),
-                sw('social', 'Interaksi sosial (like dan komentar)'),
+                sw('social', 'Interaksi sosial (like, komentar, pengikut baru)'),
                 sw('payments', 'Status transaksi dan pembelian'),
               ]),
               group('Penyimpanan offline', [
