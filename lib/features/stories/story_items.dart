@@ -31,6 +31,7 @@ class StoryActions {
     required this.onOpen,
     required this.onHold,
     this.paused,
+    this.onMusicOpen,
     this.onMusicStart,
   });
   final List<StoryVote> votes;
@@ -48,6 +49,9 @@ class StoryActions {
 
   /// True selama cerita dijeda (ditahan, lembar terbuka): musik ikut berhenti.
   final ValueListenable<bool>? paused;
+
+  /// Stiker musik diketuk dan pemutarnya dibuka.
+  final VoidCallback? onMusicOpen;
 
   /// Lagu di stiker musik mulai berjalan.
   final VoidCallback? onMusicStart;
@@ -116,7 +120,7 @@ class StoryItemView extends StatelessWidget {
         return Text(it.str('emoji'), style: TextStyle(fontSize: w * .18));
       case 'music':
         // Kunci per hiasan: pindah cerita membuat pemutar baru, bukan memakai yang lama.
-        return MusicSticker(it, key: ObjectKey(it), w: w, paused: actions?.paused, onStart: actions?.onMusicStart);
+        return MusicSticker(it, key: ObjectKey(it), w: w, paused: actions?.paused, onOpen: actions?.onMusicOpen, onStart: actions?.onMusicStart, onHold: actions?.onHold);
       case 'weather':
         return _card(
           Row(

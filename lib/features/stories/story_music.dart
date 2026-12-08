@@ -307,17 +307,25 @@ class _MusicPickerPageState extends State<MusicPickerPage> {
 /// Sisi pemutar musik di cerita untuk lebar bingkai [w].
 double musicSide(double w) => math.max(musicPlayerMin, w * .56);
 
-/// Stiker musik. Di editor (dan di tes): gambar kecil video. Di pemutar cerita: pemutar YouTube
-/// resmi yang memutar bagian terpilih, ikut berhenti saat cerita dijeda ([paused]).
+/// Stiker musik: kartu kecil berisi gambar video, judul, dan channel (seperti stiker musik
+/// Instagram). Di pemutar cerita, ketuk kartu untuk membuka pemutar YouTube resmi yang memutar
+/// bagian terpilih. Pemutar harus terlihat minimal 200 x 200 selama lagu berbunyi (aturan
+/// YouTube), jadi kartu membesar hanya saat diputar. Lagu ikut berhenti saat cerita dijeda.
 class MusicSticker extends StatefulWidget {
-  const MusicSticker(this.item, {super.key, required this.w, this.paused, this.onStart});
+  const MusicSticker(this.item, {super.key, required this.w, this.paused, this.onOpen, this.onStart, this.onHold});
   final StoryItem item;
   final double w;
+
+  /// Kartu diketuk dan pemutar dibuka (pemutar cerita menghentikan hitungan waktunya).
+  final VoidCallback? onOpen;
+
+  /// Penonton menjeda (true) atau melanjutkan (false) lagu lewat tombol YouTube: cerita ikut.
+  final void Function(bool hold)? onHold;
 
   /// Lagu mulai berjalan (pemutar cerita mengulang hitungan waktunya supaya bagian lagu muat).
   final VoidCallback? onStart;
 
-  /// Null = pratinjau (editor), tanpa pemutar.
+  /// Null = pratinjau (editor): kartu kecil saja, tanpa pemutar.
   final ValueListenable<bool>? paused;
 
   @override
@@ -326,122 +334,169 @@ class MusicSticker extends StatefulWidget {
 
 class _MusicStickerState extends State<MusicSticker> {
   YoutubePlayerController? _player;
+  StreamSubscription<YoutubePlayerValue>? _states;
+  bool _open = false;
+  bool _cued = false;
+  bool _playing = false;
+  bool _userPaused = false;
 
   StoryItem get it => widget.item;
   int get start => (it.data['start'] as num?)?.toInt() ?? 0;
   int get end => (it.data['end'] as num?)?.toInt() ?? start + musicMax;
+  bool get _viewer => widget.paused != null;
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.paused != null && AppScope.read(context).liveApis) {
-      // YouTube tidak mengizinkan pemutar sematan di HP mulai sendiri; penonton menekan tombol
-      // putar YouTube sekali. Kalau perangkat mengizinkan, bagian lagunya langsung diputar.
-      _player = YoutubePlayerController.fromVideoId(
-        videoId: it.str('id'),
-        startSeconds: start.toDouble(),
-        endSeconds: end.toDouble(),
-        params: const YoutubePlayerParams(showFullscreenButton: false, enableCaption: false, strictRelatedVideos: true),
-      );
-      widget.paused!.addListener(_sync);
-      _states = _player!.stream.listen((v) {
-        final st = v.playerState;
-        if (!_cued && st == PlayerState.cued) {
-          _cued = true;
-          if (!widget.paused!.value) _player?.loadVideoById(videoId: it.str('id'), startSeconds: start.toDouble(), endSeconds: end.toDouble());
-        }
-        if (st == PlayerState.playing && !_playing) {
-          _playing = true;
-          widget.onStart?.call();
-          if (mounted) setState(() {});
-        }
-      });
-    }
+  /// Buka pemutar. Kalau perangkat mengizinkan, bagian lagu langsung diputar; kalau tidak,
+  /// tombol putar YouTube tampil di pemutar dan cukup ditekan sekali.
+  void _openPlayer() {
+    if (_open) return;
+    setState(() => _open = true);
+    widget.onOpen?.call();
+    if (!AppScope.read(context).liveApis) return;
+    final p = YoutubePlayerController.fromVideoId(
+      videoId: it.str('id'),
+      startSeconds: start.toDouble(),
+      endSeconds: end.toDouble(),
+      params: const YoutubePlayerParams(showFullscreenButton: false, enableCaption: false, strictRelatedVideos: true),
+    );
+    _player = p;
+    widget.paused!.addListener(_sync);
+    _states = p.stream.listen((v) {
+      final st = v.playerState;
+      if (!_cued && st == PlayerState.cued) {
+        _cued = true;
+        p.loadVideoById(videoId: it.str('id'), startSeconds: start.toDouble(), endSeconds: end.toDouble());
+      }
+      if (st == PlayerState.playing && !_playing) {
+        _playing = true;
+        widget.onStart?.call();
+        return;
+      }
+      // Jeda atau lanjut dari tombol YouTube (bukan karena cerita sedang ditahan).
+      if (_playing && !widget.paused!.value && st == PlayerState.paused) {
+        _userPaused = true;
+        widget.onHold?.call(true);
+      } else if (_userPaused && st == PlayerState.playing) {
+        _userPaused = false;
+        widget.onHold?.call(false);
+      }
+    });
   }
-
-  StreamSubscription<YoutubePlayerValue>? _states;
-  bool _cued = false;
-  bool _playing = false;
 
   void _sync() {
     final p = _player;
-    if (p == null || !_playing) return;
+    if (p == null || !_playing || _userPaused) return;
     widget.paused!.value ? p.pauseVideo() : p.playVideo();
   }
 
   @override
   void dispose() {
-    widget.paused?.removeListener(_sync);
+    if (_player != null) widget.paused?.removeListener(_sync);
     _states?.cancel();
     _player?.close();
     super.dispose();
   }
 
+  Widget _thumb(double size) => ClipRRect(
+    borderRadius: BorderRadius.circular(size * .14),
+    child: SizedBox.square(
+      dimension: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: AppColors.ink),
+          Image.network(
+            'https://i.ytimg.com/vi/${it.str('id')}/mqdefault.jpg',
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+          // Lingkaran gelap supaya ikon tetap terlihat di gambar yang terang.
+          Center(
+            child: Container(
+              width: size * .5,
+              height: size * .5,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(color: Color(0x8C000000), shape: BoxShape.circle),
+              child: AppIcon('music_note', size: size * .3, color: AppColors.white),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// Kartu kecil: gambar, judul, channel. Di pemutar cerita ada ikon putar di kanan.
+  Widget _card(double w, {required bool tappable}) {
+    final title = AppText.bodyStrong.copyWith(fontSize: math.max(13, w * .038));
+    final sub = AppText.small.copyWith(fontSize: math.max(12, w * .032)).muted;
+    final author = it.str('author');
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _thumb(math.max(40, w * .115)),
+        SizedBox(width: w * .025),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(it.str('title'), style: title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(author.isEmpty ? '${clock(start)} sampai ${clock(end)}' : author, style: sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
+        if (tappable) ...[SizedBox(width: w * .02), const AppIcon('play_arrow', size: 22, filled: true, color: AppColors.primaryStrong)],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final side = musicSide(widget.w);
+    final w = widget.w;
+    final box = BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(w * .03), boxShadow: kFloatShadow);
+    final label = 'Musik: ${it.str('title')}, ${clock(start)} sampai ${clock(end)}';
+
+    if (!_open) {
+      final card = Container(
+        constraints: BoxConstraints(maxWidth: w * .62),
+        padding: EdgeInsets.fromLTRB(w * .02, w * .02, w * .035, w * .02),
+        decoration: box,
+        child: _card(w, tappable: _viewer),
+      );
+      if (!_viewer) return Semantics(label: label, excludeSemantics: true, child: card);
+      return Semantics(
+        button: true,
+        label: '$label. Ketuk untuk memutar',
+        excludeSemantics: true,
+        child: GestureDetector(onTap: _openPlayer, child: card),
+      );
+    }
+
+    // Stiker yang diperkecil di editor tetap memberi pemutar minimal 200 x 200 di layar.
+    final side = math.max(musicSide(w), musicPlayerMin / it.scale.clamp(.4, 4.0));
     final p = _player;
-    final media = p != null
-        // Tombol putar milik YouTube bisa ditekan langsung di stiker.
-        ? YoutubePlayer(
-            controller: p,
-            aspectRatio: 1,
-            // Semua sentuhan di atas pemutar milik YouTube, bukan ketukan pindah cerita.
-            gestureRecognizers: {Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer())},
-          )
-        : Stack(
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(color: Colors.black),
-              // hq720 tanpa garis hitam; video lama yang belum punya ukuran itu memakai mqdefault.
-              Image.network(
-                'https://i.ytimg.com/vi/${it.str('id')}/hq720.jpg',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Image.network(
-                  'https://i.ytimg.com/vi/${it.str('id')}/mqdefault.jpg',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                ),
-              ),
-              const Center(child: VideoBadge(size: 44)),
-            ],
-          );
     return Semantics(
-      label: 'Musik: ${it.str('title')}, ${clock(start)} sampai ${clock(end)}',
-      excludeSemantics: true,
+      label: label,
+      excludeSemantics: p != null,
       child: Container(
         width: side,
-        decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(12), boxShadow: kFloatShadow),
+        decoration: box,
         clipBehavior: Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(width: side, height: side, child: media),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              child: Row(
-                children: [
-                  const AppIcon('music_note', size: 20, color: AppColors.primaryStrong),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(it.str('title'), style: AppText.smallStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text(
-                          p != null && !_playing
-                              ? 'Ketuk tombol putar untuk mendengarkan'
-                              : [if (it.str('author').isNotEmpty) it.str('author'), '${clock(start)} sampai ${clock(end)}'].join(', '),
-                          style: AppText.small.muted,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+            SizedBox(
+              width: side,
+              height: side,
+              child: p != null
+                  ? YoutubePlayer(
+                      controller: p,
+                      aspectRatio: 1,
+                      // Semua sentuhan di atas pemutar milik YouTube (tombol putarnya), bukan ketukan pindah cerita.
+                      gestureRecognizers: {Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer())},
+                    )
+                  : const ColoredBox(color: Colors.black, child: Center(child: VideoBadge(size: 44))),
             ),
+            Padding(padding: EdgeInsets.all(w * .02), child: _card(side, tappable: false)),
           ],
         ),
       ),

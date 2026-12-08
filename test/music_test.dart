@@ -136,10 +136,32 @@ void main() {
       ]);
       await pump(tester, s, StoryViewerPage(groups: s.storyGroups(), start: 0));
       expect(find.byType(MusicSticker), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('^Musik: Lagu Perjalanan, 0:30 sampai 0:40')), findsOneWidget);
-      // Sisi pemutar tidak boleh di bawah 200 x 200.
+      // Kartu kecil seperti stiker musik Instagram: judul dan channel.
+      expect(find.bySemanticsLabel(RegExp('^Musik: Lagu Perjalanan, 0:30 sampai 0:40. Ketuk untuk memutar')), findsOneWidget);
+      expect(tester.getSize(find.byType(MusicSticker)).width, lessThan(musicPlayerMin + 60));
+      expect(tester.getSize(find.byType(MusicSticker)).height, lessThan(80));
+
+      // Diketuk: membesar menjadi pemutar, sisinya tidak boleh di bawah 200 x 200.
+      await tester.tap(find.byType(MusicSticker));
+      await tester.pump();
       final size = tester.getSize(find.byType(MusicSticker));
       expect(size.width, greaterThanOrEqualTo(musicPlayerMin));
+      expect(size.height, greaterThan(musicPlayerMin));
+    });
+
+    testWidgets('setelah stiker musik diketuk, cerita menunggu lagu diputar (tidak pindah sendiri)', (tester) async {
+      final s = demo();
+      final kevin = s.friends[0];
+      s.applyStories([
+        Story(id: 'm1', uid: kevin.id, name: kevin.name, photo: 'toba', at: DateTime(2026, 11, 4, 9), items: [music()]),
+        Story(id: 'm2', uid: kevin.id, name: kevin.name, photo: 'toba', at: DateTime(2026, 11, 4, 9, 5), text: 'Cerita berikutnya'),
+      ]);
+      await pump(tester, s, StoryViewerPage(groups: s.storyGroups(), start: 0));
+      await tester.tap(find.byType(MusicSticker));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+      expect(find.byType(MusicSticker), findsOneWidget);
+      expect(find.text('Cerita berikutnya'), findsNothing);
     });
   });
 }
