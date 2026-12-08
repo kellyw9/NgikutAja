@@ -82,7 +82,7 @@ Backend pembayaran ada di [`backend/`](backend/README.md) (Vercel). Panduan leng
 | Nominatim | Pemilih titik peta (tambah atau ubah stop): kolom cari nama tempat, hasil di bawah kolom, peta pindah ke tempat yang dipilih. Kalau nama stop sudah diisi, langsung dicari sekali saat halaman dibuka. | Jalan, diuji di emulator |
 | OSRM | Kartu "Berikutnya" di Travel Mode (jarak dan waktu dari stop sebelumnya) dan halaman Navigasi (dari posisi HP, atau dari stop sebelumnya kalau posisi belum terbaca). Kalau OSRM gagal, tampil perkiraan "sekitar X km". | Jalan, diuji di emulator |
 | Open-Meteo | Kartu "Prakiraan cuaca" di detail trip (trip diadopsi atau berjalan) dan "Cuaca hari ini" di Travel Mode. Hanya 16 hari ke depan; di luar itu ada keterangan. Sumber data ditulis di kartu. | Jalan, diuji di emulator |
-| FCM | Token HP disimpan di `users/{uid}.fcmTokens`. Backend `/api/push` mengirim notifikasi like, komentar, dan pengikut baru (hanya kalau "Interaksi sosial" di Pengaturan aktif), dan `/api/notify` mengirim "Pembayaran berhasil". Token dihapus saat keluar akun. | Push pembayaran jalan, diuji di emulator. Push like, komentar, dan follow belum diuji (butuh akun kedua) |
+| FCM | Token HP disimpan di `users/{uid}.fcmTokens`. Backend `/api/push` mengirim notifikasi like, komentar, dan pengikut baru (hanya kalau "Interaksi sosial" di Pengaturan aktif), dan `/api/notify` mengirim "Pembayaran berhasil". Token dihapus saat keluar akun. | Jalan, diuji di emulator dan HP Samsung |
 | Cloudinary | Foto baru diunggah ke Cloudinary lewat tanda tangan dari backend `/api/upload-sign`, lalu alamat fotonya menggantikan foto lokal di itinerary dan trip. Foto ditampilkan dengan ukuran yang diperkecil otomatis. | Jalan, diuji di emulator |
 
 Nominatim, OSRM, dan Open-Meteo gratis tanpa kunci, dan hanya dipanggil saat aplikasi berjalan sungguhan (tidak saat tes). FCM dan Cloudinary hanya aktif kalau aplikasi dibuild dengan `PAYMENT_API`. Cara memasang ada di [`backend/README.md`](backend/README.md).
@@ -98,7 +98,14 @@ Uji di emulator (trip "3 Hari Kuliner dan Sejarah di Medan" berangkat 8 Desember
 
 Bug yang ketemu dan sudah diperbaiki: setelah check-in, kartu "Berikutnya" tetap menampilkan perkiraan dan tidak meminta rute jalan ke stop baru, karena widgetnya dipakai ulang. Sekarang rute diminta lagi setiap pasangan stopnya berganti (ada tes di `test/open_apis_test.dart`).
 
-Belum diuji: push like, komentar, dan pengikut baru. Butuh dua akun di dua HP, dan "Interaksi sosial" di Pengaturan akun penerima harus dinyalakan.
+Uji dua akun (8 Desember): HP Samsung dengan akun `@privatevitt` ("Interaksi sosial" dinyalakan), emulator dengan akun `@medanvisitof`.
+
+- Follow dari emulator saat aplikasi di Samsung terbuka: banner "Pengikut baru: tesakun mulai mengikutimu." muncul (ditampilkan aplikasi sendiri).
+- Like dan komentar di itinerary "iya" saat aplikasi Samsung di belakang: notifikasi "Suka baru" dan "Komentar baru" (dengan isi komentarnya) dikirim sistem lewat FCM, dikelompokkan jadi satu.
+- Permintaan teman dari emulator lewat username: di Samsung langsung muncul "1 permintaan baru", diterima, lalu kedua akun saling ada di daftar Teman.
+- Chat dua arah: pesan dari Samsung muncul di emulator dan balasannya muncul di Samsung tanpa perlu dimuat ulang.
+
+Belum diuji: cari teman dari kontak HP (butuh nomor HP salah satu akun tersimpan di kontak HP lainnya). Chat memang tidak mengirim notifikasi push; push hanya untuk like, komentar, pengikut baru, dan pembayaran.
 
 ### Uji di HP Samsung dengan akun (8 Desember)
 
@@ -185,6 +192,5 @@ Sudah diuji di Firestore emulator (proyek `demo-`, tidak menyentuh data tim): 71
 
 ### Berikutnya
 
-- Uji dengan dua akun: kirim dan terima permintaan teman, lalu chat. Uji check-in saat ada trip yang sedang berjalan.
+- Uji cari teman dari kontak HP.
 - Cek harga dan jam buka di katalog tempat.
-- Poin 8 lanjutan: API lain selain pembayaran (peta dan pencarian tempat, cuaca, notifikasi push), kalau dibutuhkan.
