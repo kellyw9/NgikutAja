@@ -32,6 +32,9 @@ String serverReason(Object e) {
 }
 
 /// Satu pesan di bawah layar. Pesan baru menggantikan yang lama, tidak mengantre.
+/// Firestore menolak karena izin (biasanya akun belum atau sudah tidak login).
+bool isPermissionDenied(Object e) => e is fs.FirebaseException && e.code == 'permission-denied';
+
 void showSyncMessage(String message, {Object? error, VoidCallback? retry, Duration duration = const Duration(seconds: 6)}) {
   debugPrint(error == null ? message : '$message ($error)');
   final m = syncMessengerKey.currentState;
@@ -99,11 +102,18 @@ class DataService {
   /// Satu bagian yang gagal (rules/offline) tidak menggagalkan bagian lain.
   /// Bagian yang gagal dicatat di [failed]; pesannya ditampilkan sekali oleh pemanggil.
   Future<T?> _try<T>(String label, Future<T> Function() job, List<(String, Object)> failed) async {
-    try {
-      return await job().timeout(const Duration(seconds: 15));
-    } catch (e) {
-      failed.add((label, e));
-      return null;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await job().timeout(const Duration(seconds: 15));
+      } catch (e) {
+        // Tepat setelah login, izin Firestore kadang belum mengikuti akun baru: coba lagi sebentar.
+        if (attempt < 3 && isPermissionDenied(e)) {
+          await Future<void>.delayed(Duration(seconds: attempt));
+          continue;
+        }
+        failed.add((label, e));
+        return null;
+      }
     }
   }
 
@@ -122,6 +132,8 @@ class DataService {
     final following = await _try('mengikuti', () => _people('following'), failed);
     final wishlist = await _try('wishlist', () async => (await _sub(uid, 'wishlist').get()).docs.map((d) => d.id).toSet(), failed);
     final bought = await _try('riwayat pesanan', _orders, failed);
+    // Sudah logout atau ganti akun selama memuat: hasilnya bukan milik akun yang sedang dipakai.
+    if (app.uid != uid || !app.loggedIn) return;
     app.applyRemote(uid, posted: posted, followers: followers, following: following, wishlist: wishlist, bought: bought);
     _watchAdoptions(app);
     _reportFailed(failed, () => load(app));

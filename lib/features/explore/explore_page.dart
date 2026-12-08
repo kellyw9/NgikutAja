@@ -6,9 +6,11 @@ import '../notifications/notifications_page.dart';
 import '../search/search_page.dart';
 import '../shell/home_shell.dart';
 import '../friends/share_sheet.dart';
+import '../service/clip_player.dart';
 import '../stories/story_pages.dart';
 import 'creator_profile_page.dart';
 import 'post_page.dart';
+import 'post_sound.dart';
 import 'reviews_page.dart';
 
 /// 2.1 Explore: beranda. Cerita teman dan akun yang diikuti di atas, lalu itinerary mereka.
@@ -24,10 +26,80 @@ class _ExplorePageState extends State<ExplorePage> {
   bool loading = true;
   Object? error;
 
+  /// Postingan yang paling terlihat di layar: videonya berputar, musiknya berbunyi kalau suara menyala.
+  String? _active;
+  final _mediaKeys = <String, GlobalKey>{};
+  final _listKey = GlobalKey();
+  final _music = ClipPlayer();
+  late final AppLifecycleListener _life = AppLifecycleListener(onHide: () => _music.pause(), onShow: _syncMusic);
+
   @override
   void initState() {
     super.initState();
+    _life;
     _load();
+    postSound.addListener(_onSound);
+    shellTab.addListener(_onScreenChanged);
+  }
+
+  @override
+  void dispose() {
+    postSound.removeListener(_onSound);
+    shellTab.removeListener(_onScreenChanged);
+    _life.dispose();
+    _music.dispose();
+    super.dispose();
+  }
+
+  void _onSound() {
+    if (mounted) setState(() {});
+    _syncMusic();
+  }
+
+  void _onScreenChanged() {
+    if (mounted) setState(() {});
+    _syncMusic();
+  }
+
+  /// Explore sedang tampil: tab Explore aktif dan tidak tertutup halaman lain.
+  bool get _onScreen => mounted && shellTab.value == tabExplore && (ModalRoute.isCurrentOf(context) ?? true);
+
+  /// Cari postingan dengan bagian media paling banyak terlihat (minimal separuh).
+  void _pickActive() {
+    final list = _listKey.currentContext?.findRenderObject();
+    if (list is! RenderBox || !list.hasSize) return;
+    final view = list.localToGlobal(Offset.zero) & list.size;
+    String? best;
+    var bestShare = .5;
+    _mediaKeys.forEach((id, key) {
+      final box = key.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize || !box.attached) return;
+      final r = box.localToGlobal(Offset.zero) & box.size;
+      final seen = r.intersect(view);
+      if (seen.isEmpty || r.height <= 0) return;
+      final share = seen.height / r.height;
+      if (share >= bestShare) {
+        bestShare = share;
+        best = id;
+      }
+    });
+    if (best != _active) {
+      setState(() => _active = best);
+      _syncMusic();
+    }
+  }
+
+  /// Musik postingan aktif berbunyi hanya kalau suara menyala dan Explore sedang tampil.
+  void _syncMusic() {
+    if (!mounted) return;
+    final app = AppScope.read(context);
+    final it = _active == null ? null : app.itineraries.where((x) => x.id == _active).firstOrNull;
+    final m = it?.music;
+    if (m == null || !postSound.value || !_onScreen || !app.liveApis) {
+      _music.pause();
+      return;
+    }
+    _music.play(m.audio, start: m.start, end: m.end).catchError((Object e) => debugPrint('Musik feed tidak bisa diputar: $e'));
   }
 
   Future<void> _load() async {
@@ -50,7 +122,12 @@ class _ExplorePageState extends State<ExplorePage> {
 
     List<Widget> feed() {
       if (loading) {
-        return const [Padding(padding: EdgeInsets.symmetric(horizontal: kMargin), child: TileGridSkeleton())];
+        return const [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: kMargin),
+            child: TileGridSkeleton(),
+          ),
+        ];
       }
       if (error != null) {
         return [
@@ -112,8 +189,19 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
         ];
       }
+      // Setelah tata letak berubah (feed baru dimuat), cari lagi postingan yang paling terlihat.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _pickActive();
+      });
+      final onScreen = _onScreen;
       return [
-        for (final it in items) PostCard(it, onOpen: () => openPost(context, it, list: items)),
+        for (final it in items)
+          PostCard(
+            it,
+            mediaKey: _mediaKeys.putIfAbsent(it.id, GlobalKey.new),
+            playing: onScreen && it.id == _active,
+            onOpen: () => openPost(context, it, list: items),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 0),
           child: Center(child: TextLink('Jelajahi itinerary lain di Cari', onTap: () => goSearch(context, ''))),
@@ -141,13 +229,20 @@ class _ExplorePageState extends State<ExplorePage> {
           child: RefreshIndicator(
             color: AppColors.ink,
             onRefresh: _load,
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: 24),
-              children: [
-                const StoryRow(),
-                Container(height: 1, color: AppColors.rule, margin: const EdgeInsets.only(top: 4, bottom: 8)),
-                ...feed(),
-              ],
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (_) {
+                _pickActive();
+                return false;
+              },
+              child: ListView(
+                key: _listKey,
+                padding: const EdgeInsets.only(bottom: 24),
+                children: [
+                  const StoryRow(),
+                  Container(height: 1, color: AppColors.rule, margin: const EdgeInsets.only(top: 4, bottom: 8)),
+                  ...feed(),
+                ],
+              ),
             ),
           ),
         ),
@@ -159,11 +254,17 @@ class _ExplorePageState extends State<ExplorePage> {
 /// Postingan itinerary di beranda: kepala creator, foto besar (ketuk dua kali untuk suka),
 /// baris aksi, lalu judul dan ringkasan.
 class PostCard extends StatelessWidget {
-  const PostCard(this.it, {super.key, required this.onOpen});
+  const PostCard(this.it, {super.key, required this.onOpen, this.mediaKey, this.playing = false});
   final Itinerary it;
 
   /// Buka postingan layar penuh (bisa digeser ke postingan berikutnya).
   final VoidCallback onOpen;
+
+  /// Penanda bagian media, untuk mengukur seberapa terlihat postingan ini.
+  final Key? mediaKey;
+
+  /// Postingan ini yang paling terlihat: videonya berputar.
+  final bool playing;
 
   @override
   Widget build(BuildContext context) {
@@ -188,7 +289,12 @@ class PostCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(c.handle.isEmpty ? c.name : c.handle, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text('${it.city}, ${timeAgo(it.publishedAt, DateTime.now())}', style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        Text(
+                          [if (it.city.isNotEmpty) it.city, timeAgo(it.publishedAt, DateTime.now())].join(', '),
+                          style: AppText.small.muted,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         if (it.music != null)
                           Row(
                             children: [
@@ -211,30 +317,44 @@ class PostCard extends StatelessWidget {
               ),
             ),
           ),
-          DoubleTapLike(
-            onLike: () {
-              if (!requireLogin(context)) return false;
-              if (!app.liked.contains(it.id)) app.toggleLike(it);
-              return true;
-            },
-            child: GestureDetector(
-              onTap: onOpen,
-              // Bingkai mengikuti bentuk foto: lanskap tetap lanskap, potret paling tinggi 4:5.
-              child: AspectFrame(
-                src: it.cover,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Photo(
-                      it.cover,
-                      placeholderIcon: 'landscape',
-                      semantic: '${it.hasVideo ? 'Video' : 'Foto'} ${it.title}. Ketuk untuk membuka, ketuk dua kali untuk menyukai.',
+          // Tombol speaker di luar area "ketuk untuk membuka", supaya jadi tombol tersendiri.
+          Stack(
+            children: [
+              DoubleTapLike(
+                onLike: () {
+                  if (!requireLogin(context)) return false;
+                  if (!app.liked.contains(it.id)) app.toggleLike(it);
+                  return true;
+                },
+                child: GestureDetector(
+                  onTap: onOpen,
+                  // Bingkai mengikuti bentuk foto: lanskap tetap lanskap, potret paling tinggi 4:5.
+                  child: AspectFrame(
+                    key: mediaKey,
+                    src: it.cover,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Semantics(
+                          image: true,
+                          label: '${it.hasVideo ? 'Video' : 'Foto'} ${it.title}. Ketuk untuk membuka, ketuk dua kali untuk menyukai.',
+                          excludeSemantics: true,
+                          // Video berputar sendiri saat paling terlihat. Postingan bermusik: suara video diganti lagunya.
+                          child: it.hasVideo && playing
+                              ? ValueListenableBuilder<bool>(
+                                  valueListenable: postSound,
+                                  builder: (_, sound, _) => ItineraryVideo(src: it.video!, poster: it.cover, muted: !sound || it.music != null),
+                                )
+                              : Photo(it.cover, placeholderIcon: 'landscape'),
+                        ),
+                        if (it.hasVideo && !playing) const Positioned(top: 12, right: 12, child: VideoBadge(size: 32)),
+                      ],
                     ),
-                    if (it.hasVideo) const Positioned(top: 12, right: 12, child: VideoBadge(size: 32)),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              if (it.hasVideo || it.music != null) const Positioned(right: 4, bottom: 4, child: SoundToggle(size: 30)),
+            ],
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 2, 4, 0),
@@ -263,15 +383,8 @@ class PostCard extends StatelessWidget {
                 children: [
                   Text(it.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 4),
-                  MetaRow([
-                    ('schedule', '${it.days} hari'),
-                    ('pin_drop', '${it.places} tempat'),
-                    if (it.estimate != null) ('payments', rp(it.estimate!)),
-                  ]),
-                  if (it.desc.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(it.desc, style: AppText.body, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ],
+                  MetaRow([('schedule', '${it.days} hari'), ('pin_drop', '${it.places} tempat'), if (it.estimate != null) ('payments', rp(it.estimate!))]),
+                  if (it.desc.isNotEmpty) ...[const SizedBox(height: 6), Text(it.desc, style: AppText.body, maxLines: 2, overflow: TextOverflow.ellipsis)],
                 ],
               ),
             ),

@@ -5,6 +5,7 @@ import 'package:ngikutaja/app.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/auth/login_page.dart';
+import 'package:ngikutaja/features/auth/register_page.dart';
 import 'package:ngikutaja/features/create/create_itinerary_page.dart';
 import 'package:ngikutaja/data/places.dart';
 import 'package:ngikutaja/features/explore/itinerary_detail_page.dart';
@@ -68,6 +69,21 @@ void main() {
     await tester.pump();
     expect(find.text('Format email belum benar'), findsOneWidget);
     expect(s.loggedIn, isFalse);
+  });
+
+  testWidgets('Daftar: email kampus dan email selain Gmail diterima, format salah ditolak', (tester) async {
+    await phone(tester);
+    final s = newState(loggedIn: false);
+    await tester.pumpWidget(host(s, const RegisterPage()));
+    final state = tester.state(find.byType(RegisterPage)) as dynamic;
+    for (final ok in ['nama@students.usu.ac.id', 'dosen@usu.ac.id', 'saya@yahoo.co.id', 'saya@gmail.com']) {
+      await tester.enterText(find.byType(TextField).at(1), ok);
+      await tester.pump();
+      expect(state.emailFormatErr, isNull, reason: ok);
+    }
+    await tester.enterText(find.byType(TextField).at(1), 'bukan-email');
+    await tester.pump();
+    expect(state.emailFormatErr, 'Format email belum benar');
   });
 
   testWidgets('Adopt itinerary: konfirmasi, proses, berhasil masuk Trip Saya', (tester) async {

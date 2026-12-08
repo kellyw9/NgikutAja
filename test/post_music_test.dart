@@ -12,7 +12,9 @@ import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/create/create_itinerary_page.dart';
 import 'package:ngikutaja/features/create/post_music_picker.dart';
+import 'package:ngikutaja/features/explore/explore_page.dart' show PostCard;
 import 'package:ngikutaja/features/explore/post_page.dart';
+import 'package:ngikutaja/features/explore/post_sound.dart';
 import 'package:ngikutaja/features/service/clip_player.dart';
 import 'package:ngikutaja/features/service/data_service.dart';
 import 'package:ngikutaja/features/service/music_api.dart';
@@ -47,6 +49,9 @@ const jamendoJson = '''{"headers":{"status":"success","code":0,"results_count":2
 {"id":"99","name":"Tanpa audio","duration":100,"artist_name":"X","audio":""}]}''';
 
 void main() {
+  // Pilihan suara berlaku untuk seluruh aplikasi; kembalikan ke bawaan (mati) tiap tes.
+  tearDown(() => postSound.value = false);
+
   setUpAll(() async {
     final loader = FontLoader('PlusJakartaSans');
     for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
@@ -205,9 +210,37 @@ void main() {
       expect(find.text('Lagu dari Jamendo, berlisensi Creative Commons.'), findsOneWidget);
       expect(find.text('Buka halaman lagu di Jamendo'), findsOneWidget);
 
-      await tester.tap(find.text('Matikan musik'));
+      // Suara awalnya mati (seperti Instagram); dari lembar info bisa dinyalakan.
+      expect(postSound.value, isFalse);
+      await tester.tap(find.text('Nyalakan suara'));
       await tester.pumpAndSettle();
-      expect(find.text('dimatikan'), findsOneWidget);
+      expect(postSound.value, isTrue);
+    });
+
+    testWidgets('tombol speaker di postingan layar penuh dan di feed memakai pilihan yang sama', (tester) async {
+      final s = demo();
+      final withMusic = s.itineraries[0]..music = music;
+      final plain = s.itineraries[1];
+      await pump(tester, s, PostPage(items: [withMusic]));
+      expect(find.bySemanticsLabel('Nyalakan suara'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Nyalakan suara'));
+      await tester.pump();
+      expect(postSound.value, isTrue);
+      expect(find.bySemanticsLabel('Matikan suara'), findsOneWidget);
+
+      // Kartu feed: tombol hanya untuk postingan bervideo atau bermusik, status ikut pilihan tadi.
+      await pump(
+        tester,
+        s,
+        Scaffold(
+          body: ListView(children: [PostCard(withMusic, onOpen: () {}), PostCard(plain, onOpen: () {})]),
+        ),
+      );
+      expect(find.byType(SoundToggle), findsOneWidget);
+      expect(find.bySemanticsLabel('Matikan suara'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Matikan suara'));
+      await tester.pump();
+      expect(postSound.value, isFalse);
     });
   });
 }

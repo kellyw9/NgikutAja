@@ -31,7 +31,7 @@ class ItineraryVideo extends StatefulWidget {
   /// Garis kemajuan tipis di bawah.
   final bool progress;
 
-  /// Tanpa suara (pratinjau di form).
+  /// Tanpa suara (pratinjau di form, feed tanpa suara, atau postingan bermusik). Bisa berubah.
   final bool muted;
 
   /// Dipanggil sekali setelah durasi video diketahui.
@@ -59,6 +59,7 @@ class _ItineraryVideoState extends State<ItineraryVideo> {
       _failed = false;
       if (AppScope.read(context).liveApis) _open();
     } else {
+      if (old.muted != widget.muted) _c?.setVolume(widget.muted ? 0 : 1);
       _sync();
     }
   }
@@ -70,7 +71,7 @@ class _ItineraryVideoState extends State<ItineraryVideo> {
     try {
       await c.initialize();
       await c.setLooping(true);
-      if (widget.muted) await c.setVolume(0);
+      await c.setVolume(widget.muted ? 0 : 1);
       if (!mounted || _c != c) return;
       widget.onDuration?.call(c.value.duration);
       setState(() {});
