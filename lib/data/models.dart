@@ -689,6 +689,35 @@ class ChatMessage {
   String get summary => isPhoto ? 'Foto' : (isVoice ? 'Pesan suara' : (itinerary != null ? 'Membagikan itinerary' : text));
 }
 
+/// Cerita (story): satu foto dengan teks opsional, terlihat teman dan pengikut selama 24 jam.
+class Story {
+  Story({
+    required this.id,
+    required this.uid,
+    required this.name,
+    required this.photo,
+    required this.at,
+    this.handle = '',
+    this.tint = 0,
+    this.text = '',
+    DateTime? expiresAt,
+  }) : expiresAt = expiresAt ?? at.add(storyLife);
+
+  static const storyLife = Duration(hours: 24);
+
+  final String id;
+  final String uid;
+  final String name;
+  final String handle;
+  final int tint;
+
+  /// Alamat Cloudinary (atau nama foto contoh, atau kunci `mem:` tanpa server).
+  final String photo;
+  final String text;
+  final DateTime at;
+  final DateTime expiresAt;
+}
+
 /// Status aktif teman: sedang membuka aplikasi, atau kapan terakhir aktif.
 class Presence {
   const Presence({required this.online, this.at});

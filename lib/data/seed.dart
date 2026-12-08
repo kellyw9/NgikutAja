@@ -50,6 +50,9 @@ class Seed {
   late final List<FriendRequest> friendRequests;
   late final Map<String, List<ChatMessage>> chats;
 
+  /// Cerita contoh dari teman akun demo (hanya untuk demo tanpa server).
+  late final List<Story> stories;
+
   static const ratingDist = {5: 27, 4: 7, 3: 2, 2: 0, 1: 0};
 
   static const recentSearches = ['Danau Toba', 'Medan', 'Bukittinggi'];
@@ -674,6 +677,11 @@ class Seed {
     // Teman akun demo: Kevin dan Sari ikut trip Danau Toba. Putri baru mengirim permintaan.
     friends = [followers[0], followers[1]];
     friendRequests = [FriendRequest(from: followers[2], at: now.subtract(const Duration(hours: 3)))];
+    stories = [
+      Story(id: 'cs1', uid: 'kevintbn', name: 'Kevin Tambunan', handle: '@kevintbn', tint: 2, photo: 'toba', text: 'Pagi di Danau Toba', at: now.subtract(const Duration(hours: 5))),
+      Story(id: 'cs2', uid: 'kevintbn', name: 'Kevin Tambunan', handle: '@kevintbn', tint: 2, photo: 'samosir', at: now.subtract(const Duration(hours: 4))),
+      Story(id: 'cs3', uid: 'sarilubis', name: 'Sari Lubis', handle: '@sarilubis', tint: 3, photo: 'bika', text: 'Oleh-oleh wajib dari Medan', at: now.subtract(const Duration(hours: 2))),
+    ];
     final yesterday = _d(-1);
     chats = {
       'kevintbn': [

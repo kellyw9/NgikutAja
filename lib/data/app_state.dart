@@ -30,6 +30,7 @@ class CityInfo {
 class AppState extends ChangeNotifier {
     AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo, bool? liveApis})
     : seed = Seed(now ?? DateTime.now()),
+      _clockShift = now == null ? Duration.zero : now.difference(DateTime.now()),
       liveApis = liveApis ?? watchNetwork {
     me = seed.me;
     itineraries = [...seed.itineraries];
@@ -45,6 +46,7 @@ class AppState extends ChangeNotifier {
     notifications = [...seed.notifications];
     friends = [...seed.friends];
     requestsIn = [...seed.friendRequests];
+    stories = [...seed.stories];
     myFollowers = [...seed.followers];
     myFollowing = [...seed.followingPeople];
     following.addAll(myFollowing.map((p) => p.id));
@@ -121,6 +123,10 @@ class AppState extends ChangeNotifier {
   bool _gotNetEvent = false;
 
   DateTime get today => seed.today;
+
+  /// Jam berjalan: sama dengan jam HP, atau mulai dari tanggal tes kalau AppState dibuat dengan `now`.
+  DateTime get clock => DateTime.now().add(_clockShift);
+  final Duration _clockShift;
   bool online = true;
 
   // ---------------- akun ----------------
@@ -300,6 +306,7 @@ class AppState extends ChangeNotifier {
     requestsOut.clear();
     chats = {};
     activity = [];
+    stories = [];
     lastChats.clear();
     seenBy.clear();
     presence.clear();
@@ -1312,6 +1319,78 @@ class AppState extends ChangeNotifier {
   late List<String> recentSearches;
 
   bool get hasUnread => notifications.any((n) => n.unread) || activity.any((a) => !a.read);
+
+  // ---------------- cerita (story) ----------------
+  /// Cerita yang masih berlaku (24 jam) dari server, atau contoh di mode demo.
+  List<Story> stories = [];
+
+  /// Cerita yang sudah dilihat di HP ini (cincin abu-abu).
+  late final Set<String> seenStories = {...?_prefs?.getStringList('seenStories')};
+
+  /// Unggah foto lalu simpan cerita. Dipasang SocialService; gagal = melempar error.
+  Future<void> Function(Story s, String photoKey)? onPostStory;
+  void Function(Story s)? onDeleteStory;
+
+  void applyStories(List<Story> list) {
+    stories = list;
+    notifyListeners();
+  }
+
+  /// Akun yang cerita dan itinerary-nya tampil di Explore: diri sendiri, teman, dan yang diikuti.
+  Set<String> get circle => {me.id, ...following, for (final p in friends) p.id};
+
+  /// Cerita yang masih berlaku dari lingkaran akun ini, per pemilik, urut waktu.
+  Map<String, List<Story>> storiesByAuthor() {
+    final now = clock;
+    final c = circle;
+    final out = <String, List<Story>>{};
+    for (final s in [...stories]..sort((a, b) => a.at.compareTo(b.at))) {
+      if (s.expiresAt.isBefore(now) || !c.contains(s.uid)) continue;
+      out.putIfAbsent(s.uid, () => []).add(s);
+    }
+    return out;
+  }
+
+  bool allStoriesSeen(List<Story> list) => list.every((s) => seenStories.contains(s.id));
+
+  /// Urutan deretan cerita: cerita sendiri dulu, lalu yang belum dilihat, lalu yang sudah; terbaru dulu.
+  List<List<Story>> storyGroups() {
+    final groups = storiesByAuthor().values.toList();
+    int rank(List<Story> g) => g.first.uid == me.id ? 0 : (allStoriesSeen(g) ? 2 : 1);
+    return groups..sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      return r != 0 ? r : b.last.at.compareTo(a.last.at);
+    });
+  }
+
+  void markStorySeen(Story s) {
+    if (!seenStories.add(s.id)) return;
+    _prefs?.setStringList('seenStories', seenStories.toList());
+    notifyListeners();
+  }
+
+  /// Bagikan cerita. Tanpa server langsung tampil; dengan server menunggu unggahan selesai.
+  Future<void> postStory(String photoKey, String text) async {
+    final now = clock;
+    final s = Story(id: 's${now.microsecondsSinceEpoch}', uid: me.id, name: me.name, handle: me.handle, tint: me.tint, photo: photoKey, text: text.trim(), at: now);
+    final post = onPostStory;
+    if (post != null) return post(s, photoKey);
+    stories = [...stories, s];
+    notifyListeners();
+  }
+
+  void deleteStory(Story s) {
+    if (s.uid != me.id) return;
+    stories = stories.where((x) => x.id != s.id).toList();
+    onDeleteStory?.call(s);
+    notifyListeners();
+  }
+
+  /// Itinerary di beranda Explore: dari teman, yang diikuti, dan milik sendiri, terbaru dulu.
+  List<Itinerary> homeFeed() {
+    final c = circle;
+    return latest().where((x) => c.contains(x.creator.id)).toList();
+  }
 
   /// Aktivitas dari server: suka, komentar, pengikut baru, pembayaran (terbaru di depan).
   List<Activity> activity = [];

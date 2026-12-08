@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import '../../core/format.dart';
 import '../../data/app_state.dart';
 import '../../data/models.dart';
+import '../../data/services.dart' show PhotoStore;
 import 'data_service.dart' show serverReason, showSyncMessage, tintOf;
 
 /// Fitur sosial yang tersimpan di Firestore: like, jumlah dilihat, komentar, serta rating dan ulasan.
@@ -37,6 +38,42 @@ class SocialService {
     _openWatchers.clear();
     _activity?.cancel();
     _activity = null;
+    _stories?.cancel();
+    _stories = null;
+  }
+
+  static StreamSubscription<Object?>? _stories;
+
+  /// Cerita yang belum kedaluwarsa. Hanya filter waktu (tanpa indeks gabungan); pemiliknya
+  /// disaring di HP (teman dan yang diikuti).
+  void watchStories(AppState app) {
+    _stories?.cancel();
+    if (uid.isEmpty) return;
+    app.onPostStory = (s, key) => postStory(app, s, key);
+    app.onDeleteStory = (s) => _run(_db.collection('stories').doc(s.id).delete());
+    _stories = _db
+        .collection('stories')
+        .where('expiresAt', isGreaterThan: fs.Timestamp.now())
+        .limit(300)
+        .snapshots()
+        .listen((snap) => app.applyStories(storiesFrom(snap.docs)), onError: (Object e) => debugPrint('Gagal memuat cerita: $e'));
+  }
+
+  /// Unggah fotonya dulu (Cloudinary), lalu simpan cerita yang berlaku 24 jam.
+  Future<void> postStory(AppState app, Story s, String key) async {
+    final bytes = PhotoStore.get(key);
+    final upload = app.onUploadMedia;
+    final url = bytes == null || upload == null ? null : await upload(bytes, 'image');
+    if (url == null) throw StateError('Foto cerita belum bisa diunggah.');
+    await _db.collection('stories').doc(s.id).set({
+      'uid': uid,
+      'name': s.name,
+      'handle': s.handle,
+      'photo': url,
+      'text': s.text,
+      'at': fs.FieldValue.serverTimestamp(),
+      'expiresAt': fs.Timestamp.fromDate(DateTime.now().add(Story.storyLife)),
+    });
   }
 
   /// Pemantau halaman Notifikasi milik akun yang sedang masuk.
@@ -229,6 +266,22 @@ int _int(Object? v) => (v as num?)?.toInt() ?? 0;
 
 SocialStats statsFrom(Map<String, dynamic> m) =>
     SocialStats(likes: _int(m['likes']), views: _int(m['views']), ratingSum: _int(m['ratingSum']), ratingCount: _int(m['ratingCount']));
+
+List<Story> storiesFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs) => [
+  for (final d in docs)
+    if (d.data()['photo'] is String)
+      Story(
+        id: d.id,
+        uid: d.data()['uid'] as String? ?? '',
+        name: d.data()['name'] as String? ?? 'Pengguna',
+        handle: d.data()['handle'] as String? ?? '',
+        tint: tintOf(d.data()['uid'] as String? ?? ''),
+        photo: d.data()['photo'] as String,
+        text: d.data()['text'] as String? ?? '',
+        at: _time(d.data()['at']) ?? DateTime.now(),
+        expiresAt: _time(d.data()['expiresAt']),
+      ),
+];
 
 List<Activity> activityFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs) => [
   for (final d in docs)

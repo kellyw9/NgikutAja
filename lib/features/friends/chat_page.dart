@@ -319,7 +319,7 @@ class _ChatPageState extends State<ChatPage> {
                       padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 12),
                       itemCount: msgs.length + (typing ? 1 : 0),
                       itemBuilder: (_, k) {
-                        if (typing && k == 0) return const _TypingBubble();
+                        if (typing && k == 0) return const _TypingBubble(key: ValueKey('typing'));
                         final i = typing ? k - 1 : k;
                         final m = msgs[i];
                         final older = i + 1 < msgs.length ? msgs[i + 1] : null;
@@ -330,7 +330,10 @@ class _ChatPageState extends State<ChatPage> {
                         final joined = newer != null && newer.from == m.from && newer.at.difference(m.at) < const Duration(minutes: 2);
                         final mine = m.from == app.me.id;
                         final st = mine && (m.id == lastMine || m.state == SendState.failed) ? app.sendStatus(f.id, m) : null;
+                        // Kunci per pesan: saat pesan baru masuk, keadaan pemutar suara tetap ikut pesannya
+                        // (tanpa kunci, keadaan diputar dari gelembung lain bisa pindah ke gelembung baru).
                         return Column(
+                          key: ValueKey(m.id),
                           crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                           children: [
                             if (divider)
@@ -575,7 +578,7 @@ class _Bubble extends StatelessWidget {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
-        children: [?quote, VoicePlayer(src: m.audio!, seconds: m.duration ?? 0, mine: mine)],
+        children: [?quote, VoicePlayer(key: ValueKey('suara_${m.id}'), src: m.audio!, seconds: m.duration ?? 0, mine: mine)],
       );
     } else {
       body = Column(
@@ -735,7 +738,7 @@ class _VoicePlayerState extends State<VoicePlayer> {
 
 /// Teman sedang mengetik: gelembung dengan tiga titik yang naik turun bergantian.
 class _TypingBubble extends StatefulWidget {
-  const _TypingBubble();
+  const _TypingBubble({super.key});
 
   @override
   State<_TypingBubble> createState() => _TypingBubbleState();

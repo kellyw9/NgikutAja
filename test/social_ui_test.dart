@@ -196,6 +196,9 @@ void main() {
     final c = s.itinerary('medan').creator;
     s.following.remove(c.id);
     await pump(tester, s, const Scaffold(body: SearchPage()));
+    // Tab pencarian muncul setelah kolom cari diketuk.
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
     await tester.tap(find.text('Akun'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'jalanjalan');
