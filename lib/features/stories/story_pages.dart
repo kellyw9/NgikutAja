@@ -342,8 +342,10 @@ class _StoryEditorPageState extends State<StoryEditorPage> {
         it
           ..x = (it.x + d.focalPointDelta.dx / w).clamp(0.0, 1.0)
           ..y = (it.y + d.focalPointDelta.dy / h).clamp(0.0, 1.0);
-        // Stiker musik tidak diperkecil atau diputar: pemutar YouTube minimal 200 x 200 dan tegak.
-        if (it.type != 'music') {
+        // Stiker musik boleh diperbesar atau diperkecil tapi tetap tegak (pemutar YouTube tidak diputar).
+        if (it.type == 'music') {
+          it.scale = (_startScale * d.scale).clamp(.6, 1.6);
+        } else {
           it
             ..scale = (_startScale * d.scale).clamp(.4, 4.0)
             ..rotation = _startRot + d.rotation;
@@ -874,9 +876,13 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
       onOpen: (it) => _open(app, it),
       onHold: (hold) => hold ? _stop() : _go(),
       paused: _halted,
-      // Hitungan cerita diulang saat lagu mulai, supaya seluruh bagian lagu terdengar.
+      // Stiker musik dibuka: waktu cerita berhenti selama pemutar dimuat dan menunggu tombol putar.
+      onMusicOpen: _stop,
+      // Lagu mulai: hitungan cerita diulang dari awal, supaya seluruh bagian lagu terdengar.
       onMusicStart: () {
-        if (mounted && !_halted.value) _c.forward(from: 0);
+        if (!mounted) return;
+        _halted.value = false;
+        _c.forward(from: 0);
       },
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
