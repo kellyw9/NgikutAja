@@ -35,6 +35,29 @@ class SocialService {
     }
     _statWatchers.clear();
     _openWatchers.clear();
+    _activity?.cancel();
+    _activity = null;
+  }
+
+  /// Pemantau halaman Notifikasi milik akun yang sedang masuk.
+  static StreamSubscription<Object?>? _activity;
+
+  /// Aktivitas terbaru (dibuat backend) di users/{uid}/notifications.
+  void watchActivity(AppState app) {
+    _activity?.cancel();
+    if (uid.isEmpty) return;
+    final col = _db.collection('users').doc(uid).collection('notifications');
+    app.onActivityRead = (ids) {
+      final b = _db.batch();
+      for (final id in ids) {
+        b.update(col.doc(id), {'read': true});
+      }
+      _run(b.commit());
+    };
+    _activity = col.orderBy('at', descending: true).limit(60).snapshots().listen(
+      (s) => app.applyActivity(uid, activityFrom(s.docs)),
+      onError: (Object e) => debugPrint('Gagal memuat notifikasi: $e'),
+    );
   }
 
   fs.DocumentReference<Map<String, dynamic>> _stats(String itineraryId, bool remote) =>
@@ -55,6 +78,11 @@ class SocialService {
       }),
     );
     app.onCommentDeleted = (it, c) => _run(deleteComment(c));
+    // Komentar contoh bawaan (tanpa id) hanya disukai di HP ini.
+    app.onCommentLiked = (it, c, on) {
+      if (c.id != null) _run(setCommentLike(c.id!, on));
+    };
+    app.onCommentEdited = (it, c) => _run(editComment(c));
     app.onReviewSaved = (it, r, old) => _run(saveReview(it.id, r, old, remote: app.isRemote(it)));
     app.onReviewDeleted = (it, old) => _run(deleteReview(it.id, old, remote: app.isRemote(it)));
     app.onItineraryOpened = (it, countView) => open(app, it, countView: countView);
@@ -129,6 +157,13 @@ class SocialService {
 
   Future<void> deleteComment(Comment c) => _db.collection('comments').doc(c.id).delete();
 
+  /// Suka komentar: setiap akun hanya kuncinya sendiri di peta likedBy.
+  Future<void> setCommentLike(String commentId, bool on) =>
+      _db.collection('comments').doc(commentId).update({'likedBy.$uid': on ? true : fs.FieldValue.delete()});
+
+  Future<void> editComment(Comment c) =>
+      _db.collection('comments').doc(c.id).update({'text': c.text, 'editedAt': fs.FieldValue.serverTimestamp()});
+
   /// Transaksi: bintang lama dan angka gabungan dibaca dari server, bukan dari memori HP,
   /// supaya ratingSum/ratingCount tetap benar walau ulasan lama belum sempat dimuat.
   Future<void> saveReview(String itineraryId, Review r, Review? old, {required bool remote}) => _db.runTransaction((tx) async {
@@ -195,6 +230,24 @@ int _int(Object? v) => (v as num?)?.toInt() ?? 0;
 SocialStats statsFrom(Map<String, dynamic> m) =>
     SocialStats(likes: _int(m['likes']), views: _int(m['views']), ratingSum: _int(m['ratingSum']), ratingCount: _int(m['ratingCount']));
 
+List<Activity> activityFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs) => [
+  for (final d in docs)
+    Activity(
+      id: d.id,
+      kind: d.data()['kind'] as String? ?? '',
+      // Jam server bisa belum terisi sesaat setelah ditulis.
+      at: _time(d.data()['at']) ?? DateTime.now(),
+      actorId: d.data()['actorId'] as String? ?? '',
+      actorName: d.data()['actorName'] as String? ?? 'Seseorang',
+      itineraryId: d.data()['itineraryId'] as String?,
+      itineraryTitle: d.data()['itineraryTitle'] as String?,
+      text: d.data()['text'] as String?,
+      orderId: d.data()['orderId'] as String?,
+      status: d.data()['status'] as String?,
+      read: d.data()['read'] == true,
+    ),
+];
+
 List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>> docs, {DateTime? now}) {
   final at = now ?? DateTime.now();
   final list = [
@@ -214,6 +267,8 @@ List<Comment> commentsFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic
           creator: m['creator'] == true,
           replyTo: m['replyTo'] as String?,
           createdAt: created,
+          likedBy: {for (final e in ((m['likedBy'] as Map?) ?? const {}).entries) if (e.value == true) '${e.key}'},
+          edited: m['editedAt'] != null,
         );
       }(),
   ];

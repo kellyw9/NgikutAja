@@ -39,6 +39,9 @@ class AppColors {
   static const mapPark = Color(0xFFDCE8D3);
   static const myLocation = Color(0xFF1A73E8);
 
+  /// Titik status online di avatar (hijau terang supaya terbaca di avatar berwarna lembut).
+  static const online = Color(0xFF2EB872);
+
   /// Warna latar avatar inisial.
   static const tints = [Color(0xFFD3ECEF), Color(0xFFF6DFC0), Color(0xFFF4D6D0), Color(0xFFDCEBD5), Color(0xFFD9E3F3), Color(0xFFFFF1C4)];
 }

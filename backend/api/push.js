@@ -5,7 +5,7 @@
 // push ke penerimanya. Like, komentar, dan follow yang sama dalam 10 menit hanya dikabarkan sekali
 // (like lalu batal lalu like lagi tidak membanjiri HP penerima). Setiap pesan chat dikabarkan,
 // tapi pesan yang sama tidak dua kali, dan di HP penerima pesan terbaru menggantikan yang sebelumnya.
-const { pushToUser, actorName } = require('../lib/push');
+const { pushToUser, actorName, recordActivity } = require('../lib/push');
 
 const DEDUPE_MS = 10 * 60 * 1000;
 const okId = (v) => typeof v === 'string' && /^[A-Za-z0-9_.~-]{1,128}$/.test(v);
@@ -34,6 +34,8 @@ function createPushHandler({ firebase, now = () => Date.now() }) {
     let target;
     let key;
     let message;
+    // Aktivitas untuk halaman Notifikasi penerima (chat tidak dicatat; chat punya kotak masuk sendiri).
+    let activity;
     const name = () => actorName(admin, uid);
 
     if (b.kind === 'like' && okId(b.itineraryId)) {
@@ -44,6 +46,7 @@ function createPushHandler({ firebase, now = () => Date.now() }) {
       target = it.data().creatorId;
       key = b.itineraryId;
       message = { kind: 'like', title: 'Suka baru', body: `${await name()} menyukai "${it.data().title}".`, data: { itineraryId: b.itineraryId } };
+      activity = { id: `like_${b.itineraryId}_${uid}`, kind: 'like', itineraryId: b.itineraryId, itineraryTitle: String(it.data().title || '') };
     } else if (b.kind === 'comment' && okId(b.commentId)) {
       const c = await db.collection('comments').doc(b.commentId).get();
       if (!c.exists || c.data().uid !== uid) return res.status(404).json({ error: 'Komentar tidak ditemukan.' });
@@ -58,12 +61,14 @@ function createPushHandler({ firebase, now = () => Date.now() }) {
         body: `${await name()} berkomentar di "${it.data().title}": "${clip(text, 80)}"`,
         data: { itineraryId: String(c.data().itineraryId) },
       };
+      activity = { id: `comment_${b.commentId}`, kind: 'comment', itineraryId: String(c.data().itineraryId), itineraryTitle: String(it.data().title || ''), text: clip(text, 120) };
     } else if (b.kind === 'follow' && okId(b.targetUid)) {
       const f = await db.collection('users').doc(b.targetUid).collection('followers').doc(uid).get();
       if (!f.exists) return res.status(404).json({ error: 'Follow tidak ditemukan.' });
       target = b.targetUid;
       key = b.targetUid;
       message = { kind: 'follow', title: 'Pengikut baru', body: `${await name()} mulai mengikutimu.`, data: { followerUid: uid } };
+      activity = { id: `follow_${uid}`, kind: 'follow' };
     } else if (b.kind === 'chat' && okId(b.friendId) && okId(b.messageId)) {
       const pair = pairId(uid, b.friendId);
       const friendship = await db.collection('friendships').doc(pair).get();
@@ -72,12 +77,25 @@ function createPushHandler({ firebase, now = () => Date.now() }) {
       if (!msg.exists || msg.data().from !== uid) return res.status(404).json({ error: 'Pesan tidak ditemukan.' });
       target = b.friendId;
       key = b.friendId;
-      message = { kind: 'chat', title: await name(), body: clip(String(msg.data().text || ''), 100), data: { fromUid: uid }, tag: `chat_${uid}` };
+      const m = msg.data();
+      // Foto dan pesan suara tidak punya teks: notifikasi menyebut jenisnya.
+      const shared = m.itinerary && m.itinerary.title ? `Membagikan itinerary "${m.itinerary.title}"` : '';
+      const body = String(m.text || '') || (m.photo ? 'Mengirim foto' : m.audio ? 'Mengirim pesan suara' : shared || 'Pesan baru');
+      message = { kind: 'chat', title: await name(), body: clip(body, 100), data: { fromUid: uid }, tag: `chat_${uid}` };
     } else {
       return res.status(400).json({ error: 'Jenis kejadian tidak dikenal.' });
     }
 
     if (!target || target === uid) return res.status(200).json({ sent: 0, reason: 'penerima adalah pelaku sendiri' });
+
+    if (activity) {
+      const { id, ...rest } = activity;
+      try {
+        await recordActivity(admin, target, id, { ...rest, actorId: uid, actorName: await name() });
+      } catch (e) {
+        console.error('Aktivitas tidak tersimpan', id, e.message);
+      }
+    }
 
     // Satu dokumen per pelaku dan sasaran. Chat: yang dicatat pesan terakhir yang dikabarkan.
     const mark = db.collection('pushes').doc(`${b.kind}_${uid}_${key}`);

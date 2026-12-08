@@ -99,6 +99,15 @@ service cloud.firestore {
         allow read: if signedIn();
         allow write: if isUser(follower);
       }
+
+      // Notifikasi aktivitas (suka, komentar, pengikut baru, pembayaran): dibuat backend lewat
+      // Admin SDK. Pemilik hanya membaca, menandai sudah dibaca, dan menghapus.
+      match /notifications/{id} {
+        allow read, delete: if isUser(uid);
+        allow update: if isUser(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read == true;
+      }
     }
 
     // ---------- Itinerary ----------
@@ -138,7 +147,21 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.text is string
         && request.resource.data.text.size() > 0
-        && request.resource.data.text.size() <= 1000;
+        && request.resource.data.text.size() <= 1000
+        && !('likedBy' in request.resource.data)
+        && !('editedAt' in request.resource.data);
+      // Penulis boleh mengubah isinya (ditandai editedAt); akun lain hanya suka atau batal suka
+      // atas namanya sendiri di peta likedBy.
+      allow update: if signedIn() && (
+        (resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && request.resource.data.editedAt == request.time)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy'])
+          && request.resource.data.likedBy.diff(resource.data.get('likedBy', {})).affectedKeys().hasOnly([request.auth.uid])
+          && (!(request.auth.uid in request.resource.data.likedBy) || request.resource.data.likedBy[request.auth.uid] == true)));
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
@@ -214,9 +237,15 @@ service cloud.firestore {
     }
 
     // Pertemanan {a}_{b} dengan a < b. Dibuat oleh yang menerima, dan hanya kalau akun lain
-    // memang sudah mengirim permintaan. Selain putus teman, hanya ringkasan pesan terakhir yang boleh berubah.
+    // memang sudah mengirim permintaan. Selain putus teman, yang boleh berubah hanya ringkasan pesan
+    // terakhir, kapan terakhir dilihat (seen), dan tanda mengetik (typing).
     function pairOf(id) {
       return id.split('_');
+    }
+
+    // Di peta seen dan typing, setiap akun hanya boleh mengubah kuncinya sendiri.
+    function ownKeyOnly(field) {
+      return request.resource.data.get(field, {}).diff(resource.data.get(field, {})).affectedKeys().hasOnly([request.auth.uid]);
     }
 
     match /friendships/{id} {
@@ -231,12 +260,16 @@ service cloud.firestore {
           + '_' + request.auth.uid));
       allow update: if signedIn()
         && request.auth.uid in resource.data.members
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastText', 'lastFrom', 'lastAt'])
-        && request.resource.data.lastFrom == request.auth.uid;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastText', 'lastFrom', 'lastAt', 'seen', 'typing'])
+        // Ringkasan selalu atas nama salah satu anggota (pesan sebelumnya bisa milik teman setelah pesan dihapus).
+        && request.resource.data.get('lastFrom', request.auth.uid) in resource.data.members
+        && ownKeyOnly('seen')
+        && ownKeyOnly('typing');
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
 
-    // Chat hanya untuk dua akun yang berteman. Pesan tidak bisa diubah.
+    // Chat hanya untuk dua akun yang berteman. Isi pesan tidak bisa diubah; yang boleh berubah
+    // hanya reaksi, dan setiap akun hanya reaksinya sendiri. Foto dan suara wajib dari Cloudinary.
     match /chats/{id}/messages/{msg} {
       allow read: if signedIn()
         && request.auth.uid in pairOf(id)
@@ -244,11 +277,37 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.auth.uid in pairOf(id)
         && exists(/databases/$(database)/documents/friendships/$(id))
+        && request.resource.data.keys().hasOnly(['from', 'text', 'at', 'photo', 'audio', 'duration', 'replyTo', 'itinerary'])
         && request.resource.data.from == request.auth.uid
+        && request.resource.data.at == request.time
         && request.resource.data.text is string
-        && request.resource.data.text.size() > 0
-        && request.resource.data.text.size() <= 1000;
+        && request.resource.data.text.size() <= 1000
+        && (request.resource.data.text.size() > 0 || 'photo' in request.resource.data || 'audio' in request.resource.data || 'itinerary' in request.resource.data)
+        && (!('itinerary' in request.resource.data) || (request.resource.data.itinerary is map && request.resource.data.itinerary.id is string))
+        && (!('photo' in request.resource.data) || request.resource.data.photo.matches('https://res[.]cloudinary[.]com/.+'))
+        && (!('audio' in request.resource.data) || request.resource.data.audio.matches('https://res[.]cloudinary[.]com/.+'))
+        && (!('duration' in request.resource.data) || (request.resource.data.duration is int && request.resource.data.duration <= 600))
+        && (!('replyTo' in request.resource.data) || request.resource.data.replyTo is map);
+      allow update: if signedIn()
+        && request.auth.uid in pairOf(id)
+        && exists(/databases/$(database)/documents/friendships/$(id))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        && request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+        && (!(request.auth.uid in request.resource.data.reactions)
+          || (request.resource.data.reactions[request.auth.uid] is string && request.resource.data.reactions[request.auth.uid].size() <= 16));
       allow delete: if signedIn() && resource.data.from == request.auth.uid;
+    }
+
+    // Status aktif (online, kapan terakhir aktif): ditulis pemiliknya, dibaca teman saja.
+    match /presence/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid
+        || exists(/databases/$(database)/documents/friendships/$(uid < request.auth.uid ? uid + '_' + request.auth.uid : request.auth.uid + '_' + uid)));
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['online', 'at'])
+        && request.resource.data.online is bool
+        && request.resource.data.at == request.time;
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     // ---------- Pesanan tiket dan souvenir (pembayaran simulasi) ----------

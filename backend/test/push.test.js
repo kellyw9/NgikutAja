@@ -23,7 +23,7 @@ function fakeAdmin(store, { tokens = { 'tok-ani': 'ani', 'tok-budi': 'budi' }, f
   });
   const collection = (path) => ({ doc: (id) => docRef(`${path}/${id}`) });
   const firestore = () => ({ collection });
-  firestore.FieldValue = { arrayRemove: (...x) => ({ __remove: x }) };
+  firestore.FieldValue = { arrayRemove: (...x) => ({ __remove: x }), serverTimestamp: () => ({ __ts: true }) };
   const admin = {
     auth: () => ({
       verifyIdToken: async (t) => {
@@ -155,6 +155,7 @@ test('notify: pembayaran berhasil mengirim push ke pembeli berisi pesanan dan ko
   assert.equal(store['purchases/budi_1'].status, 'berhasil');
   assert.equal(f.sent[0].notification.title, 'Pembayaran berhasil');
   assert.equal(f.sent[0].notification.body, '2 Tiket masuk di Istana Maimun. Kode pesanan TRX-1.');
+  assert.equal(store['users/budi/notifications/payment_budi_1'].status, 'berhasil', 'tercatat di halaman Notifikasi');
 });
 
 test('notify: push gagal tidak membuat notifikasi Midtrans dibalas error', async () => {
@@ -220,4 +221,38 @@ test('chat: bawaan nyala walau interaksi sosial mati, bisa dimatikan dengan pili
   const res = await call(createPushHandler({ firebase: f.firebase }), 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm1' });
   assert.equal(res.body.sent, 0);
   assert.equal(f.sent.length, 0);
+});
+
+test('chat: foto dan pesan suara diberi keterangan karena tidak punya teks', async () => {
+  const store = chatStore();
+  store['chats/ani_budi/messages/p1'] = { from: 'ani', text: '', photo: 'https://res.cloudinary.com/x/image/upload/a.jpg' };
+  store['chats/ani_budi/messages/v1'] = { from: 'ani', text: '', audio: 'https://res.cloudinary.com/x/video/upload/a.m4a', duration: 4 };
+  const f = fakeAdmin(store);
+  const handler = createPushHandler({ firebase: f.firebase });
+  await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'p1' });
+  await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'v1' });
+  assert.equal(f.sent[0].notification.body, 'Mengirim foto');
+  assert.equal(f.sent[1].notification.body, 'Mengirim pesan suara');
+});
+
+test('aktivitas tersimpan di Notifikasi penerima, walau push dimatikan; chat tidak dicatat', async () => {
+  const store = chatStore();
+  store['users/budi'].pushPrefs = { social: false, payments: true };
+  const f = fakeAdmin(store);
+  const handler = createPushHandler({ firebase: f.firebase });
+  await call(handler, 'tok-ani', { kind: 'like', itineraryId: 'it1' });
+  await call(handler, 'tok-ani', { kind: 'comment', commentId: 'c1' });
+  await call(handler, 'tok-ani', { kind: 'follow', targetUid: 'budi' });
+  await call(handler, 'tok-ani', { kind: 'chat', friendId: 'budi', messageId: 'm1' });
+  assert.equal(f.sent.length, 1, 'hanya chat yang dikirim sebagai push (sosial dimatikan)');
+  const like = store['users/budi/notifications/like_it1_ani'];
+  assert.equal(like.kind, 'like');
+  assert.equal(like.actorId, 'ani');
+  assert.equal(like.actorName, 'Ani Lubis');
+  assert.equal(like.itineraryTitle, 'Medan 3 Hari');
+  assert.equal(like.read, false);
+  assert.equal(store['users/budi/notifications/comment_c1'].text, 'Bagus sekali rutenya');
+  assert.equal(store['users/budi/notifications/follow_ani'].kind, 'follow');
+  const keys = Object.keys(store).filter((k) => k.startsWith('users/budi/notifications/'));
+  assert.equal(keys.length, 3, 'pesan chat tidak masuk Notifikasi');
 });

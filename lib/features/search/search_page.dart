@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../../data/places.dart';
+import '../explore/creator_profile_page.dart';
 import '../explore/itinerary_detail_page.dart';
 import '../places/place_page.dart';
 
@@ -153,9 +156,15 @@ class _SearchPageState extends State<SearchPage> {
       children: [
         const TabHeader('Cari'),
         _searchRow(),
-        if (submitted == null || typing)
-          TabStrip(items: const ['Kota', 'Itinerary'], active: mode, onChanged: (m) => setState(() => mode = m)),
-        Expanded(child: typing ? _suggestions(app) : (submitted == null ? _idle(app) : _results(app, submitted!))),
+        // Tab tetap terlihat di hasil, supaya kata kunci yang sama bisa dicari sebagai kota, itinerary, atau akun.
+        TabStrip(items: const ['Kota', 'Itinerary', 'Akun'], active: mode, onChanged: (m) => setState(() => mode = m)),
+        Expanded(
+          child: mode == 'Akun' && (typing || submitted != null)
+              ? PeopleResults(query: typing ? input.text.trim() : submitted!)
+              : typing
+              ? _suggestions(app)
+              : (submitted == null ? _idle(app) : _results(app, submitted!)),
+        ),
       ],
     );
   }
@@ -185,7 +194,7 @@ class _SearchPageState extends State<SearchPage> {
                     textInputAction: TextInputAction.search,
                     onChanged: (_) => setState(() {}),
                     onSubmitted: _submit,
-                    decoration: InputDecoration.collapsed(hintText: 'Cari kota atau itinerary', hintStyle: AppText.body.muted),
+                    decoration: InputDecoration.collapsed(hintText: 'Cari kota, itinerary, atau akun', hintStyle: AppText.body.muted),
                   ),
                 ),
                 if (input.text.isNotEmpty)
@@ -651,4 +660,154 @@ class _SquareThumb extends RangeSliderThumbShape {
         ..strokeWidth = 2,
     );
   }
+}
+
+/// Hasil pencarian akun: creator dan pengguna, dengan tombol Ikuti. Dicari setelah berhenti mengetik sebentar.
+class PeopleResults extends StatefulWidget {
+  const PeopleResults({super.key, required this.query});
+  final String query;
+
+  @override
+  State<PeopleResults> createState() => _PeopleResultsState();
+}
+
+class _PeopleResultsState extends State<PeopleResults> {
+  Timer? _wait;
+  Future<List<Person>>? _future;
+  String _asked = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(PeopleResults old) {
+    super.didUpdateWidget(old);
+    if (old.query != widget.query) _schedule();
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
+
+  void _schedule() {
+    _wait?.cancel();
+    _wait = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted || widget.query == _asked) return;
+      setState(() {
+        _asked = widget.query;
+        _future = _search(AppScope.read(context), widget.query);
+      });
+    });
+  }
+
+  /// Akun dari server ditambah creator itinerary yang ada di feed (termasuk contoh bawaan).
+  static Future<List<Person>> _search(AppState app, String q) async {
+    final t = q.toLowerCase().replaceFirst('@', '');
+    if (t.length < 2) return const [];
+    List<Person> found;
+    try {
+      found = await app.searchPeople(q);
+    } catch (e) {
+      debugPrint('Cari akun gagal: $e');
+      found = const [];
+    }
+    final out = <String, Person>{for (final p in found) p.id: p};
+    for (final it in app.itineraries) {
+      final c = it.creator;
+      if (c.id == app.me.id || out.containsKey(c.id)) continue;
+      if (c.handle.toLowerCase().contains(t) || c.name.toLowerCase().contains(t)) out[c.id] = Person(c.name, c.handle, c.tint, c.id);
+    }
+    return out.values.toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    if (widget.query.replaceFirst('@', '').length < 2) {
+      return Padding(
+        padding: const EdgeInsets.all(kMargin),
+        child: Text('Ketik minimal 2 huruf dari nama atau username.', style: AppText.body.muted),
+      );
+    }
+    return FutureBuilder<List<Person>>(
+      future: _future,
+      builder: (_, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+        }
+        final list = snap.data ?? const [];
+        if (list.isEmpty) {
+          return EmptyState(icon: 'person', title: 'Akun tidak ditemukan', text: 'Coba username lain, misalnya @jalanjalanmedan.');
+        }
+        return ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            for (final p in list)
+              () {
+                // Pakai objek creator yang sudah dimuat supaya angka pengikutnya ikut berubah.
+                final c =
+                    app.itineraries.where((x) => x.creator.id == p.id).firstOrNull?.creator ??
+                    Creator(id: p.id, name: p.name, handle: p.handle, tint: p.tint, bio: '', followers: -1, following: -1);
+                final on = app.isFollowing(c);
+                final itins = app.byCreator(c).where((x) => !x.isDraft).length;
+                return _PersonResult(
+                  p,
+                  sub: itins == 0 ? p.handle : '${p.handle}, $itins itinerary',
+                  following: on,
+                  onFollow: () {
+                    if (requireLogin(context)) app.toggleFollow(c);
+                  },
+                  onTap: () => push(context, CreatorProfilePage(c: c)),
+                );
+              }(),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PersonResult extends StatelessWidget {
+  const _PersonResult(this.p, {required this.sub, required this.following, required this.onFollow, required this.onTap});
+  final Person p;
+  final String sub;
+  final bool following;
+  final VoidCallback onFollow;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tap(
+    onTap: onTap,
+    label: '${p.name}, $sub',
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 8),
+      child: Row(
+        children: [
+          Avatar(p.name, size: 48, tint: p.tint),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(p.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(sub, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          NgButton(
+            following ? 'Mengikuti' : 'Ikuti',
+            kind: following ? BtnKind.ghost : BtnKind.primary,
+            size: BtnSize.md,
+            onPressed: onFollow,
+          ),
+        ],
+      ),
+    ),
+  );
 }

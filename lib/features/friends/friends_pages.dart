@@ -6,14 +6,20 @@ import 'package:permission_handler/permission_handler.dart' show Permission;
 
 import '../../widgets/ui.dart';
 import '../service/permission_service.dart';
+import 'chat_page.dart';
+
+export 'chat_page.dart' show ChatPage, VoicePlayer;
 
 /// Baris orang: avatar, nama, username, aksi di kanan.
 class PersonRow extends StatelessWidget {
-  const PersonRow(this.p, {super.key, this.sub, this.trailing, this.onTap});
+  const PersonRow(this.p, {super.key, this.sub, this.trailing, this.onTap, this.online = false});
   final Person p;
   final String? sub;
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// Titik hijau di avatar (teman yang sedang online).
+  final bool online;
 
   @override
   Widget build(BuildContext context) => Tap(
@@ -24,7 +30,7 @@ class PersonRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 8),
         child: Row(
           children: [
-            Avatar(p.name, size: 40, tint: p.tint),
+            OnlineAvatar(p.name, size: 40, tint: p.tint, online: online),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -146,6 +152,8 @@ class _FriendsPageState extends State<FriendsPage> {
                 if (i > 0) const NgDivider(inset: kMargin + 52),
                 PersonRow(
                   app.friends[i],
+                  online: app.isOnline(app.friends[i].id),
+                  sub: app.activeText(app.friends[i].id, DateTime.now()) ?? app.friends[i].handle,
                   onTap: () => openChat(context, app.friends[i]),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -450,7 +458,18 @@ class _ChatListPageState extends State<ChatListPage> {
                   )
                 : ListView(
                     padding: const EdgeInsets.symmetric(vertical: 8),
-                    children: [for (final p in list) _InboxRow(p, last: app.lastMessageWith(p.id), unread: app.isUnread(p.id), mine: app.me.id, now: now)],
+                    children: [
+                      for (final p in list)
+                        _InboxRow(
+                          p,
+                          last: app.lastMessageWith(p.id),
+                          unread: app.isUnread(p.id),
+                          mine: app.me.id,
+                          now: now,
+                          online: app.isOnline(p.id),
+                          typing: app.isTyping(p.id),
+                        ),
+                    ],
                   ),
           ),
         ],
@@ -461,17 +480,19 @@ class _ChatListPageState extends State<ChatListPage> {
 
 /// Satu percakapan: avatar, nama dan waktu, potongan pesan terakhir, titik teal kalau belum dibaca.
 class _InboxRow extends StatelessWidget {
-  const _InboxRow(this.p, {required this.last, required this.unread, required this.mine, required this.now});
+  const _InboxRow(this.p, {required this.last, required this.unread, required this.mine, required this.now, this.online = false, this.typing = false});
   final Person p;
   final ChatMessage? last;
   final bool unread;
   final String mine;
   final DateTime now;
+  final bool online;
+  final bool typing;
 
   @override
   Widget build(BuildContext context) {
     final m = last;
-    final preview = m == null ? 'Belum ada pesan' : '${m.from == mine ? 'Kamu: ' : ''}${m.text}';
+    final preview = typing ? 'sedang mengetik...' : (m == null ? 'Belum ada pesan' : '${m.from == mine ? 'Kamu: ' : ''}${m.summary}');
     return Semantics(
       button: true,
       label: '${p.name}${unread ? ', pesan baru' : ''}. $preview${m == null ? '' : ', ${chatTime(m.at, now)}'}',
@@ -483,7 +504,7 @@ class _InboxRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10),
             child: Row(
               children: [
-                Avatar(p.name, size: 52, tint: p.tint),
+                OnlineAvatar(p.name, size: 52, tint: p.tint, online: online),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -501,7 +522,7 @@ class _InboxRow extends StatelessWidget {
                           Expanded(
                             child: Text(
                               preview,
-                              style: unread ? AppText.smallStrong : AppText.small.muted,
+                              style: typing ? AppText.small.c(AppColors.primaryStrong) : (unread ? AppText.smallStrong : AppText.small.muted),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -522,183 +543,4 @@ class _InboxRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Percakapan dengan satu teman.
-class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.friend});
-  final Person friend;
-
-  @override
-  State<ChatPage> createState() => _ChatPageState();
-}
-
-class _ChatPageState extends State<ChatPage> {
-  final input = TextEditingController();
-  final scroll = ScrollController();
-  StreamSubscription<List<ChatMessage>>? _sub;
-  late final AppState _app;
-
-  @override
-  void initState() {
-    super.initState();
-    final app = _app = AppScope.read(context);
-    app.openChatWith = widget.friend.id;
-    WidgetsBinding.instance.addPostFrameCallback((_) => app.markChatRead(widget.friend.id));
-    final watch = app.onWatchChat;
-    if (watch != null) {
-      _sub = watch(widget.friend.id).listen((list) => app.applyChat(widget.friend.id, list), onError: (Object _) {});
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_app.openChatWith == widget.friend.id) _app.openChatWith = null;
-    final app = _app, id = widget.friend.id;
-    WidgetsBinding.instance.addPostFrameCallback((_) => app.markChatRead(id));
-    _sub?.cancel();
-    input.dispose();
-    scroll.dispose();
-    super.dispose();
-  }
-
-  void _send() {
-    final app = AppScope.read(context);
-    if (app.sendMessage(widget.friend, input.text) == null) return;
-    input.clear();
-    setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final f = widget.friend;
-    final friend = app.isFriend(f.id);
-    // Terbaru di bawah: daftar dibalik supaya otomatis menempel ke pesan terakhir.
-    final msgs = app.chatWith(f.id).reversed.toList();
-    final now = DateTime.now();
-    return Scaffold(
-      backgroundColor: AppColors.ground,
-      appBar: NgAppBar(title: f.name, sub: f.handle),
-      body: Column(
-        children: [
-          Expanded(
-            child: msgs.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(kMargin),
-                      child: Text(
-                        friend ? 'Mulai obrolan dengan ${f.name}. Pesan hanya terlihat oleh kalian berdua.' : 'Kalian belum berteman.',
-                        style: AppText.body.muted,
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    controller: scroll,
-                    reverse: true,
-                    padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 12),
-                    itemCount: msgs.length,
-                    itemBuilder: (_, i) {
-                      final m = msgs[i];
-                      final mine = m.from == app.me.id;
-                      // Tanggal ditulis di atas pesan pertama setiap hari.
-                      final firstOfDay = i == msgs.length - 1 || !sameDay(msgs[i + 1].at, m.at);
-                      return Column(
-                        children: [
-                          if (firstOfDay)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              child: Text(sameDay(m.at, now) ? 'Hari ini' : dateLong(m.at), style: AppText.small.muted),
-                            ),
-                          _Bubble(m, mine: mine),
-                        ],
-                      );
-                    },
-                  ),
-          ),
-          Material(
-            color: AppColors.surface,
-            child: SafeArea(
-              top: false,
-              child: Container(
-                decoration: const BoxDecoration(border: Border(top: BorderSide(color: AppColors.line))),
-                padding: const EdgeInsets.fromLTRB(kMargin, 8, 8, 8),
-                child: friend
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: input,
-                              minLines: 1,
-                              maxLines: 4,
-                              maxLength: 1000,
-                              textCapitalization: TextCapitalization.sentences,
-                              style: AppText.body,
-                              onChanged: (_) => setState(() {}),
-                              decoration: InputDecoration(
-                                hintText: 'Tulis pesan',
-                                counterText: '',
-                                isDense: true,
-                                filled: true,
-                                fillColor: AppColors.surfaceSoft,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(AppRadius.control),
-                                  borderSide: const BorderSide(color: AppColors.control),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(AppRadius.control),
-                                  borderSide: const BorderSide(color: AppColors.control),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          IconBtn('arrow_forward', label: 'Kirim pesan', onTap: input.text.trim().isEmpty ? null : _send),
-                        ],
-                      )
-                    : Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Text('Chat hanya bisa dengan teman.', style: AppText.body.muted),
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Bubble extends StatelessWidget {
-  const _Bubble(this.m, {required this.mine});
-  final ChatMessage m;
-  final bool mine;
-
-  @override
-  Widget build(BuildContext context) => Align(
-    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-    child: ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .75),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 6),
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-        decoration: BoxDecoration(
-          color: mine ? AppColors.ink : AppColors.surface,
-          borderRadius: BorderRadius.circular(AppRadius.card),
-          border: mine ? null : Border.all(color: AppColors.line),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(m.text, style: AppText.body.c(mine ? AppColors.white : AppColors.ink)),
-            const SizedBox(height: 2),
-            Text(_clock(m.at), style: AppText.small.c(mine ? AppColors.tealPale : AppColors.muted)),
-          ],
-        ),
-      ),
-    ),
-  );
 }

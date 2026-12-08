@@ -380,11 +380,15 @@ class Comment {
     this.id,
     this.uid,
     this.createdAt,
-  });
+    Set<String>? likedBy,
+    this.edited = false,
+  }) : likedBy = likedBy ?? {};
   final String name;
   final int tint;
   final String time;
-  final String text;
+
+  /// Bisa diubah penulisnya (lalu ditandai [edited]).
+  String text;
   final bool creator;
   final String? replyTo;
 
@@ -392,6 +396,10 @@ class Comment {
   final String? id;
   final String? uid;
   final DateTime? createdAt;
+
+  /// Akun yang menyukai komentar ini.
+  final Set<String> likedBy;
+  bool edited;
 }
 
 /// Angka gabungan satu itinerary yang disimpan di server (like, dilihat, rating).
@@ -511,6 +519,36 @@ class Transaction {
 
 enum NotifKind { reminder, invite, payment, departure, like, comment }
 
+/// Aktivitas di halaman Notifikasi dari server (dibuat backend): 'like', 'comment', 'follow', 'payment'.
+class Activity {
+  Activity({
+    required this.id,
+    required this.kind,
+    required this.at,
+    this.actorId = '',
+    this.actorName = '',
+    this.itineraryId,
+    this.itineraryTitle,
+    this.text,
+    this.orderId,
+    this.status,
+    this.read = false,
+  });
+  final String id;
+  final String kind;
+  final DateTime at;
+  final String actorId;
+  final String actorName;
+  final String? itineraryId;
+  final String? itineraryTitle;
+
+  /// Potongan komentar, atau rincian pembayaran.
+  final String? text;
+  final String? orderId;
+  final String? status;
+  bool read;
+}
+
 class AppNotification {
   AppNotification({
     required this.id,
@@ -563,12 +601,97 @@ class FriendRequest {
 /// Hubungan akun ini dengan akun lain.
 enum FriendState { none, sent, incoming, friend }
 
+/// Kutipan pesan yang dibalas: id, pengirim, dan ringkasan isinya.
+class ChatReply {
+  const ChatReply({required this.id, required this.from, required this.text});
+  final String id;
+  final String from;
+  final String text;
+
+  Map<String, dynamic> toMap() => {'id': id, 'from': from, 'text': text};
+
+  static ChatReply? fromMap(Object? m) =>
+      m is Map ? ChatReply(id: '${m['id'] ?? ''}', from: '${m['from'] ?? ''}', text: '${m['text'] ?? ''}') : null;
+}
+
+/// Itinerary yang dibagikan lewat chat: salinan kecil supaya kartunya tetap tampil walau
+/// itinerary aslinya belum dimuat.
+class SharedItinerary {
+  const SharedItinerary({required this.id, required this.title, required this.city, required this.days, required this.handle, this.cover});
+  final String id;
+  final String title;
+  final String city;
+  final int days;
+  final String handle;
+  final String? cover;
+
+  Map<String, dynamic> toMap() => {'id': id, 'title': title, 'city': city, 'days': days, 'handle': handle, 'cover': ?cover};
+
+  static SharedItinerary? fromMap(Object? m) => m is Map
+      ? SharedItinerary(
+          id: '${m['id'] ?? ''}',
+          title: '${m['title'] ?? ''}',
+          city: '${m['city'] ?? ''}',
+          days: (m['days'] as num?)?.toInt() ?? 0,
+          handle: '${m['handle'] ?? ''}',
+          cover: m['cover'] as String?,
+        )
+      : null;
+}
+
+/// Keadaan pesan milik sendiri sebelum diterima server.
+enum SendState { sent, sending, failed }
+
 class ChatMessage {
-  ChatMessage({required this.id, required this.from, required this.text, required this.at});
+  ChatMessage({
+    required this.id,
+    required this.from,
+    required this.text,
+    required this.at,
+    this.photo,
+    this.audio,
+    this.duration,
+    this.reply,
+    this.itinerary,
+    Map<String, String>? reactions,
+    this.state = SendState.sent,
+  }) : reactions = reactions ?? {};
   final String id;
 
   /// uid pengirim.
   final String from;
   final String text;
   final DateTime at;
+
+  /// Foto: alamat Cloudinary, atau kunci `mem:` selama masih diunggah.
+  final String? photo;
+
+  /// Pesan suara: alamat Cloudinary, atau path file di HP selama masih diunggah.
+  final String? audio;
+
+  /// Panjang pesan suara dalam detik.
+  final int? duration;
+
+  final ChatReply? reply;
+
+  /// Itinerary yang dibagikan (kartu di chat).
+  final SharedItinerary? itinerary;
+
+  /// Reaksi emoji per uid.
+  final Map<String, String> reactions;
+
+  SendState state;
+
+  bool get isPhoto => photo != null;
+  bool get isVoice => audio != null;
+
+  /// Isi singkat untuk kutipan balasan, notifikasi, dan kotak masuk.
+  String get summary => isPhoto ? 'Foto' : (isVoice ? 'Pesan suara' : (itinerary != null ? 'Membagikan itinerary' : text));
+}
+
+/// Status aktif teman: sedang membuka aplikasi, atau kapan terakhir aktif.
+class Presence {
+  const Presence({required this.online, this.at});
+  final bool online;
+  final DateTime? at;
 }
