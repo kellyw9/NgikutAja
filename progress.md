@@ -148,7 +148,18 @@ Diuji di emulator dan HP Samsung (8 Desember, setelah rules dan backend dipasang
 - **Cari jadi jelajah**: kota populer, tempat wisata, dan grid Trending yang dulu di Explore. Tab Kota/Itinerary/Akun dan riwayat pencarian muncul saat kolom cari diketuk.
 - **Cerita**: foto (kamera atau galeri) dengan teks pendek, berlaku 24 jam (`stories/{id}`, foto di Cloudinary). Pemutar layar penuh: garis kemajuan, ketuk kanan/kiri, tahan untuk jeda, geser ke bawah untuk menutup, balas teman lewat chat (berkutipan "Cerita") atau kirim hati, hapus cerita sendiri. Rules diuji di emulator: 179 dari 179.
 
-Perlu dipasang: `firebase deploy --only firestore:rules --project ngikutaja-f9341` (rules cerita belum ada di server) dan `npx vercel --prod` di `backend/`. Sebelum itu, server menolak reaksi, dilihat, mengetik, status aktif, foto, suara, dan notifikasi (aplikasi tetap jalan, fitur itu belum tersimpan).
+**Editor cerita seperti contoh video** (rekaman Instagram di `assets/`):
+
+- Mulai dari kamera, galeri, atau "Teks saja" di atas latar warna (ganti warna dengan ikon palet).
+- Teks (Aa) dengan tujuh warna dan latar teks; semua hiasan bisa digeser, dicubit untuk memperbesar atau memutar, dan diseret ke tempat sampah.
+- Laci stiker dengan kolom cari: Lokasi, Sebut (@teman), Itinerary (kartu yang bisa diketuk penonton), Pertanyaan, Polling, Slider emoji, Hitung mundur, Cuaca (Open-Meteo dari lokasi HP), Jam, Tagar, Emoji.
+- Keterangan, lalu bagikan ke **Cerita Anda** (teman dan pengikut) atau **Teman Dekat** (hanya teman; koleksi `closeStories`, rules menolak akun lain). Keluar dari editor yang berisi meminta konfirmasi.
+- Pemutar: penonton memilih di polling (lalu melihat persentase), menggeser slider, menjawab pertanyaan (hanya pemilik yang melihat jawabannya), dan mengetuk stiker lokasi, tagar, sebut, atau itinerary. Pemilik melihat "Dilihat oleh", hasil polling, rata-rata slider, dan jawaban.
+- Tidak dibuat: musik (butuh sumber lagu berlisensi) dan GIF (butuh kunci layanan GIF).
+
+Rules diuji di emulator: 200 dari 200. Tes otomatis: 333.
+
+Perlu dipasang: `firebase deploy --only firestore:rules --project ngikutaja-f9341` (rules cerita dan Teman Dekat belum ada di server) dan `npx vercel --prod` di `backend/` kalau belum. Sebelum itu, server menolak reaksi, dilihat, mengetik, status aktif, foto, suara, dan notifikasi (aplikasi tetap jalan, fitur itu belum tersimpan).
 
 ### Uji di HP Samsung dengan akun (8 Desember)
 

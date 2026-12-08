@@ -298,22 +298,94 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.from == request.auth.uid;
     }
 
-    // Cerita (story): satu foto Cloudinary dengan teks pendek, berlaku paling lama sekitar 24 jam.
-    // Dibaca akun yang login (aplikasi menampilkan hanya milik teman dan yang diikuti). Tidak bisa diubah.
+    // ---------- Cerita (story), berlaku paling lama sekitar 24 jam ----------
+    // stories: untuk teman dan pengikut (dibaca akun yang login; aplikasi menyaring pemiliknya).
+    // closeStories: Teman Dekat, hanya pemilik dan temannya yang bisa membaca.
+    // Isi: foto Cloudinary atau latar warna, hiasan (teks dan stiker) paling banyak 30, keterangan pendek.
+    function friendPair(a, b) {
+      return a < b ? a + '_' + b : b + '_' + a;
+    }
+    function isFriendOf(other) {
+      return exists(/databases/$(database)/documents/friendships/$(friendPair(other, request.auth.uid)));
+    }
+    function storyShapeOk(aud) {
+      let d = request.resource.data;
+      return d.uid == request.auth.uid
+        && d.keys().hasOnly(['uid', 'name', 'handle', 'photo', 'background', 'text', 'items', 'audience', 'at', 'expiresAt'])
+        && d.audience == aud
+        && d.photo is string
+        && (d.photo == '' ? d.get('background', null) is int : d.photo.matches('https://res[.]cloudinary[.]com/.+'))
+        && d.text is string && d.text.size() <= 200
+        && d.items is list && d.items.size() <= 30
+        && d.at == request.time
+        && d.expiresAt is timestamp
+        && d.expiresAt > request.time
+        && d.expiresAt <= request.time + duration.value(25, 'h');
+    }
+    // Tanggapan penonton, ditulis atas namanya sendiri (dokumen = uid penonton).
+    function voteOk(uid) {
+      return request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['poll', 'slider', 'at'])
+        && request.resource.data.at == request.time;
+    }
+    function answerOk(uid) {
+      return request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'text', 'at'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 300
+        && request.resource.data.at == request.time;
+    }
+    function viewOk(uid) {
+      return request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'at'])
+        && request.resource.data.at == request.time;
+    }
+
     match /stories/{id} {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'name', 'handle', 'photo', 'text', 'at', 'expiresAt'])
-        && request.resource.data.photo is string
-        && request.resource.data.photo.matches('https://res[.]cloudinary[.]com/.+')
-        && request.resource.data.text is string
-        && request.resource.data.text.size() <= 200
-        && request.resource.data.at == request.time
-        && request.resource.data.expiresAt is timestamp
-        && request.resource.data.expiresAt > request.time
-        && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
+      allow create: if signedIn() && storyShapeOk('all');
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      function owner() {
+        return get(/databases/$(database)/documents/stories/$(id)).data.uid;
+      }
+      // Hasil polling dan slider terlihat semua penonton; jawaban dan daftar penonton hanya pemilik.
+      match /votes/{uid} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && voteOk(uid);
+      }
+      match /answers/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || owner() == request.auth.uid);
+        allow create, update: if signedIn() && answerOk(uid);
+      }
+      match /views/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || owner() == request.auth.uid);
+        allow create, update: if signedIn() && viewOk(uid);
+      }
+    }
+
+    match /closeStories/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isFriendOf(resource.data.uid));
+      allow create: if signedIn() && storyShapeOk('friends');
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      function owner() {
+        return get(/databases/$(database)/documents/closeStories/$(id)).data.uid;
+      }
+      function canSee() {
+        return owner() == request.auth.uid || isFriendOf(owner());
+      }
+      match /votes/{uid} {
+        allow read: if signedIn() && canSee();
+        allow create, update: if signedIn() && canSee() && voteOk(uid);
+      }
+      match /answers/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || owner() == request.auth.uid);
+        allow create, update: if signedIn() && canSee() && answerOk(uid);
+      }
+      match /views/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || owner() == request.auth.uid);
+        allow create, update: if signedIn() && canSee() && viewOk(uid);
+      }
     }
 
     // Status aktif (online, kapan terakhir aktif): ditulis pemiliknya, dibaca teman saja.

@@ -55,7 +55,7 @@ void main() {
 
     test('bagikan tanpa server langsung tampil; hapus hanya cerita sendiri', () async {
       final s = demo();
-      await s.postStory(PhotoStore.put(Uint8List.fromList([1, 2])), 'Halo Toba');
+      await s.postStory(photoKey: PhotoStore.put(Uint8List.fromList([1, 2])), caption: 'Halo Toba');
       final mine = s.stories.last;
       expect(mine.uid, s.me.id);
       expect(mine.text, 'Halo Toba');
@@ -74,11 +74,13 @@ void main() {
         ..signInExternal(uid: 'ana01', name: 'Ana', handle: '@ana');
       s.onUploadMedia = (bytes, kind) async => 'https://res.cloudinary.com/x/image/upload/s.jpg';
       final social = SocialService('ana01', db: db)..watchStories(s);
-      await s.postStory(PhotoStore.put(Uint8List.fromList([1])), 'Pagi');
+      await s.postStory(photoKey: PhotoStore.put(Uint8List.fromList([1])), caption: 'Pagi', items: [StoryItem(type: 'text', data: {'text': 'Hai'})]);
       final doc = (await db.collection('stories').get()).docs.single.data();
       expect(doc['photo'], 'https://res.cloudinary.com/x/image/upload/s.jpg');
       expect(doc['text'], 'Pagi');
       expect(doc['uid'], 'ana01');
+      expect(doc['audience'], 'all');
+      expect(((doc['items'] as List).single as Map)['type'], 'text');
       final read = storiesFrom((await db.collection('stories').get()).docs).single;
       expect(read.expiresAt.isAfter(DateTime.now().add(const Duration(hours: 23))), isTrue);
       SocialService.stopAll();
@@ -90,7 +92,7 @@ void main() {
         ..onboarded = true
         ..signInExternal(uid: 'ana01', name: 'Ana', handle: '@ana');
       SocialService('ana01', db: FakeFirebaseFirestore()).watchStories(s);
-      expect(s.postStory(PhotoStore.put(Uint8List.fromList([1])), ''), throwsA(isA<StateError>()));
+      expect(s.postStory(photoKey: PhotoStore.put(Uint8List.fromList([1]))), throwsA(isA<StateError>()));
       SocialService.stopAll();
     });
   });
@@ -124,6 +126,95 @@ void main() {
       expect(last.text, 'Keren, di mana ini?');
       expect(last.reply?.id, 'cs2');
       expect(last.reply?.text, 'Cerita');
+      await tester.pump(const Duration(seconds: 10));
+    });
+  });
+
+  group('Editor dan stiker', () {
+    test('hiasan tersimpan dan terbaca utuh', () {
+      final it = StoryItem(type: 'poll', x: .3, y: .7, scale: 1.4, rotation: .2, data: {'question': 'Ikut?', 'options': ['Ikut', 'Lain kali']});
+      final back = StoryItem.fromMap(it.toMap())!;
+      expect(back.type, 'poll');
+      expect(back.x, .3);
+      expect(back.scale, 1.4);
+      expect(back.data['options'], ['Ikut', 'Lain kali']);
+      expect(StoryItem.fromMap({'x': 1}), isNull);
+    });
+
+    test('Teman Dekat hanya tampil untuk teman; cerita teks memakai latar warna', () async {
+      final s = demo();
+      final kevin = s.friends[0];
+      s.applyStories([
+        Story(id: 'k1', uid: kevin.id, name: kevin.name, photo: '', background: 0xFF258C9B, audience: 'friends', at: DateTime(2026, 11, 4, 9)),
+        Story(id: 'x1', uid: 'putrihsb', name: 'Putri', photo: 'toba', audience: 'friends', at: DateTime(2026, 11, 4, 9)),
+      ]);
+      s.following.add('putrihsb');
+      final ids = s.storiesByAuthor().values.expand((x) => x).map((x) => x.id);
+      expect(ids, ['k1'], reason: 'Putri bukan teman: cerita Teman Dekat-nya tidak tampil');
+      await s.postStory(background: 0xFF0C4A57, items: [StoryItem(type: 'text', data: {'text': 'Halo'})], audience: 'friends');
+      final mine = s.stories.last;
+      expect(mine.photo, '');
+      expect(mine.background, 0xFF0C4A57);
+      expect(mine.closeFriends, isTrue);
+    });
+
+    test('Teman Dekat tersimpan di koleksi terpisah; polling dan jawaban tersimpan', () async {
+      final db = FakeFirebaseFirestore();
+      final s = AppState(null, now: DateTime(2026, 11, 4, 9, 41), watchNetwork: false)
+        ..onboarded = true
+        ..signInExternal(uid: 'ana01', name: 'Ana', handle: '@ana');
+      SocialService('ana01', db: db).watchStories(s);
+      await s.postStory(background: 0xFF0C4A57, items: [StoryItem(type: 'question', data: {'prompt': 'Tanya aku'})], audience: 'friends');
+      final close = await db.collection('closeStories').get();
+      expect(close.docs.single.data()['audience'], 'friends');
+      expect((await db.collection('stories').get()).docs, isEmpty);
+
+      final other = Story(id: 'p1', uid: 'budi02', name: 'Budi', photo: 'toba', at: DateTime(2026, 11, 4, 9));
+      s.voteStory(other, poll: 1);
+      s.answerStory(other, 'Bika Ambon');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect((await db.collection('stories').doc('p1').collection('votes').doc('ana01').get()).data()!['poll'], 1);
+      expect((await db.collection('stories').doc('p1').collection('answers').doc('ana01').get()).data()!['text'], 'Bika Ambon');
+      expect(s.myVote(other)?.poll, 1);
+      SocialService.stopAll();
+    });
+
+    testWidgets('editor: tulis teks (Aa) lalu bagikan ke Cerita Anda', (tester) async {
+      final s = demo();
+      final before = s.stories.length;
+      await pump(tester, s, const StoryEditorPage());
+      await tester.tap(find.bySemanticsLabel('Tambah teks'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).first, 'Sampai di Toba');
+      await tester.tap(find.text('Selesai'));
+      await tester.pump();
+      expect(find.text('Sampai di Toba'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel(RegExp('^Bagikan ke Cerita Anda')));
+      await tester.pumpAndSettle();
+      expect(s.stories.length, before + 1);
+      expect(s.stories.last.items.single.str('text'), 'Sampai di Toba');
+      expect(s.stories.last.audience, 'all');
+    });
+
+    testWidgets('pemutar: pilih di polling lalu persentase tampil', (tester) async {
+      final s = demo();
+      final kevin = s.friends[0];
+      s.applyStories([
+        Story(
+          id: 'pp',
+          uid: kevin.id,
+          name: kevin.name,
+          photo: 'toba',
+          at: DateTime(2026, 11, 4, 9),
+          items: [StoryItem(type: 'poll', data: {'question': 'Ikut ke Toba?', 'options': ['Ikut', 'Lain kali']})],
+        ),
+      ]);
+      await pump(tester, s, StoryViewerPage(groups: s.storyGroups(), start: 0));
+      expect(find.text('Ikut ke Toba?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Pilih Ikut'));
+      await tester.pump();
+      expect(s.myVote(s.stories.single)?.poll, 0);
+      expect(find.textContaining('100%'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
     });
   });

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs;
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
 
 import '../../core/format.dart';
 import '../../data/app_state.dart';
@@ -40,37 +40,147 @@ class SocialService {
     _activity = null;
     _stories?.cancel();
     _stories = null;
+    for (final c in _close.values) {
+      c.cancel();
+    }
+    _close.clear();
+    final w = _friendWatch;
+    if (w != null) w.$1.removeListener(w.$2);
+    _friendWatch = null;
   }
 
   static StreamSubscription<Object?>? _stories;
 
-  /// Cerita yang belum kedaluwarsa. Hanya filter waktu (tanpa indeks gabungan); pemiliknya
-  /// disaring di HP (teman dan yang diikuti).
+  /// Cerita Teman Dekat per pemilik (teman dan diri sendiri), dan pemantau daftar teman.
+  static final Map<String, StreamSubscription<Object?>> _close = {};
+  static (AppState, VoidCallback)? _friendWatch;
+  static List<Story> _public = [];
+  static final Map<String, List<Story>> _closeBy = {};
+  final Set<String> _viewed = {};
+
+  static String _col(Story s) => s.closeFriends ? 'closeStories' : 'stories';
+
+  /// Cerita biasa: satu kueri waktu (tanpa indeks gabungan), pemiliknya disaring di HP.
+  /// Teman Dekat: satu kueri per teman (rules hanya mengizinkan teman membacanya).
   void watchStories(AppState app) {
     _stories?.cancel();
+    for (final c in _close.values) {
+      c.cancel();
+    }
+    _close.clear();
+    _closeBy.clear();
+    _public = [];
+    final prev = _friendWatch;
+    if (prev != null) prev.$1.removeListener(prev.$2);
+    _friendWatch = null;
     if (uid.isEmpty) return;
     app.onPostStory = (s, key) => postStory(app, s, key);
-    app.onDeleteStory = (s) => _run(_db.collection('stories').doc(s.id).delete());
+    app.onDeleteStory = (s) => _run(_db.collection(_col(s)).doc(s.id).delete());
+    app.onWatchStory = (s) => watchResponses(app, s);
+    app.onStoryVote = (s, {poll, slider}) => _run(
+      _db.collection(_col(s)).doc(s.id).collection('votes').doc(uid).set({'poll': poll, 'slider': slider, 'at': fs.FieldValue.serverTimestamp()}),
+    );
+    app.onStoryAnswer = (s, text) => _run(
+      _db.collection(_col(s)).doc(s.id).collection('answers').doc(uid).set({'name': app.me.name, 'text': text, 'at': fs.FieldValue.serverTimestamp()}),
+    );
+    app.onStoryViewed = (s) {
+      if (!_viewed.add(s.id)) return;
+      _run(_db.collection(_col(s)).doc(s.id).collection('views').doc(uid).set({'name': app.me.name, 'at': fs.FieldValue.serverTimestamp()}));
+    };
+    void publish() => app.applyStories([..._public, ..._closeBy.values.expand((x) => x)]);
     _stories = _db
         .collection('stories')
         .where('expiresAt', isGreaterThan: fs.Timestamp.now())
         .limit(300)
         .snapshots()
-        .listen((snap) => app.applyStories(storiesFrom(snap.docs)), onError: (Object e) => debugPrint('Gagal memuat cerita: $e'));
+        .listen((snap) {
+          _public = storiesFrom(snap.docs);
+          publish();
+        }, onError: (Object e) => debugPrint('Gagal memuat cerita: $e'));
+
+    void syncClose() {
+      final ids = {uid, for (final p in app.friends) p.id};
+      for (final id in _close.keys.where((k) => !ids.contains(k)).toList()) {
+        _close.remove(id)?.cancel();
+        _closeBy.remove(id);
+      }
+      for (final id in ids.where((k) => !_close.containsKey(k))) {
+        _close[id] = _db.collection('closeStories').where('uid', isEqualTo: id).limit(30).snapshots().listen((snap) {
+          _closeBy[id] = storiesFrom(snap.docs);
+          publish();
+        }, onError: (Object e) => debugPrint('Gagal memuat cerita Teman Dekat $id: $e'));
+      }
+    }
+
+    syncClose();
+    app.addListener(syncClose);
+    _friendWatch = (app, syncClose);
+    _run(cleanUpStories());
   }
 
-  /// Unggah fotonya dulu (Cloudinary), lalu simpan cerita yang berlaku 24 jam.
-  Future<void> postStory(AppState app, Story s, String key) async {
-    final bytes = PhotoStore.get(key);
-    final upload = app.onUploadMedia;
-    final url = bytes == null || upload == null ? null : await upload(bytes, 'image');
-    if (url == null) throw StateError('Foto cerita belum bisa diunggah.');
-    await _db.collection('stories').doc(s.id).set({
+  /// Hapus cerita milik sendiri yang sudah lewat 24 jam (tidak ada server yang menghapusnya otomatis).
+  Future<void> cleanUpStories() async {
+    final now = DateTime.now();
+    for (final col in ['stories', 'closeStories']) {
+      final mine = await _db.collection(col).where('uid', isEqualTo: uid).get();
+      for (final d in mine.docs) {
+        final exp = _time(d.data()['expiresAt']);
+        if (exp != null && exp.isBefore(now)) await d.reference.delete();
+      }
+    }
+  }
+
+  /// Tanggapan satu cerita yang sedang dibuka. Pemiliknya juga melihat penonton dan jawaban.
+  void Function() watchResponses(AppState app, Story s) {
+    final doc = _db.collection(_col(s)).doc(s.id);
+    final subs = <StreamSubscription<Object?>>[
+      doc.collection('votes').snapshots().listen(
+        (snap) => app.applyStoryVotes(s.id, [
+          for (final d in snap.docs)
+            StoryVote(uid: d.id, poll: (d.data()['poll'] as num?)?.toInt(), slider: (d.data()['slider'] as num?)?.toDouble()),
+        ]),
+        onError: (Object e) => debugPrint('Gagal memuat tanggapan cerita: $e'),
+      ),
+      if (s.uid == uid) ...[
+        doc.collection('views').snapshots().listen(
+          (snap) => app.applyStoryViewers(s.id, [
+            for (final d in snap.docs) (d.data()['name'] as String? ?? 'Pengguna', _time(d.data()['at']) ?? DateTime.now()),
+          ]),
+          onError: (Object e) => debugPrint('Gagal memuat penonton cerita: $e'),
+        ),
+        doc.collection('answers').snapshots().listen(
+          (snap) => app.applyStoryAnswers(s.id, [
+            for (final d in snap.docs) (d.data()['name'] as String? ?? 'Pengguna', d.data()['text'] as String? ?? ''),
+          ]),
+          onError: (Object e) => debugPrint('Gagal memuat jawaban cerita: $e'),
+        ),
+      ],
+    ];
+    return () {
+      for (final x in subs) {
+        x.cancel();
+      }
+    };
+  }
+
+  /// Unggah foto (kalau ada) ke Cloudinary, lalu simpan cerita yang berlaku 24 jam.
+  Future<void> postStory(AppState app, Story s, String? key) async {
+    var url = '';
+    if (key != null) {
+      final bytes = PhotoStore.get(key);
+      final upload = app.onUploadMedia;
+      url = (bytes == null || upload == null ? null : await upload(bytes, 'image')) ?? '';
+      if (url.isEmpty) throw StateError('Foto cerita belum bisa diunggah.');
+    }
+    await _db.collection(_col(s)).doc(s.id).set({
       'uid': uid,
       'name': s.name,
       'handle': s.handle,
       'photo': url,
+      'background': ?s.background,
       'text': s.text,
+      'items': [for (final it in s.items) it.toMap()],
+      'audience': s.audience,
       'at': fs.FieldValue.serverTimestamp(),
       'expiresAt': fs.Timestamp.fromDate(DateTime.now().add(Story.storyLife)),
     });
@@ -277,7 +387,10 @@ List<Story> storiesFrom(Iterable<fs.QueryDocumentSnapshot<Map<String, dynamic>>>
         handle: d.data()['handle'] as String? ?? '',
         tint: tintOf(d.data()['uid'] as String? ?? ''),
         photo: d.data()['photo'] as String,
+        background: (d.data()['background'] as num?)?.toInt(),
         text: d.data()['text'] as String? ?? '',
+        audience: d.data()['audience'] as String? ?? 'all',
+        items: [for (final m in (d.data()['items'] as List?) ?? const []) ?StoryItem.fromMap(m)],
         at: _time(d.data()['at']) ?? DateTime.now(),
         expiresAt: _time(d.data()['expiresAt']),
       ),

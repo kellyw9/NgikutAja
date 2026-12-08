@@ -689,7 +689,49 @@ class ChatMessage {
   String get summary => isPhoto ? 'Foto' : (isVoice ? 'Pesan suara' : (itinerary != null ? 'Membagikan itinerary' : text));
 }
 
-/// Cerita (story): satu foto dengan teks opsional, terlihat teman dan pengikut selama 24 jam.
+/// Satu hiasan di cerita: teks atau stiker. Posisi [x], [y] relatif terhadap bingkai cerita (0..1),
+/// [scale] dan [rotation] (radian) dari cubitan dua jari. Isi tergantung [type]:
+/// - 'text': text, color (ARGB), bg (bool)
+/// - 'location': place
+/// - 'mention': uid, name
+/// - 'question': prompt
+/// - 'poll': question, options (2 teks)
+/// - 'slider': question, emoji
+/// - 'countdown': title, at (ms)
+/// - 'weather': temp, label, icon, city
+/// - 'time': text
+/// - 'hashtag': tag
+/// - 'emoji': emoji
+/// - 'itinerary': id, title, city, days
+class StoryItem {
+  StoryItem({required this.type, this.x = .5, this.y = .45, this.scale = 1, this.rotation = 0, Map<String, dynamic>? data}) : data = data ?? {};
+  final String type;
+  double x;
+  double y;
+  double scale;
+  double rotation;
+  final Map<String, dynamic> data;
+
+  String str(String k) => '${data[k] ?? ''}';
+
+  Map<String, dynamic> toMap() => {'type': type, 'x': x, 'y': y, 'scale': scale, 'rotation': rotation, 'data': data};
+
+  static StoryItem? fromMap(Object? m) {
+    if (m is! Map || m['type'] is! String) return null;
+    double n(Object? v, double d) => v is num ? v.toDouble() : d;
+    return StoryItem(
+      type: m['type'] as String,
+      x: n(m['x'], .5),
+      y: n(m['y'], .45),
+      scale: n(m['scale'], 1),
+      rotation: n(m['rotation'], 0),
+      data: {for (final e in ((m['data'] as Map?) ?? const {}).entries) '${e.key}': e.value},
+    );
+  }
+}
+
+/// Cerita (story): foto (atau latar warna) dengan teks, stiker, dan keterangan; terlihat 24 jam.
+/// [audience] 'all' = teman dan pengikut, 'friends' = Teman Dekat (hanya teman).
 class Story {
   Story({
     required this.id,
@@ -700,8 +742,12 @@ class Story {
     this.handle = '',
     this.tint = 0,
     this.text = '',
+    this.background,
+    this.audience = 'all',
+    List<StoryItem>? items,
     DateTime? expiresAt,
-  }) : expiresAt = expiresAt ?? at.add(storyLife);
+  }) : items = items ?? [],
+       expiresAt = expiresAt ?? at.add(storyLife);
 
   static const storyLife = Duration(hours: 24);
 
@@ -711,11 +757,32 @@ class Story {
   final String handle;
   final int tint;
 
-  /// Alamat Cloudinary (atau nama foto contoh, atau kunci `mem:` tanpa server).
+  /// Alamat Cloudinary (atau nama foto contoh, atau kunci `mem:` tanpa server). Kosong = cerita teks.
   final String photo;
+
+  /// Keterangan di bawah cerita.
   final String text;
+
+  /// Warna latar (ARGB) untuk cerita tanpa foto.
+  final int? background;
+  final String audience;
+  final List<StoryItem> items;
   final DateTime at;
   final DateTime expiresAt;
+
+  bool get closeFriends => audience == 'friends';
+}
+
+/// Tanggapan penonton pada stiker interaktif cerita.
+class StoryVote {
+  const StoryVote({required this.uid, this.poll, this.slider});
+  final String uid;
+
+  /// Pilihan polling (0 atau 1).
+  final int? poll;
+
+  /// Nilai slider emoji (0..1).
+  final double? slider;
 }
 
 /// Status aktif teman: sedang membuka aplikasi, atau kapan terakhir aktif.
