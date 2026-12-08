@@ -124,6 +124,24 @@ Masukan: tampilan terasa numpuk. Pola tata letak diambil dari rekaman TikTok dan
 
 Diuji di emulator (Explore, detail itinerary, ketuk dua kali, detail trip, profil, menu, kotak masuk). Tes otomatis 301 lolos, termasuk tes baru di `test/social_ui_test.dart`.
 
+### Chat, komentar, Cari akun, bagikan, dan notifikasi (8 Desember)
+
+Masukan: chat seperti DM (contoh foto di `assets/`), komentar bisa disukai dan diedit, Cari bisa mencari orang, dan pola dari rekaman Instagram (bagikan ke teman, notifikasi). Video call dan voice call ditunda.
+
+| Fitur | Isi |
+|---|---|
+| Chat | Tampilan seperti DM: avatar dan nama di tengah atas, gelembung bulat, pemisah waktu, kolom pesan berbentuk pil dengan tombol + dan mikrofon. "Mengirim...", "Terkirim", "Dilihat", atau "Gagal terkirim" di bawah pesan terakhir sendiri. |
+| Isi pesan | Foto (tombol +, diunggah ke Cloudinary), pesan suara sampai 2 menit (tekan mikrofon, kirim atau buang), balasan dengan kutipan, reaksi emoji (tekan lama, atau ketuk dua kali untuk hati), salin teks, kirim ulang yang gagal, hapus pesan sendiri untuk kedua orang. |
+| Teman | Tanda "sedang mengetik..." (titik bergerak di chat dan di kotak masuk), status aktif: titik hijau saat online, "Aktif 5 menit yang lalu" saat tidak. Bisa dimatikan di Pengaturan, bagian Privasi. |
+| Komentar | Hati untuk menyukai komentar (dengan jumlahnya), komentar sendiri bisa diedit dan ditandai "(diedit)". |
+| Cari | Tab Akun: cari creator atau pengguna dari nama atau username, lalu Ikuti langsung dari hasil. |
+| Bagikan | Tombol bagikan di itinerary membuka lembar: cari teman, pilih beberapa, tulis pesan, kirim. Itinerary muncul sebagai kartu di chat dan bisa diketuk. Juga ke aplikasi lain dan salin teks. |
+| Notifikasi | Data asli dari server (dibuat backend saat ada suka, komentar, pengikut baru, dan pembayaran), dikelompokkan Hari ini, Kemarin, 7 hari terakhir, Sebelumnya. Suka di itinerary yang sama digabung ("Ani, Budi, dan 3 lainnya"), sampul itinerary di kanan, pengikut baru dengan tombol Ikuti balik. |
+
+Struktur data baru: pesan chat boleh berisi `photo`, `audio`, `duration`, `replyTo`, `itinerary`, `reactions`; dokumen pertemanan menyimpan `seen` dan `typing`; `presence/{uid}` (hanya teman yang bisa membaca); `users/{uid}/notifications` (hanya dibuat backend); komentar menyimpan `likedBy` dan `editedAt`. Rules diuji di emulator: 169 dari 169.
+
+Perlu dipasang: `firebase deploy --only firestore:rules` dan `npx vercel --prod` di `backend/`. Sebelum itu, server menolak reaksi, dilihat, mengetik, status aktif, foto, suara, dan notifikasi (aplikasi tetap jalan, fitur itu belum tersimpan).
+
 ### Uji di HP Samsung dengan akun (8 Desember)
 
 Build debug di Samsung SM-S908E, setelah `firestore.rules` terbaru dipasang. Semua lolos, tanpa error di log:

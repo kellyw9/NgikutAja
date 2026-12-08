@@ -45,6 +45,22 @@ async function pushToUser(admin, uid, { kind, title, body, data = {}, tag }) {
   return { sent: res.successCount, removed: dead.length };
 }
 
+/**
+ * Simpan aktivitas di halaman Notifikasi penerima: users/{uid}/notifications/{id}.
+ * Disimpan walau push dimatikan (riwayat aktivitas). Id tetap per kejadian, jadi like ulang
+ * dari orang yang sama memperbarui dokumen yang sama, tidak menumpuk.
+ */
+async function recordActivity(admin, uid, id, data) {
+  const fv = admin.firestore.FieldValue;
+  await admin
+    .firestore()
+    .collection('users')
+    .doc(uid)
+    .collection('notifications')
+    .doc(id)
+    .set({ ...data, at: fv.serverTimestamp(), read: false });
+}
+
 /** Nama yang ditampilkan untuk pelaku: profil publik, lalu dokumen akun. */
 async function actorName(admin, uid) {
   const db = admin.firestore();
@@ -60,4 +76,4 @@ function orderSummary(items) {
   return (Array.isArray(items) ? items : []).map((it) => `${it.qty} ${it.name}`).join(', ');
 }
 
-module.exports = { pushToUser, actorName, orderSummary, allowed };
+module.exports = { pushToUser, actorName, orderSummary, allowed, recordActivity };

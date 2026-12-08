@@ -106,11 +106,13 @@ void _syncData(AppState app, String uid) {
   };
   final data = DataService(uid)..connect(app);
   final social = SocialService(uid)..connect(app);
+  social.watchActivity(app);
   final friends = FriendService(uid)..connect(app);
   PushService(uid).connect(app);
   PhotoUploader().connect(app);
   friends.publishProfile(app.me).catchError((Object e) => debugPrint('Gagal menyimpan profil publik: $e'));
   friends.watch(app);
+  friends.startPresence(app);
   // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.
   // Angka sosial juga menunggu itinerary, supaya itinerary pengguna dan contoh bisa dibedakan.
   data.load(app).then((_) {

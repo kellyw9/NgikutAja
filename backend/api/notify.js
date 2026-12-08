@@ -3,7 +3,7 @@
 // tidak bisa menandai pesanan berhasil (cara yang sama dengan library resmi Midtrans).
 // signature_key tetap dicek dan dicatat di log kalau tidak cocok.
 const { apiBase, authHeader, appStatus, methodName, signatureMatches } = require('../lib/midtrans');
-const { pushToUser, orderSummary } = require('../lib/push');
+const { pushToUser, orderSummary, recordActivity } = require('../lib/push');
 
 function createNotifyHandler({ firebase, fetchFn = fetch, env = process.env, now = () => new Date() }) {
   return async function handler(req, res) {
@@ -52,6 +52,16 @@ function createNotifyHandler({ firebase, fetchFn = fetch, env = process.env, now
     if (update.status) {
       const p = doc.data();
       const what = `${orderSummary(p.items)} di ${p.placeName || 'tempat wisata'}`;
+      try {
+        await recordActivity(admin, p.buyerId, `payment_${orderId}`, {
+          kind: 'payment',
+          orderId,
+          status: update.status,
+          text: update.status === 'berhasil' ? `${what}. Kode pesanan ${p.trxId || orderId}.` : `${what}. Tidak ada saldo yang ditarik.`,
+        });
+      } catch (e) {
+        console.error('Aktivitas pembayaran tidak tersimpan', orderId, e.message);
+      }
       try {
         await pushToUser(admin, p.buyerId, {
           kind: 'payment',

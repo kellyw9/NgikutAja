@@ -42,6 +42,9 @@ class PhotoUploader {
     _active = null;
     if (api.isEmpty) return;
     app.onPreparePhotos = (it) => uploadAll(app, app.pendingPhotoKeys(it));
+    // Foto dan pesan suara di chat.
+    app.onUploadMedia = (bytes, kind) =>
+        kind == 'audio' ? uploadBytes(bytes, resource: 'video', filename: 'suara.m4a') : uploadBytes(bytes);
     void listener() => scan(app);
     app.addListener(listener);
     _active = (app, listener);
@@ -89,6 +92,13 @@ class PhotoUploader {
   Future<String?> _upload(String key) async {
     final bytes = PhotoStore.get(key);
     if (bytes == null) return null;
+    return uploadBytes(bytes);
+  }
+
+  /// Unggah berkas ke Cloudinary. [resource] 'image' untuk foto, 'video' untuk suara
+  /// (Cloudinary menyimpan audio di jenis video). Mengembalikan alamat berkas, atau null.
+  Future<String?> uploadBytes(Uint8List bytes, {String resource = 'image', String filename = 'foto.jpg'}) async {
+    if (!enabled) return null;
     final c = client ?? http.Client();
     try {
       final token = await _idToken();
@@ -106,14 +116,14 @@ class PhotoUploader {
         return null;
       }
       final t = jsonDecode(sign.body) as Map<String, dynamic>;
-      final req = http.MultipartRequest('POST', Uri.parse('https://api.cloudinary.com/v1_1/${t['cloudName']}/image/upload'))
+      final req = http.MultipartRequest('POST', Uri.parse('https://api.cloudinary.com/v1_1/${t['cloudName']}/$resource/upload'))
         ..fields.addAll({
           'api_key': '${t['apiKey']}',
           'timestamp': '${t['timestamp']}',
           'signature': '${t['signature']}',
           'folder': '${t['folder']}',
         })
-        ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: 'foto.jpg'));
+        ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
       final res = await c.send(req).timeout(const Duration(seconds: 90));
       final body = await res.stream.bytesToString();
       if (res.statusCode != 200) {

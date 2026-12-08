@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../friends/share_sheet.dart';
 import '../places/place_page.dart';
 import '../trips/schedule_logic.dart';
 import '../trips/adopt_page.dart';
@@ -26,9 +27,6 @@ void pushItinerary(NavigatorState nav, AppState app, Itinerary it) => nav.push(
     builder: (_) => ItineraryDetailPage(it: it),
   ),
 );
-
-void shareItinerary(Itinerary it) =>
-    shareText('${it.title}\n${it.days} hari di ${it.region}, oleh ${it.creator.handle}. Lihat dan adopt rutenya di aplikasi NgikutAja.', subject: it.title);
 
 /// 2.2 Detail Itinerary.
 class ItineraryDetailPage extends StatefulWidget {
@@ -95,7 +93,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                     label: '$comments komentar, buka komentar',
                     onTap: () => push(context, ReviewsPage(it: it, comments: true)),
                   ),
-                  ActionIcon(icon: const AppIcon('share', size: 24), label: 'Bagikan', onTap: () => shareItinerary(it)),
+                  ActionIcon(icon: const AppIcon('share', size: 24), label: 'Bagikan ke teman atau aplikasi lain', onTap: () => showShareSheet(context, it)),
                   const Spacer(),
                   WishButton(it, boxed: false, onGuest: () => requireLogin(context)),
                 ],

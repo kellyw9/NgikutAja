@@ -421,3 +421,45 @@ class ProfileGrid extends StatelessWidget {
     );
   }
 }
+
+/// Avatar dengan titik hijau di kanan bawah saat teman sedang online.
+class OnlineAvatar extends StatelessWidget {
+  const OnlineAvatar(this.name, {super.key, this.size = 40, this.tint = 0, this.online = false});
+  final String name;
+  final double size;
+  final int tint;
+  final bool online;
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = size >= 48 ? 14.0 : 12.0;
+    return Semantics(
+      label: online ? '$name, online' : name,
+      child: ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: size,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Avatar(name, size: size, tint: tint),
+              if (online)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: dot,
+                    height: dot,
+                    decoration: BoxDecoration(
+                      color: AppColors.online,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AppColors.ground, width: 2),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

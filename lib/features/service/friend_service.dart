@@ -1,9 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs;
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState;
+
+import '../../data/services.dart' show PhotoStore;
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
@@ -31,7 +36,9 @@ String pairId(String a, String b) => a.compareTo(b) < 0 ? '${a}_$b' : '${b}_$a';
 /// - profiles/{uid}: nama dan username yang boleh dibaca akun lain (users/{uid} berisi email, jadi privat).
 /// - friendRequests/{dari}_{ke}: permintaan yang belum dijawab.
 /// - friendships/{a}_{b}: dua akun yang sudah berteman, plus ringkasan pesan terakhir.
-/// - chats/{a}_{b}/messages: isi chat, hanya untuk dua akun yang berteman.
+/// - chats/{a}_{b}/messages: isi chat (teks, foto, pesan suara, balasan, reaksi), hanya untuk dua akun yang berteman.
+///   Ringkasan pesan terakhir, kapan terakhir dilihat (`seen`), dan tanda mengetik (`typing`) ada di dokumen pertemanan.
+/// - presence/{uid}: online atau kapan terakhir aktif, hanya bisa dibaca teman.
 /// - phoneIndex/{hash}: nomor HP (hash) ke uid, untuk mencari teman dari kontak.
 class FriendService {
   FriendService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
@@ -40,6 +47,18 @@ class FriendService {
 
   /// Pemantau teman dan permintaan. Hanya satu set yang aktif, milik akun yang sedang masuk.
   static final List<StreamSubscription<Object?>> _watchers = [];
+
+  /// Pemantau status aktif per teman.
+  static final Map<String, StreamSubscription<Object?>> _presence = {};
+
+  /// Penanda online milik sendiri: dikirim saat aplikasi dibuka dan tiap menit selama terbuka.
+  static AppLifecycleListener? _life;
+  static Timer? _beat;
+
+  /// Tanda mengetik terakhir dari teman (untuk mengenali pembaruan baru) dan kapan terakhir mengirim tanda sendiri.
+  final Map<String, Object?> _typingSeen = {};
+  final Map<String, DateTime> _typingSent = {};
+  final Map<String, DateTime> _seenSent = {};
 
   fs.CollectionReference<Map<String, dynamic>> get _profiles => _db.collection('profiles');
   fs.CollectionReference<Map<String, dynamic>> get _requests => _db.collection('friendRequests');
@@ -53,8 +72,12 @@ class FriendService {
     app.onFriendRequestCanceled = (to) => _run(_request(uid, to.id).delete());
     app.onFriendAnswered = (r, accept) => _run(answer(app.me, r, accept: accept));
     app.onUnfriend = (p) => _run(_friendships.doc(pairId(uid, p.id)).delete());
-    // Pesan tersimpan dulu, baru backend diminta mengabari teman (backend memeriksa pesannya ada).
-    app.onMessageSent = (to, m) => _run(sendMessage(to.id, m).then((_) => app.onPushEvent?.call({'kind': 'chat', 'friendId': to.id, 'messageId': m.id})));
+    app.onMessageSent = (to, m) => _deliver(app, to, m);
+    app.onReact = (to, m, emoji) => _run(react(to.id, m.id, emoji));
+    app.onDeleteMessage = (to, m, last) => _run(deleteMessage(to.id, m, last));
+    app.onTyping = (to, typing) => _run(setTyping(to.id, typing));
+    app.onSeen = (id) => _run(markSeen(app, id));
+    app.onActivityVisibility = (visible) => _run(visible ? publishPresence(online: true) : _db.collection('presence').doc(uid).delete());
     app.onWatchChat = messages;
     app.onSearchPeople = search;
     app.onMatchContacts = matchContacts;
@@ -80,6 +103,10 @@ class FriendService {
     for (final w in _watchers) {
       w.cancel();
     }
+    for (final p in _presence.values) {
+      p.cancel();
+    }
+    _presence.clear();
     _watchers
       ..clear()
       ..add(
@@ -115,9 +142,24 @@ class FriendService {
             if (text != null && at != null) {
               last[other] = ChatMessage(id: 'last_$other', from: d.data()['lastFrom'] as String? ?? '', text: text, at: at);
             }
+            // Kapan teman terakhir membuka chat ini (untuk "Dilihat").
+            final seen = ((d.data()['seen'] as Map?)?[other] as fs.Timestamp?)?.toDate();
+            if (seen != null) app.seenBy[other] = seen;
+            // Tanda mengetik: setiap nilai baru berarti teman masih mengetik.
+            final typing = (d.data()['typing'] as Map?)?[other];
+            if (typing != _typingSeen[other]) {
+              final had = _typingSeen.containsKey(other);
+              _typingSeen[other] = typing;
+              if (typing != null) {
+                app.applyTyping(other, true);
+              } else if (had) {
+                app.applyTyping(other, false);
+              }
+            }
           }
           app.applyFriends(uid, friends: list..sort((a, b) => a.name.compareTo(b.name)));
           app.applyLastChats(uid, last);
+          _watchPresence(app, {for (final p in list) p.id});
         }, onError: (Object e) => debugPrint('Gagal memuat teman: $e')),
       );
     _db.collection('users').doc(uid).get().then((d) => app.applyPhone(uid, d.data()?['phone'] as String?), onError: (Object e) => debugPrint('Gagal memuat nomor HP: $e'));
@@ -149,23 +191,154 @@ class FriendService {
         .commit();
   }
 
-  Stream<List<ChatMessage>> messages(String friendId) => _messages(friendId).orderBy('at').limitToLast(200).snapshots().map(
-    (snap) => [
-      for (final d in snap.docs)
-        ChatMessage(
-          id: d.id,
-          from: d.data()['from'] as String? ?? '',
-          text: d.data()['text'] as String? ?? '',
-          // Pesan yang baru dikirim belum punya jam server: pakai jam HP sementara.
-          at: (d.data()['at'] as fs.Timestamp?)?.toDate() ?? DateTime.now(),
-        ),
-    ],
-  );
+  Stream<List<ChatMessage>> messages(String friendId) =>
+      // Dengan metadata: pesan yang belum diterima server ditandai "Mengirim...".
+      _messages(friendId).orderBy('at').limitToLast(200).snapshots(includeMetadataChanges: true).map(
+        (snap) => [
+          for (final d in snap.docs)
+            ChatMessage(
+              id: d.id,
+              from: d.data()['from'] as String? ?? '',
+              text: d.data()['text'] as String? ?? '',
+              // Pesan yang baru dikirim belum punya jam server: pakai jam HP sementara.
+              at: (d.data()['at'] as fs.Timestamp?)?.toDate() ?? DateTime.now(),
+              photo: d.data()['photo'] as String?,
+              audio: d.data()['audio'] as String?,
+              duration: (d.data()['duration'] as num?)?.toInt(),
+              reply: ChatReply.fromMap(d.data()['replyTo']),
+              itinerary: SharedItinerary.fromMap(d.data()['itinerary']),
+              reactions: {
+                for (final e in ((d.data()['reactions'] as Map?) ?? const {}).entries)
+                  if (e.value is String) '${e.key}': e.value as String,
+              },
+              state: d.metadata.hasPendingWrites ? SendState.sending : SendState.sent,
+            ),
+        ],
+      );
 
-  Future<void> sendMessage(String friendId, ChatMessage m) => (_db.batch()
-        ..set(_messages(friendId).doc(m.id), {'from': uid, 'text': m.text, 'at': fs.FieldValue.serverTimestamp()})
-        ..update(_friendships.doc(pairId(uid, friendId)), {'lastText': m.text, 'lastFrom': uid, 'lastAt': fs.FieldValue.serverTimestamp()}))
+  /// Unggah foto atau suara kalau ada, simpan pesan, lalu minta backend mengabari teman.
+  void _deliver(AppState app, Person to, ChatMessage m) {
+    sendMessage(to.id, m, upload: app.onUploadMedia).then((_) {
+      app.markSendState(to.id, m.id, SendState.sent);
+      app.onPushEvent?.call({'kind': 'chat', 'friendId': to.id, 'messageId': m.id});
+    }).catchError((Object e) {
+      debugPrint('Pesan tidak terkirim: $e');
+      app.markSendState(to.id, m.id, SendState.failed);
+    });
+  }
+
+  Future<void> sendMessage(String friendId, ChatMessage m, {Future<String?> Function(Uint8List bytes, String kind)? upload}) async {
+    var photo = m.photo, audio = m.audio;
+    // Foto dan suara diunggah dulu; Firestore hanya menyimpan alamatnya.
+    if (photo != null && !photo.startsWith('https://')) {
+      final bytes = PhotoStore.get(photo);
+      photo = bytes == null || upload == null ? null : await upload(bytes, 'image');
+      if (photo == null) throw StateError('Foto belum bisa diunggah.');
+    }
+    if (audio != null && !audio.startsWith('https://')) {
+      audio = upload == null || kIsWeb ? null : await upload(await File(audio).readAsBytes(), 'audio');
+      if (audio == null) throw StateError('Pesan suara belum bisa diunggah.');
+    }
+    await (_db.batch()
+          ..set(_messages(friendId).doc(m.id), {
+            'from': uid,
+            'text': m.text,
+            'at': fs.FieldValue.serverTimestamp(),
+            'photo': ?photo,
+            'audio': ?audio,
+            'duration': ?m.duration,
+            'replyTo': ?m.reply?.toMap(),
+            'itinerary': ?m.itinerary?.toMap(),
+          })
+          ..update(_friendships.doc(pairId(uid, friendId)), {'lastText': m.summary, 'lastFrom': uid, 'lastAt': fs.FieldValue.serverTimestamp()}))
+        .commit();
+  }
+
+  /// Reaksi milik akun ini di satu pesan (null = dihapus).
+  Future<void> react(String friendId, String messageId, String? emoji) =>
+      _messages(friendId).doc(messageId).update({'reactions.$uid': emoji ?? fs.FieldValue.delete()});
+
+  /// Hapus pesan sendiri. Ringkasan di kotak masuk diganti pesan sebelumnya.
+  Future<void> deleteMessage(String friendId, ChatMessage m, ChatMessage? newLast) => (_db.batch()
+        ..delete(_messages(friendId).doc(m.id))
+        ..update(
+          _friendships.doc(pairId(uid, friendId)),
+          newLast == null
+              ? {'lastText': fs.FieldValue.delete(), 'lastFrom': fs.FieldValue.delete(), 'lastAt': fs.FieldValue.delete()}
+              : {'lastText': newLast.summary, 'lastFrom': newLast.from, 'lastAt': fs.Timestamp.fromDate(newLast.at)},
+        ))
       .commit();
+
+  /// Tanda mengetik: diperbarui paling sering tiap 3 detik selama mengetik, dihapus saat berhenti.
+  Future<void> setTyping(String friendId, bool typing) async {
+    final now = DateTime.now();
+    final last = _typingSent[friendId];
+    if (typing && last != null && now.difference(last) < const Duration(seconds: 3)) return;
+    if (!typing && last == null) return;
+    typing ? _typingSent[friendId] = now : _typingSent.remove(friendId);
+    await _friendships.doc(pairId(uid, friendId)).update({'typing.$uid': typing ? fs.FieldValue.serverTimestamp() : fs.FieldValue.delete()});
+  }
+
+  /// Tandai chat sudah dilihat, hanya kalau ada pesan teman yang belum ditandai.
+  Future<void> markSeen(AppState app, String friendId) async {
+    final latest = app.chatWith(friendId).lastWhere((m) => m.from == friendId, orElse: () => app.lastChats[friendId] ?? ChatMessage(id: '', from: '', text: '', at: DateTime(2000)));
+    if (latest.from != friendId) return;
+    final sent = _seenSent[friendId];
+    if (sent != null && !latest.at.isAfter(sent)) return;
+    _seenSent[friendId] = latest.at;
+    await _friendships.doc(pairId(uid, friendId)).update({'seen.$uid': fs.FieldValue.serverTimestamp()});
+  }
+
+  /// Status aktif sendiri. Tidak dikirim kalau "Tampilkan status aktif" dimatikan.
+  Future<void> publishPresence({required bool online}) =>
+      _db.collection('presence').doc(uid).set({'online': online, 'at': fs.FieldValue.serverTimestamp()});
+
+  /// Kirim tanda online saat aplikasi dibuka dan tiap menit, tanda offline saat ditinggalkan.
+  void startPresence(AppState app) {
+    _life?.dispose();
+    _beat?.cancel();
+    // Setelah keluar akun (atau ganti akun) penanda berhenti, supaya tidak menulis atas nama akun lama.
+    bool active() => app.uid == uid && app.settings['activity'] != false;
+
+    void online() {
+      if (!active()) return;
+      _run(publishPresence(online: true));
+      _beat?.cancel();
+      _beat = Timer.periodic(const Duration(minutes: 1), (t) {
+        if (app.uid != uid) return t.cancel();
+        if (active()) _run(publishPresence(online: true));
+      });
+    }
+
+    void offline() {
+      _beat?.cancel();
+      if (active()) _run(publishPresence(online: false));
+    }
+
+    _life = AppLifecycleListener(
+      onStateChange: (s) {
+        if (s == AppLifecycleState.resumed) online();
+        if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden || s == AppLifecycleState.detached) offline();
+      },
+    );
+    online();
+  }
+
+  /// Pantau status aktif teman (dibaca langsung dari dokumen presence masing-masing).
+  void _watchPresence(AppState app, Set<String> ids) {
+    for (final id in _presence.keys.where((k) => !ids.contains(k)).toList()) {
+      _presence.remove(id)?.cancel();
+    }
+    for (final id in ids.where((k) => !_presence.containsKey(k))) {
+      _presence[id] = _db.collection('presence').doc(id).snapshots().listen(
+        (d) => app.applyPresence(
+          id,
+          d.exists ? Presence(online: d.data()?['online'] == true, at: (d.data()?['at'] as fs.Timestamp?)?.toDate()) : null,
+        ),
+        onError: (Object e) => debugPrint('Status aktif $id tidak bisa dibaca: $e'),
+      );
+    }
+  }
 
   /// Cari akun dari awal username (dengan atau tanpa @). Akun sendiri tidak ikut.
   Future<List<Person>> search(String q) async {

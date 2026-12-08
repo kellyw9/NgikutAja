@@ -126,7 +126,8 @@ Kalau status tidak berubah, lihat log di dashboard Vercel (project > Logs) untuk
 1. Setelah login, aplikasi meminta izin notifikasi (Android 13 ke atas), lalu menyimpan token HP di `users/{uid}.fcmTokens` dan pilihan notifikasi di `users/{uid}.pushPrefs` (dari Pengaturan: "Interaksi sosial" bawaan mati, "Pesan dari teman" dan "Status transaksi" bawaan nyala).
 2. Saat pengguna me-like, berkomentar, atau mengikuti, aplikasi memanggil `POST /api/push`. Backend memeriksa kejadiannya benar ada di Firestore dan dibuat oleh pengguna itu, lalu mengirim push ke penerimanya kalau pilihan notifikasinya mengizinkan. Kejadian yang sama dalam 10 menit hanya dikabarkan sekali.
 3. Setiap pesan chat juga dikabarkan lewat `/api/push`, setelah backend memastikan kedua akun berteman dan pesan itu memang dikirim pengirimnya. Judul notifikasi berisi nama pengirim dan isinya potongan pesan. Pesan beruntun dari satu teman menggantikan notifikasi sebelumnya, dan tidak muncul kalau chat dengan teman itu sedang dibuka.
-4. Saat Midtrans melaporkan pembayaran berhasil atau gagal, `/api/notify` mengirim push ke pembeli.
+4. Setiap like, komentar, pengikut baru, dan pembayaran juga disimpan di `users/{uid}/notifications` penerimanya (walau push dimatikan), untuk halaman Notifikasi di aplikasi. Hanya backend yang bisa membuat dokumen ini; pemiliknya hanya bisa membaca, menandai dibaca, dan menghapus. Chat tidak dicatat di sini.
+5. Saat Midtrans melaporkan pembayaran berhasil atau gagal, `/api/notify` mengirim push ke pembeli.
 
 Token HP yang sudah tidak berlaku dihapus otomatis. Saat keluar akun, token HP itu dilepas dari akun.
 

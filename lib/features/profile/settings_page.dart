@@ -132,6 +132,7 @@ class SettingsPage extends StatelessWidget {
                 sw('chat', 'Pesan dari teman'),
                 sw('payments', 'Status transaksi dan pembelian'),
               ]),
+              group('Privasi', [sw('activity', 'Tampilkan status aktif', 'Teman bisa melihat saat kamu online dan kapan terakhir aktif')]),
               group('Penyimpanan offline', [
                 sw('autoDownload', 'Unduh otomatis trip yang diadopsi', 'Hanya melalui jaringan Wi-Fi'),
                 ListRow(

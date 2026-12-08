@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -298,7 +299,14 @@ class AppState extends ChangeNotifier {
     requestsIn = [];
     requestsOut.clear();
     chats = {};
+    activity = [];
     lastChats.clear();
+    seenBy.clear();
+    presence.clear();
+    for (final t in _typing.values) {
+      t.cancel();
+    }
+    _typing.clear();
     phone = null;
     _userReviews.clear();
     _viewed.clear();
@@ -541,6 +549,8 @@ class AppState extends ChangeNotifier {
   void Function(Itinerary it, bool countView)? onItineraryOpened;
   void Function(Itinerary it, Comment c)? onCommentAdded;
   void Function(Itinerary it, Comment c)? onCommentDeleted;
+  void Function(Itinerary it, Comment c, bool on)? onCommentLiked;
+  void Function(Itinerary it, Comment c)? onCommentEdited;
   void Function(Itinerary it, Review r, Review? old)? onReviewSaved;
   void Function(Itinerary it, Review old)? onReviewDeleted;
 
@@ -706,6 +716,25 @@ class AppState extends ChangeNotifier {
 
   bool isMine(Comment c) => c.uid != null && c.uid == me.id;
 
+  /// Suka atau batal suka satu komentar.
+  void toggleCommentLike(Itinerary it, Comment c) {
+    final on = !c.likedBy.contains(me.id);
+    on ? c.likedBy.add(me.id) : c.likedBy.remove(me.id);
+    onCommentLiked?.call(it, c, on);
+    notifyListeners();
+  }
+
+  /// Ubah isi komentar sendiri.
+  void editComment(Itinerary it, Comment c, String text) {
+    final t = text.trim();
+    if (!isMine(c) || t.isEmpty || t == c.text) return;
+    c
+      ..text = t
+      ..edited = true;
+    onCommentEdited?.call(it, c);
+    notifyListeners();
+  }
+
   void deleteComment(Itinerary it, Comment c) {
     if (!isMine(c)) return;
     comments[it.id]?.remove(c);
@@ -812,6 +841,19 @@ class AppState extends ChangeNotifier {
   void Function(Person p)? onUnfriend;
   void Function(Person to, ChatMessage m)? onMessageSent;
 
+  /// Reaksi emoji (null = dihapus), hapus pesan (beserta pesan terakhir yang baru), mengetik,
+  /// dan sudah dilihat. Dipasang FriendService; tanpa login semuanya hanya di memori.
+  void Function(Person to, ChatMessage m, String? emoji)? onReact;
+  void Function(Person to, ChatMessage m, ChatMessage? newLast)? onDeleteMessage;
+  void Function(Person to, bool typing)? onTyping;
+  void Function(String friendId)? onSeen;
+
+  /// Unggah foto ('image') atau pesan suara ('audio') ke Cloudinary. Null = belum ada server foto.
+  Future<String?> Function(Uint8List bytes, String kind)? onUploadMedia;
+
+  /// "Tampilkan status aktif" diubah di Pengaturan.
+  void Function(bool visible)? onActivityVisibility;
+
   /// Pesan dari server untuk satu percakapan. Dipasang FriendService setelah login.
   Stream<List<ChatMessage>> Function(String friendId)? onWatchChat;
 
@@ -857,16 +899,146 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Kirim pesan. Hanya ke teman.
-  ChatMessage? sendMessage(Person to, String text) {
+  /// Kirim pesan teks. Hanya ke teman.
+  ChatMessage? sendMessage(Person to, String text, {ChatReply? reply}) {
     final t = text.trim();
-    if (t.isEmpty || !isFriend(to.id)) return null;
+    if (t.isEmpty) return null;
+    return _send(to, (id, now) => ChatMessage(id: id, from: me.id, text: t, at: now, reply: reply));
+  }
+
+  /// Kirim foto (kunci `mem:`). Diunggah dulu, baru pesannya tersimpan.
+  ChatMessage? sendPhoto(Person to, String key, {ChatReply? reply}) =>
+      _send(to, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, photo: key, reply: reply));
+
+  /// Kirim pesan suara (path file rekaman) sepanjang [seconds] detik.
+  ChatMessage? sendVoice(Person to, String path, int seconds, {ChatReply? reply}) =>
+      _send(to, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, audio: path, duration: seconds, reply: reply));
+
+  /// Bagikan itinerary ke beberapa teman sekaligus, masing-masing sebagai kartu di chat,
+  /// diikuti [note] kalau diisi. Mengembalikan jumlah teman yang dikirimi.
+  int shareItinerary(Itinerary it, List<Person> to, {String note = ''}) {
+    final card = SharedItinerary(id: it.id, title: it.title, city: it.city, days: it.days, handle: it.creator.handle, cover: it.cover);
+    var n = 0;
+    for (final p in to) {
+      if (_send(p, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, itinerary: card)) == null) continue;
+      n++;
+      if (note.trim().isNotEmpty) sendMessage(p, note);
+    }
+    return n;
+  }
+
+  ChatMessage? _send(Person to, ChatMessage Function(String id, DateTime now) make) {
+    if (!isFriend(to.id)) return null;
     final now = DateTime.now();
-    final m = ChatMessage(id: 'c${now.microsecondsSinceEpoch}', from: me.id, text: t, at: now);
+    final m = make('c${now.microsecondsSinceEpoch}', now);
+    // Tanpa server pesan langsung dianggap terkirim; dengan server menunggu konfirmasi.
+    if (onMessageSent != null) m.state = SendState.sending;
     chats.putIfAbsent(to.id, () => []).add(m);
     onMessageSent?.call(to, m);
     notifyListeners();
     return m;
+  }
+
+  /// Kirim ulang pesan yang gagal.
+  void resend(Person to, ChatMessage m) {
+    if (m.state != SendState.failed) return;
+    m.state = SendState.sending;
+    onMessageSent?.call(to, m);
+    notifyListeners();
+  }
+
+  /// Hasil pengiriman dari server (berhasil atau gagal).
+  void markSendState(String friendId, String id, SendState state) {
+    final m = chats[friendId]?.where((x) => x.id == id).firstOrNull;
+    if (m == null || m.state == state) return;
+    m.state = state;
+    notifyListeners();
+  }
+
+  /// Beri atau ganti reaksi; memilih emoji yang sama lagi menghapusnya.
+  void react(Person to, ChatMessage m, String emoji) {
+    final next = m.reactions[me.id] == emoji ? null : emoji;
+    if (next == null) {
+      m.reactions.remove(me.id);
+    } else {
+      m.reactions[me.id] = next;
+    }
+    onReact?.call(to, m, next);
+    notifyListeners();
+  }
+
+  /// Hapus pesan sendiri untuk kedua orang.
+  void deleteMessage(Person to, ChatMessage m) {
+    if (m.from != me.id) return;
+    final list = chats[to.id];
+    if (list == null || !list.remove(m)) return;
+    if (lastChats[to.id]?.id == m.id || lastChats[to.id]?.text == m.summary) lastChats.remove(to.id);
+    onDeleteMessage?.call(to, m, list.lastOrNull);
+    notifyListeners();
+  }
+
+  /// Beri tahu teman bahwa akun ini sedang mengetik (atau berhenti).
+  void setTyping(Person to, bool typing) => onTyping?.call(to, typing);
+
+  /// Teman yang sedang mengetik. Tanpa pembaruan selama 6 detik dianggap berhenti (misalnya
+  /// aplikasinya ditutup); dihitung dengan timer di HP ini, jadi beda jam HP tidak berpengaruh.
+  final Map<String, Timer> _typing = {};
+
+  bool isTyping(String id) => _typing.containsKey(id);
+
+  /// Teman mengetik (diperbarui setiap beberapa detik selama mengetik) atau berhenti.
+  void applyTyping(String friendId, bool typing) {
+    _typing.remove(friendId)?.cancel();
+    if (typing) {
+      _typing[friendId] = Timer(const Duration(seconds: 6), () {
+        _typing.remove(friendId);
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
+  /// Kapan teman terakhir membuka chat dengan akun ini (dari server).
+  final Map<String, DateTime> seenBy = {};
+
+  /// Status pesan milik sendiri: "Mengirim...", "Gagal terkirim", "Dilihat", atau "Terkirim".
+  String? sendStatus(String friendId, ChatMessage m) {
+    if (m.from != me.id) return null;
+    if (m.state == SendState.sending) return 'Mengirim...';
+    if (m.state == SendState.failed) return 'Gagal terkirim';
+    final seen = seenBy[friendId];
+    return seen != null && !seen.isBefore(m.at) ? 'Dilihat' : 'Terkirim';
+  }
+
+  /// Status aktif teman dari server.
+  final Map<String, Presence> presence = {};
+
+  void applyPresence(String friendId, Presence? p) {
+    if (p == null) {
+      presence.remove(friendId);
+    } else {
+      presence[friendId] = p;
+    }
+    notifyListeners();
+  }
+
+  /// Sedang membuka aplikasi: tanda online diperbarui tiap menit, dianggap usang setelah 3 menit.
+  bool isOnline(String id) {
+    final p = presence[id];
+    return p != null && p.online && p.at != null && DateTime.now().difference(p.at!) < const Duration(minutes: 3);
+  }
+
+  /// "Aktif sekarang", "Aktif 5 menit yang lalu", dan seterusnya. Null kalau tidak diketahui.
+  String? activeText(String id, DateTime now) {
+    if (isOnline(id)) return 'Aktif sekarang';
+    final at = presence[id]?.at;
+    if (at == null) return null;
+    final d = now.difference(at);
+    if (d.inMinutes < 1) return 'Aktif baru saja';
+    if (d.inMinutes < 60) return 'Aktif ${d.inMinutes} menit yang lalu';
+    if (d.inHours < 24) return 'Aktif ${d.inHours} jam yang lalu';
+    if (d.inDays < 7) return 'Aktif ${d.inDays} hari yang lalu';
+    return 'Aktif ${at.day} ${monthsShort[at.month - 1]}';
   }
 
   List<ChatMessage> chatWith(String id) => chats[id] ?? const [];
@@ -904,6 +1076,7 @@ class AppState extends ChangeNotifier {
 
   void markChatRead(String id) {
     chatReadAt[id] = DateTime.now();
+    onSeen?.call(id);
     _prefs?.setString('chatReadAt', jsonEncode({for (final e in chatReadAt.entries) e.key: e.value.millisecondsSinceEpoch}));
     notifyListeners();
   }
@@ -932,7 +1105,9 @@ class AppState extends ChangeNotifier {
   /// Pesan dari server (menggantikan yang ada di memori untuk percakapan itu). Kalau chatnya
   /// sedang terbuka, pesan yang datang langsung dianggap sudah dibaca.
   void applyChat(String friendId, List<ChatMessage> list) {
-    chats[friendId] = [...list]..sort((a, b) => a.at.compareTo(b.at));
+    // Pesan yang masih diunggah atau gagal belum ada di server: tetap ditampilkan di bawah.
+    final local = (chats[friendId] ?? const <ChatMessage>[]).where((m) => m.state != SendState.sent && !list.any((x) => x.id == m.id));
+    chats[friendId] = [...list, ...local]..sort((a, b) => a.at.compareTo(b.at));
     if (openChatWith == friendId) markChatRead(friendId);
     notifyListeners();
   }
@@ -1136,7 +1311,30 @@ class AppState extends ChangeNotifier {
   late List<AppNotification> notifications;
   late List<String> recentSearches;
 
-  bool get hasUnread => notifications.any((n) => n.unread);
+  bool get hasUnread => notifications.any((n) => n.unread) || activity.any((a) => !a.read);
+
+  /// Aktivitas dari server: suka, komentar, pengikut baru, pembayaran (terbaru di depan).
+  List<Activity> activity = [];
+
+  /// Tandai aktivitas sudah dibaca di server. Dipasang SocialService.
+  void Function(List<String> ids)? onActivityRead;
+
+  void applyActivity(String uid, List<Activity> list) {
+    if (uid != _uid) return;
+    activity = list;
+    notifyListeners();
+  }
+
+  /// Semua aktivitas dianggap dibaca begitu halaman Notifikasi dibuka.
+  void markActivityRead() {
+    final ids = [for (final a in activity) if (!a.read) a.id];
+    if (ids.isEmpty) return;
+    for (final a in activity) {
+      a.read = true;
+    }
+    onActivityRead?.call(ids);
+    notifyListeners();
+  }
 
   void markAllRead() {
     for (final n in notifications) {
@@ -1190,6 +1388,7 @@ class AppState extends ChangeNotifier {
     'invites': true,
     'social': false,
     'chat': true,
+    'activity': true,
     'payments': true,
     'autoDownload': true,
   };
@@ -1289,11 +1488,15 @@ class AppState extends ChangeNotifier {
     settings[key] = v;
     _prefs?.setBool('setting_$key', v);
     onSettingChanged?.call(key, v);
+    if (key == 'activity') onActivityVisibility?.call(v);
     notifyListeners();
   }
 
   @override
   void dispose() {
+    for (final t in _typing.values) {
+      t.cancel();
+    }
     _netSub?.cancel();
     _poll?.cancel();
     _life?.dispose();
