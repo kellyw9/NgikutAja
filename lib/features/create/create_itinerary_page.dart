@@ -105,7 +105,8 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
   }
 
   Future<bool> _confirmClose() async {
-    final dirty = touched || title.text.trim() != d.title || desc.text.trim() != d.desc;
+    // Sampul, video, atau musik yang sudah dipilih juga dihitung, supaya tidak hilang diam-diam.
+    final dirty = touched || title.text.trim() != d.title || desc.text.trim() != d.desc || d.cover != null || d.hasVideo || d.music != null;
     if (!dirty || widget.draft != null) {
       if (widget.draft != null) _apply();
       return true;

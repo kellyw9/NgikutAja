@@ -37,7 +37,7 @@ class JamendoTrack {
   static JamendoTrack? fromJson(Map<String, dynamic> m) {
     final audio = m['audio'];
     if (audio is! String || !audio.startsWith('https://')) return null;
-    String t(Object? x) => x is String ? x : '';
+    String t(Object? x) => x is String ? unescapeHtml(x) : '';
     final image = t(m['image']).isNotEmpty ? t(m['image']) : t(m['album_image']);
     return JamendoTrack(
       id: '${m['id'] ?? ''}',
@@ -50,6 +50,19 @@ class JamendoTrack {
       license: t(m['license_ccurl']),
     );
   }
+}
+
+/// Jamendo mengirim sebagian nama dengan kode HTML (`Bessonn&amp;sa`). Kembalikan ke teks biasa.
+String unescapeHtml(String s) {
+  if (!s.contains('&')) return s;
+  return s
+      .replaceAllMapped(RegExp(r'&#(\d+);'), (m) => String.fromCharCode(int.parse(m[1]!)))
+      .replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) => String.fromCharCode(int.parse(m[1]!, radix: 16)))
+      .replaceAll('&quot;', '"')
+      .replaceAll('&apos;', "'")
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&');
 }
 
 /// Musik belum bisa dimuat. [message] siap ditampilkan.

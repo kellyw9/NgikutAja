@@ -138,6 +138,8 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
           : Image.network(
               t.image,
               fit: BoxFit.cover,
+              // Gambar Jamendo kadang lambat: kotak abu-abu selama dimuat, bukan ruang kosong.
+              loadingBuilder: (_, child, progress) => progress == null ? child : const ColoredBox(color: AppColors.sunk),
               errorBuilder: (_, _, _) => const ColoredBox(color: AppColors.sunk, child: Center(child: AppIcon('music_note', color: AppColors.muted))),
             ),
     ),
@@ -146,14 +148,27 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
   Widget _row(JamendoTrack t) {
     final live = AppScope.of(context).liveApis;
     final playing = playingId == t.id;
+    final chosen = picked?.id == t.id;
     return Tap(
       onTap: () => _pick(t),
-      label: '${t.title}, ${t.artist}, ${mmss(t.duration)}. Pilih lagu ini',
-      child: Padding(
+      label: '${t.title}, ${t.artist}, ${mmss(t.duration)}. ${chosen ? 'Terpilih' : 'Pilih lagu ini'}',
+      child: Container(
+        color: chosen ? AppColors.tealPale : null,
         padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 8),
         child: Row(
           children: [
-            _art(t, 48),
+            Stack(
+              children: [
+                _art(t, 48),
+                if (chosen)
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(color: const Color(0x8C0C4A57), borderRadius: BorderRadius.circular(6)),
+                      child: const Center(child: AppIcon('check', size: 24, color: AppColors.white)),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
