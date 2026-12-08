@@ -82,8 +82,8 @@ Backend pembayaran ada di [`backend/`](backend/README.md) (Vercel). Panduan leng
 | Nominatim | Pemilih titik peta (tambah atau ubah stop): kolom cari nama tempat, hasil di bawah kolom, peta pindah ke tempat yang dipilih. Kalau nama stop sudah diisi, langsung dicari sekali saat halaman dibuka. | Jalan, diuji di emulator |
 | OSRM | Kartu "Berikutnya" di Travel Mode (jarak dan waktu dari stop sebelumnya) dan halaman Navigasi (dari posisi HP, atau dari stop sebelumnya kalau posisi belum terbaca). Kalau OSRM gagal, tampil perkiraan "sekitar X km". | Jalan, diuji di emulator |
 | Open-Meteo | Kartu "Prakiraan cuaca" di detail trip (trip diadopsi atau berjalan) dan "Cuaca hari ini" di Travel Mode. Hanya 16 hari ke depan; di luar itu ada keterangan. Sumber data ditulis di kartu. | Jalan, diuji di emulator |
-| FCM | Token HP disimpan di `users/{uid}.fcmTokens`. Backend `/api/push` mengirim notifikasi like, komentar, dan pengikut baru (hanya kalau "Interaksi sosial" di Pengaturan aktif), dan `/api/notify` mengirim "Pembayaran berhasil". Token dihapus saat keluar akun. | Kode dan tes selesai, backend belum di-deploy ulang |
-| Cloudinary | Foto baru diunggah ke Cloudinary lewat tanda tangan dari backend `/api/upload-sign`, lalu alamat fotonya menggantikan foto lokal di itinerary dan trip. Foto ditampilkan dengan ukuran yang diperkecil otomatis. | Kode dan tes selesai, butuh akun Cloudinary dan deploy ulang |
+| FCM | Token HP disimpan di `users/{uid}.fcmTokens`. Backend `/api/push` mengirim notifikasi like, komentar, dan pengikut baru (hanya kalau "Interaksi sosial" di Pengaturan aktif), dan `/api/notify` mengirim "Pembayaran berhasil". Token dihapus saat keluar akun. | Push pembayaran jalan, diuji di emulator. Push like, komentar, dan follow belum diuji (butuh akun kedua) |
+| Cloudinary | Foto baru diunggah ke Cloudinary lewat tanda tangan dari backend `/api/upload-sign`, lalu alamat fotonya menggantikan foto lokal di itinerary dan trip. Foto ditampilkan dengan ukuran yang diperkecil otomatis. | Jalan, diuji di emulator |
 
 Nominatim, OSRM, dan Open-Meteo gratis tanpa kunci, dan hanya dipanggil saat aplikasi berjalan sungguhan (tidak saat tes). FCM dan Cloudinary hanya aktif kalau aplikasi dibuild dengan `PAYMENT_API`. Cara memasang ada di [`backend/README.md`](backend/README.md).
 
@@ -93,10 +93,12 @@ Uji di emulator (trip "3 Hari Kuliner dan Sejarah di Medan" berangkat 8 Desember
 - Navigasi ke Soto Kesawan dari Lapangan Merdeka: 1,9 km lewat jalan, sekitar 4 menit.
 - Check-in Soto Kesawan lalu Istana Maimun: kartu "Berikutnya" menampilkan 3,1 km dan 4 menit ke Istana Maimun, lalu 618 m dan 1 menit ke Masjid Raya.
 - Cari "Merdeka Walk" di pemilih titik: hasil "Merdeka Walk Skatepark, Kesawan", peta pindah ke Lapangan Merdeka.
+- Tambah foto di Travel Mode (dari galeri): foto terunggah ke Cloudinary di folder `ngikutaja/<uid>`, alamatnya menggantikan foto lokal di trip, dan foto masih ada setelah aplikasi ditutup paksa lalu dibuka lagi. Versi yang diperkecil (`f_auto,q_auto,w_1120`) dikirim sebagai WebP.
+- Beli 1 tiket Tjong A Fie Mansion lewat Midtrans sandbox (kartu uji): notifikasi "Pembayaran berhasil" masuk ke HP lewat FCM beberapa detik setelah bayar, lengkap dengan nama tiket dan kode pesanan. Di emulator, Android sempat menutup aplikasi selama halaman Midtrans terbuka; setelah dibuka lagi, status pesanan tetap "Berhasil" karena dibaca dari server.
 
 Bug yang ketemu dan sudah diperbaiki: setelah check-in, kartu "Berikutnya" tetap menampilkan perkiraan dan tidak meminta rute jalan ke stop baru, karena widgetnya dipakai ulang. Sekarang rute diminta lagi setiap pasangan stopnya berganti (ada tes di `test/open_apis_test.dart`).
 
-Belum diuji di HP: push (butuh deploy ulang backend dan akun kedua untuk like atau follow) dan unggah foto ke Cloudinary (butuh akun Cloudinary).
+Belum diuji: push like, komentar, dan pengikut baru. Butuh dua akun di dua HP, dan "Interaksi sosial" di Pengaturan akun penerima harus dinyalakan.
 
 ### Uji di HP Samsung dengan akun (8 Desember)
 
