@@ -134,7 +134,8 @@ void startGuest(AppState app) {
 Future<void> loadAccount(AppState app, User user) async {
   UserProfile? p;
   try {
-    p = await UserService().getProfile(user.uid);
+    // Sinyal jelek: jangan tertahan di layar pembuka; profil lengkap menyusul dari sinkronisasi.
+    p = await UserService().getProfile(user.uid).timeout(const Duration(seconds: 6));
   } catch (_) {}
   app.signInExternal(uid: user.uid, name: p?.name ?? user.displayName, handle: p?.handle, bio: p?.bio, interests: p?.interests);
   _syncData(app, user.uid);

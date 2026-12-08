@@ -62,6 +62,7 @@ dependencies:
   path_provider: ^2.1.6
   video_player: ^2.14.1
   youtube_player_iframe: ^6.0.4
+  just_audio: ^0.10.6
 
 dev_dependencies:
   flutter_test:

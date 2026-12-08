@@ -10,8 +10,11 @@ import '../../widgets/wordmark.dart' as brand;
 /// menelusuri rute sampai titik 3 dan titik itu berubah selesai: "ngikut" rute sampai tujuan.
 /// Setelah itu [onDone] dipanggil dan AuthWrapper pindah halaman.
 class SplashPage extends StatefulWidget {
-  const SplashPage({super.key, required this.onDone, this.waiting = false});
+  const SplashPage({super.key, required this.onDone, this.waiting = false, this.still = false});
   final VoidCallback onDone;
+
+  /// Langsung tampil di bingkai akhir tanpa animasi (dipakai selama data akun dimuat).
+  final bool still;
 
   /// Status login dari Firebase belum terbaca. Indikator muat baru muncul kalau animasi sudah selesai.
   final bool waiting;
@@ -30,7 +33,7 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    if (reduceMotion(context)) {
+    if (widget.still || reduceMotion(context)) {
       _c.value = 1;
       WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
     } else {
