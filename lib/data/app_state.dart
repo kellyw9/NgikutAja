@@ -1327,9 +1327,59 @@ class AppState extends ChangeNotifier {
   /// Cerita yang sudah dilihat di HP ini (cincin abu-abu).
   late final Set<String> seenStories = {...?_prefs?.getStringList('seenStories')};
 
-  /// Unggah foto lalu simpan cerita. Dipasang SocialService; gagal = melempar error.
-  Future<void> Function(Story s, String photoKey)? onPostStory;
+  /// Unggah foto (kalau ada) lalu simpan cerita. Dipasang SocialService; gagal = melempar error.
+  Future<void> Function(Story s, String? photoKey)? onPostStory;
   void Function(Story s)? onDeleteStory;
+
+  /// Mulai memantau tanggapan satu cerita (polling, slider; untuk pemiliknya juga penonton dan jawaban).
+  /// Mengembalikan fungsi untuk berhenti memantau.
+  void Function() Function(Story s)? onWatchStory;
+  void Function(Story s, {int? poll, double? slider})? onStoryVote;
+  void Function(Story s, String answer)? onStoryAnswer;
+  void Function(Story s)? onStoryViewed;
+
+  /// Tanggapan per cerita: suara polling dan slider, jawaban pertanyaan (pemilik), dan penonton (pemilik).
+  final Map<String, List<StoryVote>> storyVotes = {};
+  final Map<String, List<(String name, String text)>> storyAnswers = {};
+  final Map<String, List<(String name, DateTime at)>> storyViewers = {};
+
+  void applyStoryVotes(String id, List<StoryVote> v) {
+    storyVotes[id] = v;
+    notifyListeners();
+  }
+
+  void applyStoryAnswers(String id, List<(String, String)> a) {
+    storyAnswers[id] = a;
+    notifyListeners();
+  }
+
+  void applyStoryViewers(String id, List<(String, DateTime)> v) {
+    storyViewers[id] = v;
+    notifyListeners();
+  }
+
+  StoryVote? myVote(Story s) => storyVotes[s.id]?.where((v) => v.uid == me.id).firstOrNull;
+
+  /// Pilih di polling atau geser slider. Suara lama akun ini diganti.
+  void voteStory(Story s, {int? poll, double? slider}) {
+    final old = myVote(s);
+    final mine = StoryVote(uid: me.id, poll: poll ?? old?.poll, slider: slider ?? old?.slider);
+    storyVotes[s.id] = [...?storyVotes[s.id]?.where((v) => v.uid != me.id), mine];
+    onStoryVote?.call(s, poll: mine.poll, slider: mine.slider);
+    notifyListeners();
+  }
+
+  /// Jawab stiker pertanyaan. Hanya pemilik cerita yang melihat jawabannya.
+  void answerStory(Story s, String text) {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    if (onStoryAnswer != null) {
+      onStoryAnswer!(s, t);
+    } else {
+      storyAnswers[s.id] = [...?storyAnswers[s.id], (me.name, t)];
+    }
+    notifyListeners();
+  }
 
   void applyStories(List<Story> list) {
     stories = list;
@@ -1346,6 +1396,8 @@ class AppState extends ChangeNotifier {
     final out = <String, List<Story>>{};
     for (final s in [...stories]..sort((a, b) => a.at.compareTo(b.at))) {
       if (s.expiresAt.isBefore(now) || !c.contains(s.uid)) continue;
+      // Teman Dekat: hanya untuk teman (server juga menolak akun lain).
+      if (s.closeFriends && s.uid != me.id && !isFriend(s.uid)) continue;
       out.putIfAbsent(s.uid, () => []).add(s);
     }
     return out;
@@ -1364,15 +1416,29 @@ class AppState extends ChangeNotifier {
   }
 
   void markStorySeen(Story s) {
+    if (s.uid != me.id) onStoryViewed?.call(s);
     if (!seenStories.add(s.id)) return;
     _prefs?.setStringList('seenStories', seenStories.toList());
     notifyListeners();
   }
 
-  /// Bagikan cerita. Tanpa server langsung tampil; dengan server menunggu unggahan selesai.
-  Future<void> postStory(String photoKey, String text) async {
+  /// Bagikan cerita: foto ([photoKey]) atau latar warna ([background]), hiasan, dan keterangan.
+  /// Tanpa server langsung tampil; dengan server menunggu unggahan selesai.
+  Future<void> postStory({String? photoKey, int? background, String caption = '', List<StoryItem> items = const [], String audience = 'all'}) async {
     final now = clock;
-    final s = Story(id: 's${now.microsecondsSinceEpoch}', uid: me.id, name: me.name, handle: me.handle, tint: me.tint, photo: photoKey, text: text.trim(), at: now);
+    final s = Story(
+      id: 's${now.microsecondsSinceEpoch}',
+      uid: me.id,
+      name: me.name,
+      handle: me.handle,
+      tint: me.tint,
+      photo: photoKey ?? '',
+      background: background,
+      text: caption.trim(),
+      items: items,
+      audience: audience,
+      at: now,
+    );
     final post = onPostStory;
     if (post != null) return post(s, photoKey);
     stories = [...stories, s];
