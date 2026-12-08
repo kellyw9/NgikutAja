@@ -4,6 +4,7 @@ import '../../widgets/live_map.dart';
 import '../../data/places.dart';
 import '../../widgets/ui.dart';
 import '../places/place_page.dart';
+import '../service/geo_api.dart';
 import '../service/location_service.dart';
 import '../trips/trip_forms.dart';
 
@@ -380,6 +381,60 @@ class _PickLocationPageState extends State<PickLocationPage> {
   late LatLng? pin = widget.lat != null && widget.lng != null ? LatLng(widget.lat!, widget.lng!) : null;
   bool locating = false;
 
+  /// Hasil pencarian nama tempat (Nominatim). Null = tidak sedang menampilkan hasil.
+  List<PlaceHit>? hits;
+  bool searching = false;
+  String? searchNote;
+
+  @override
+  void initState() {
+    super.initState();
+    // Dibuka dari nama tempat tanpa titik: cari sekali otomatis, supaya creator tidak menggeser peta dari nol.
+    if (pin == null && widget.query.trim().length >= 3) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final app = AppScope.read(context);
+        if (mounted && app.liveApis && app.online) _search();
+      });
+    }
+  }
+
+  Future<void> _search() async {
+    final text = q.text.trim();
+    if (text.length < 3) {
+      setState(() => searchNote = 'Ketik minimal 3 huruf nama tempat.');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      searching = true;
+      searchNote = null;
+      hits = null;
+    });
+    try {
+      final found = await searchPlaces(text, city: widget.city);
+      if (!mounted) return;
+      setState(() {
+        hits = found;
+        searchNote = found.isEmpty ? 'Tempat tidak ditemukan. Coba nama lain, atau ketuk peta di posisinya.' : null;
+      });
+    } catch (e) {
+      debugPrint('Cari tempat gagal: $e');
+      if (mounted) setState(() => searchNote = 'Pencarian belum bisa dilakukan. Cek internet, atau ketuk peta di posisinya.');
+    } finally {
+      if (mounted) setState(() => searching = false);
+    }
+  }
+
+  void _pick(PlaceHit h) {
+    final p = LatLng(h.lat, h.lng);
+    setState(() {
+      pin = p;
+      hits = null;
+      searchNote = null;
+    });
+    map.move(p, 17);
+  }
+
   LatLng get _start => pin ?? _cityCenters[widget.city] ?? const LatLng(-2.5, 118);
   double get _zoom => pin != null ? 17 : (_cityCenters.containsKey(widget.city) ? 13 : 5);
 
@@ -456,25 +511,72 @@ class _PickLocationPageState extends State<PickLocationPage> {
                   ),
                   child: Row(
                     children: [
-                      IconBtn('arrow_back', label: 'Kembali', size: 40, iconSize: 20, onTap: () => Navigator.pop(context)),
-                      const AppIcon('search', size: 20, color: AppColors.muted),
-                      const SizedBox(width: 8),
+                      IconBtn('arrow_back', label: 'Kembali', size: 44, iconSize: 20, onTap: () => Navigator.pop(context)),
+                      const SizedBox(width: 2),
                       Expanded(
                         child: TextField(
                           controller: q,
                           style: AppText.body,
+                          textInputAction: TextInputAction.search,
+                          onSubmitted: (_) => _search(),
                           onChanged: (_) => setState(() {}),
                           decoration: InputDecoration.collapsed(hintText: 'Nama tempat', hintStyle: AppText.body.muted),
                         ),
                       ),
                       if (q.text.isNotEmpty)
-                        IconBtn('close', label: 'Hapus teks', size: 40, iconSize: 18, color: AppColors.muted, onTap: () => setState(q.clear)),
+                        IconBtn('close', label: 'Hapus teks', size: 44, iconSize: 18, color: AppColors.muted, onTap: () => setState(q.clear)),
+                      searching
+                          ? const SizedBox.square(dimension: 44, child: Padding(padding: EdgeInsets.all(13), child: CircularProgressIndicator(strokeWidth: 2)))
+                          : IconBtn('search', label: 'Cari tempat di peta', size: 44, iconSize: 20, onTap: _search),
                     ],
                   ),
                 ),
               ),
             ),
           ),
+          if (hits != null && hits!.isNotEmpty || searchNote != null)
+            Positioned(
+              left: kMargin,
+              right: kMargin,
+              top: MediaQuery.paddingOf(context).top + 66,
+              child: Material(
+                color: AppColors.surface,
+                elevation: 2,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                clipBehavior: Clip.antiAlias,
+                child: searchNote != null
+                    ? Padding(padding: const EdgeInsets.all(14), child: Text(searchNote!, style: AppText.small))
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var k = 0; k < hits!.length; k++) ...[
+                            if (k > 0) const NgDivider(inset: 14),
+                            InkWell(
+                              onTap: () => _pick(hits![k]),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                child: Row(
+                                  children: [
+                                    const AppIcon('location_on', size: 20, color: AppColors.muted),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(hits![k].name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                          Text(hits![k].address, style: AppText.small.muted, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+              ),
+            ),
         ],
       ),
       bottomNavigationBar: Container(
@@ -515,7 +617,7 @@ class _PickLocationPageState extends State<PickLocationPage> {
                           const SizedBox(height: 4),
                           Text(
                             p == null
-                                ? 'Ketuk peta di posisi tempat ini. Titiknya dipakai untuk check-in GPS saat trip berjalan.'
+                                ? 'Cari nama tempat di atas, atau ketuk peta di posisinya. Titiknya dipakai untuk check-in GPS saat trip berjalan.'
                                 : 'Titik ${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}. Ketuk peta untuk memindahkannya.',
                             style: AppText.small.muted,
                           ),

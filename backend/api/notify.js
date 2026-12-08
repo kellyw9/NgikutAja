@@ -3,6 +3,7 @@
 // tidak bisa menandai pesanan berhasil (cara yang sama dengan library resmi Midtrans).
 // signature_key tetap dicek dan dicatat di log kalau tidak cocok.
 const { apiBase, authHeader, appStatus, methodName, signatureMatches } = require('../lib/midtrans');
+const { pushToUser, orderSummary } = require('../lib/push');
 
 function createNotifyHandler({ firebase, fetchFn = fetch, env = process.env, now = () => new Date() }) {
   return async function handler(req, res) {
@@ -46,6 +47,22 @@ function createNotifyHandler({ firebase, fetchFn = fetch, env = process.env, now
       if (status === 'berhasil') update.paidAt = now();
     }
     await ref.update(update);
+
+    // Kabari pembeli lewat push. Gagal mengirim tidak boleh membuat Midtrans mengirim ulang notifikasi.
+    if (update.status) {
+      const p = doc.data();
+      const what = `${orderSummary(p.items)} di ${p.placeName || 'tempat wisata'}`;
+      try {
+        await pushToUser(admin, p.buyerId, {
+          kind: 'payment',
+          title: update.status === 'berhasil' ? 'Pembayaran berhasil' : 'Pembayaran tidak selesai',
+          body: update.status === 'berhasil' ? `${what}. Kode pesanan ${p.trxId || orderId}.` : `${what}. Tidak ada saldo yang ditarik.`,
+          data: { orderId, status: update.status },
+        });
+      } catch (e) {
+        console.error('Push pembayaran gagal', orderId, e.message);
+      }
+    }
     return res.status(200).json({ ok: true, status: update.status || doc.data().status });
   };
 }

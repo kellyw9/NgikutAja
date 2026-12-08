@@ -1,6 +1,7 @@
 // Pembayaran lewat Midtrans (backend `backend/`), tanpa jaringan: Firestore tiruan dan backend tiruan.
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -89,10 +90,17 @@ void main() {
     test('pesanan yang dimuat dari server tidak ditulis ulang saat "Coba lagi"', () async {
       final db = FakeFirebaseFirestore();
       final data = DataService('budi', db: db, idToken: () async => 't', snap: ({required orderId, required idToken}) async => 'https://pay');
-      await db.collection('purchases').doc('budi_1').set({'placeId': 'maimun', 'items': [], 'status': 'pending', 'gateway': 'midtrans', 'amount': 0});
-      final tx = orderFromMap('budi_1', (await db.collection('purchases').doc('budi_1').get()).data()!);
+      final date = DateTime(2026, 12, 8, 10);
+      final id = 'budi_${date.millisecondsSinceEpoch}';
+      await db.collection('purchases').doc(id).set({
+        'placeId': 'maimun', 'items': [], 'status': 'pending', 'gateway': 'midtrans', 'amount': 0,
+        'date': Timestamp.fromDate(date), 'note': 'dari server',
+      });
+      final tx = orderFromMap(id, (await db.collection('purchases').doc(id).get()).data()!);
       expect(tx.savedRemote, isTrue);
       expect(tx.viaMidtrans, isTrue);
+      expect(await data.startGateway(tx), 'https://pay');
+      expect((await db.collection('purchases').doc(id).get()).data()!['note'], 'dari server', reason: 'dokumen tidak ditulis ulang');
     });
 
     test('pesanan lama tanpa field gateway dibaca sebagai simulasi', () {

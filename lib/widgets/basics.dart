@@ -247,6 +247,23 @@ class Photo extends StatelessWidget {
         alignment: Alignment.center,
         child: AppIcon(placeholderIcon, color: AppColors.muted),
       );
+    } else if (s.startsWith('https://')) {
+      // Foto yang sudah diunggah (Cloudinary). Lebar dibulatkan ke kelipatan 160 px supaya
+      // ukuran yang sama dipakai ulang dari cache.
+      final px = width != null && width!.isFinite ? ((width! * 2.5 / 160).ceil() * 160) : 1120;
+      img = Image.network(
+        sizedPhotoUrl(s, px),
+        fit: BoxFit.cover,
+        width: width,
+        height: height,
+        gaplessPlayback: true,
+        loadingBuilder: (_, child, progress) => progress == null ? child : Container(color: AppColors.sunk),
+        errorBuilder: (_, _, _) => Container(
+          color: AppColors.sunk,
+          alignment: Alignment.center,
+          child: AppIcon(placeholderIcon, color: AppColors.muted),
+        ),
+      );
     } else if (s.startsWith('mem:')) {
       final bytes = PhotoStore.get(s);
       img = bytes == null

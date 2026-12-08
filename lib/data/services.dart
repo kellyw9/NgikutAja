@@ -24,6 +24,14 @@ class PhotoStore {
   static Uint8List? get(String key) => _mem[key];
 }
 
+/// Alamat Cloudinary dengan ukuran dan format yang pas untuk ditampilkan: lebar [width] piksel,
+/// format dan kualitas dipilih otomatis (lebih hemat kuota). Alamat lain dikembalikan apa adanya.
+String sizedPhotoUrl(String url, int width) {
+  const marker = '/image/upload/';
+  if (!url.contains('res.cloudinary.com') || !url.contains(marker)) return url;
+  return url.replaceFirst(marker, '${marker}f_auto,q_auto,c_limit,w_$width/');
+}
+
 enum PhotoSource { camera, gallery }
 
 /// Buka kamera atau galeri. Mengembalikan kunci foto, atau null kalau dibatalkan.

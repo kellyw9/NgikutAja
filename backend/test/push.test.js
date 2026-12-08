@@ -1,0 +1,172 @@
+// Tes push FCM tanpa jaringan: Firestore dan FCM tiruan (dokumen disimpan per path).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createPushHandler } = require('../api/push');
+const { createNotifyHandler } = require('../api/notify');
+const { pushToUser, allowed } = require('../lib/push');
+
+function fakeAdmin(store, { tokens = { 'tok-ani': 'ani', 'tok-budi': 'budi' }, failTokens = [] } = {}) {
+  const sent = [];
+  const docRef = (path) => ({
+    get: async () => ({ exists: store[path] !== undefined, data: () => store[path] }),
+    set: async (v) => {
+      store[path] = { ...v };
+    },
+    update: async (u) => {
+      const cur = store[path];
+      for (const [k, v] of Object.entries(u)) {
+        if (v && v.__remove) cur[k] = (cur[k] || []).filter((x) => !v.__remove.includes(x));
+        else cur[k] = v;
+      }
+    },
+    collection: (name) => collection(`${path}/${name}`),
+  });
+  const collection = (path) => ({ doc: (id) => docRef(`${path}/${id}`) });
+  const firestore = () => ({ collection });
+  firestore.FieldValue = { arrayRemove: (...x) => ({ __remove: x }) };
+  const admin = {
+    auth: () => ({
+      verifyIdToken: async (t) => {
+        if (!tokens[t]) throw new Error('token salah');
+        return { uid: tokens[t] };
+      },
+    }),
+    firestore,
+    messaging: () => ({
+      sendEachForMulticast: async (msg) => {
+        sent.push(msg);
+        const responses = msg.tokens.map((t) => (failTokens.includes(t) ? { error: { code: 'messaging/registration-token-not-registered' } } : {}));
+        return { successCount: responses.filter((r) => !r.error).length, responses };
+      },
+    }),
+  };
+  return { firebase: () => admin, sent, admin };
+}
+
+function fakeRes() {
+  const res = { code: 200, body: undefined };
+  res.status = (c) => ((res.code = c), res);
+  res.json = (b) => ((res.body = b), res);
+  res.end = () => res;
+  res.setHeader = () => {};
+  return res;
+}
+
+const baseStore = () => ({
+  'users/budi': { name: 'Budi', fcmTokens: ['hp-budi-1', 'hp-budi-2'], pushPrefs: { social: true, payments: true } },
+  'users/ani': { name: 'Ani', fcmTokens: ['hp-ani'] },
+  'profiles/ani': { name: 'Ani Lubis' },
+  'itineraries/it1': { creatorId: 'budi', title: 'Medan 3 Hari' },
+  'users/ani/likes/it1': { at: 1 },
+  'comments/c1': { uid: 'ani', itineraryId: 'it1', text: 'Bagus sekali rutenya' },
+  'users/budi/followers/ani': { name: 'Ani' },
+});
+
+const call = (handler, token, body) => handler({ method: 'POST', headers: { authorization: `Bearer ${token}` }, body }, fakeRes());
+
+test('like: push ke pembuat itinerary dengan nama pelaku dari profil publik', async () => {
+  const f = fakeAdmin(baseStore());
+  const res = await call(createPushHandler({ firebase: f.firebase }), 'tok-ani', { kind: 'like', itineraryId: 'it1' });
+  assert.equal(res.code, 200);
+  assert.equal(res.body.sent, 2);
+  assert.deepEqual(f.sent[0].tokens, ['hp-budi-1', 'hp-budi-2']);
+  assert.equal(f.sent[0].notification.body, 'Ani Lubis menyukai "Medan 3 Hari".');
+  assert.equal(f.sent[0].android.notification.channelId, 'account_activity');
+  assert.equal(f.sent[0].data.kind, 'like');
+});
+
+test('komentar dan follow juga dikirim; isi komentar panjang dipotong', async () => {
+  const store = baseStore();
+  store['comments/c1'].text = 'x'.repeat(200);
+  const f = fakeAdmin(store);
+  const h = createPushHandler({ firebase: f.firebase });
+  assert.equal((await call(h, 'tok-ani', { kind: 'comment', commentId: 'c1' })).body.sent, 2);
+  assert.ok(f.sent[0].notification.body.endsWith('..."'));
+  assert.equal((await call(h, 'tok-ani', { kind: 'follow', targetUid: 'budi' })).body.sent, 2);
+  assert.equal(f.sent[1].notification.body, 'Ani Lubis mulai mengikutimu.');
+});
+
+test('kejadian yang tidak ada atau bukan milik pelaku ditolak', async () => {
+  const store = baseStore();
+  const f = fakeAdmin(store);
+  const h = createPushHandler({ firebase: f.firebase });
+  assert.equal((await call(h, 'palsu', { kind: 'like', itineraryId: 'it1' })).code, 401);
+  assert.equal((await call(h, 'tok-budi', { kind: 'like', itineraryId: 'it1' })).code, 404, 'budi tidak me-like');
+  assert.equal((await call(h, 'tok-budi', { kind: 'comment', commentId: 'c1' })).code, 404, 'komentar milik ani');
+  assert.equal((await call(h, 'tok-budi', { kind: 'follow', targetUid: 'ani' })).code, 404);
+  assert.equal((await call(h, 'tok-ani', { kind: 'hapus-semua' })).code, 400);
+  assert.equal(f.sent.length, 0);
+});
+
+test('pembuat me-like itinerary sendiri: tidak ada push', async () => {
+  const store = baseStore();
+  store['users/budi/likes/it1'] = { at: 1 };
+  const f = fakeAdmin(store);
+  const res = await call(createPushHandler({ firebase: f.firebase }), 'tok-budi', { kind: 'like', itineraryId: 'it1' });
+  assert.equal(res.body.sent, 0);
+  assert.equal(f.sent.length, 0);
+});
+
+test('like berulang dalam 10 menit hanya dikabarkan sekali', async () => {
+  const f = fakeAdmin(baseStore());
+  let t = 1_000_000;
+  const h = createPushHandler({ firebase: f.firebase, now: () => t });
+  await call(h, 'tok-ani', { kind: 'like', itineraryId: 'it1' });
+  t += 5 * 60 * 1000;
+  assert.equal((await call(h, 'tok-ani', { kind: 'like', itineraryId: 'it1' })).body.reason, 'sudah dikabarkan');
+  t += 6 * 60 * 1000;
+  await call(h, 'tok-ani', { kind: 'like', itineraryId: 'it1' });
+  assert.equal(f.sent.length, 2);
+});
+
+test('pilihan notifikasi penerima dihormati: sosial bawaan mati, pembayaran bawaan nyala', async () => {
+  assert.equal(allowed(undefined, 'like'), false);
+  assert.equal(allowed(undefined, 'payment'), true);
+  assert.equal(allowed({ social: true }, 'comment'), true);
+  assert.equal(allowed({ payments: false }, 'payment'), false);
+  const store = baseStore();
+  store['users/budi'].pushPrefs = { social: false };
+  const f = fakeAdmin(store);
+  const res = await call(createPushHandler({ firebase: f.firebase }), 'tok-ani', { kind: 'like', itineraryId: 'it1' });
+  assert.equal(res.body.sent, 0);
+  assert.equal(f.sent.length, 0);
+});
+
+test('token HP yang sudah tidak berlaku dihapus dari akun', async () => {
+  const store = baseStore();
+  const f = fakeAdmin(store, { failTokens: ['hp-budi-2'] });
+  const out = await pushToUser(f.admin, 'budi', { kind: 'payment', title: 't', body: 'b' });
+  assert.equal(out.sent, 1);
+  assert.equal(out.removed, 1);
+  assert.deepEqual(store['users/budi'].fcmTokens, ['hp-budi-1']);
+});
+
+test('notify: pembayaran berhasil mengirim push ke pembeli berisi pesanan dan kodenya', async () => {
+  const store = baseStore();
+  store['purchases/budi_1'] = {
+    buyerId: 'budi', status: 'pending', trxId: 'TRX-1', placeName: 'Istana Maimun',
+    items: [{ name: 'Tiket masuk', qty: 2, price: 10000 }],
+  };
+  const f = fakeAdmin(store);
+  const fetchFn = async () => ({ ok: true, status: 200, json: async () => ({ status_code: '200', transaction_status: 'settlement', payment_type: 'qris' }) });
+  const h = createNotifyHandler({ firebase: f.firebase, fetchFn, env: { MIDTRANS_SERVER_KEY: 'SB-x' } });
+  const res = await h({ method: 'POST', headers: {}, body: { order_id: 'budi_1' } }, fakeRes());
+  assert.equal(res.code, 200);
+  assert.equal(store['purchases/budi_1'].status, 'berhasil');
+  assert.equal(f.sent[0].notification.title, 'Pembayaran berhasil');
+  assert.equal(f.sent[0].notification.body, '2 Tiket masuk di Istana Maimun. Kode pesanan TRX-1.');
+});
+
+test('notify: push gagal tidak membuat notifikasi Midtrans dibalas error', async () => {
+  const store = baseStore();
+  store['purchases/budi_1'] = { buyerId: 'budi', status: 'pending', items: [] };
+  const f = fakeAdmin(store);
+  f.admin.messaging = () => ({ sendEachForMulticast: async () => { throw new Error('FCM mati'); } });
+  const fetchFn = async () => ({ ok: true, status: 200, json: async () => ({ status_code: '407', transaction_status: 'expire' }) });
+  const res = await createNotifyHandler({ firebase: f.firebase, fetchFn, env: { MIDTRANS_SERVER_KEY: 'SB-x' } })(
+    { method: 'POST', headers: {}, body: { order_id: 'budi_1' } },
+    fakeRes(),
+  );
+  assert.equal(res.code, 200);
+  assert.equal(store['purchases/budi_1'].status, 'gagal');
+});

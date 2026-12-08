@@ -3,14 +3,66 @@ import 'package:flutter/material.dart';
 import '../../widgets/live_map.dart';
 import '../../widgets/ui.dart';
 import '../places/place_page.dart';
+import '../service/geo_api.dart';
 import '../service/location_service.dart';
+import '../trips/schedule_logic.dart' show kmBetween, roadFactor, travelMinutes;
+import '../trips/trip_weather.dart';
 import 'checkin_history_page.dart';
 import 'checkin_page.dart';
 import 'expenses_page.dart';
 import 'photo_pages.dart';
 
-/// Jarak dan waktu tempuh dari data contoh (belum ada layanan rute).
+/// Jarak contoh untuk notifikasi contoh di data seed. Travel Mode memakai rute jalan dari OSRM.
 const travelInfo = {'Bukit Holbung': ('6,4 km', '18 menit', 'Naik motor')};
+
+/// Jarak dan waktu tempuh lewat jalan dari [from] ke [stop] (OSRM). Selama memuat, kalau gagal,
+/// atau di tes otomatis, memakai perkiraan dari jarak garis lurus dan ditandai "sekitar".
+class _RouteMeta extends StatefulWidget {
+  const _RouteMeta({required this.stop, this.from});
+  final Stop stop;
+  final Stop? from;
+
+  @override
+  State<_RouteMeta> createState() => _RouteMetaState();
+}
+
+class _RouteMetaState extends State<_RouteMeta> {
+  Future<RoadRoute?>? _future;
+  String? _key;
+
+  bool get _hasPoints => widget.from != null && widget.from!.hasPoint && widget.stop.hasPoint;
+
+  /// Kartu ini dipakai ulang setelah check-in, jadi rute diminta lagi setiap pasangan stopnya berganti.
+  Future<RoadRoute?>? _routeFor(Stop a, Stop b) {
+    if (!AppScope.read(context).liveApis) return null;
+    final key = '${a.lat},${a.lng};${b.lat},${b.lng}';
+    if (key != _key) {
+      _key = key;
+      _future = roadRoute(a.lat!, a.lng!, b.lat!, b.lng!).catchError((Object e) {
+        debugPrint('Rute jalan gagal: $e');
+        return null;
+      });
+    }
+    return _future;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.stop;
+    final base = [(b.cat.icon, b.cat.label)];
+    if (!_hasPoints) return MetaRow(base);
+    final a = widget.from!;
+    final km = kmBetween(a.lat!, a.lng!, b.lat!, b.lng!);
+    final estimate = [('near_me', 'sekitar ${decimal(km * roadFactor)} km'), ('timer', '± ${durationText(travelMinutes(km).clamp(1, 100000))}')];
+    return FutureBuilder<RoadRoute?>(
+      future: _routeFor(a, b),
+      builder: (context, s) {
+        final r = s.data;
+        return MetaRow([...base, ...(r == null ? estimate : [('near_me', meterText(r.meters)), ('timer', durationText(r.minutes))])]);
+      },
+    );
+  }
+}
 
 /// 6.1 Travel Mode (dan 6.7 saat offline).
 class TravelModePage extends StatelessWidget {
@@ -122,6 +174,7 @@ class TravelModePage extends StatelessWidget {
                         ],
                       ),
                     ),
+                  if (AppScope.of(context).liveApis) ...[const SizedBox(height: 12), TripWeather(trip: t, onlyDay: day)],
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -197,7 +250,6 @@ class _NextCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = trip.plan[day][i];
-    final info = travelInfo[st.name];
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -227,7 +279,7 @@ class _NextCard extends StatelessWidget {
                       const SizedBox(height: 6),
                       Text(st.name, style: AppText.h2),
                       const SizedBox(height: 6),
-                      MetaRow([(st.cat.icon, st.cat.label), if (info != null) ('near_me', info.$1), if (info != null) ('timer', info.$2)]),
+                      _RouteMeta(stop: st, from: i > 0 ? trip.plan[day][i - 1] : null),
                     ],
                   ),
                 ),
@@ -417,6 +469,22 @@ class NavigationPage extends StatefulWidget {
 
 class _NavigationPageState extends State<NavigationPage> {
   LocFix? fix;
+  Future<RoadRoute?>? _route;
+  String? _routeKey;
+
+  /// Rute jalan dari [from] ke stop ini (OSRM), dibuat ulang hanya kalau titik awalnya bergeser.
+  Future<RoadRoute?>? _routeFrom(LatLng from) {
+    if (!st.hasPoint || !AppScope.read(context).liveApis) return null;
+    final key = '${from.latitude.toStringAsFixed(3)},${from.longitude.toStringAsFixed(3)}';
+    if (key != _routeKey) {
+      _routeKey = key;
+      _route = roadRoute(from.latitude, from.longitude, st.lat!, st.lng!).catchError((Object e) {
+        debugPrint('Rute jalan gagal: $e');
+        return null;
+      });
+    }
+    return _route;
+  }
 
   Stop get st => widget.trip.plan[widget.day][widget.i];
 
@@ -473,7 +541,11 @@ class _NavigationPageState extends State<NavigationPage> {
     final me = _me;
     final live = st.hasPoint && app.online;
     final target = st.hasPoint ? LatLng(st.lat!, st.lng!) : null;
-    final straight = me != null && target != null ? distanceMeters(me.latitude, me.longitude, target.latitude, target.longitude) : null;
+    // Titik awal rute: posisi HP, atau stop sebelumnya kalau posisi HP belum terbaca.
+    final prevStop = prev != null && trip.plan[day][prev].hasPoint ? trip.plan[day][prev] : null;
+    final origin = me ?? (prevStop == null ? null : LatLng(prevStop.lat!, prevStop.lng!));
+    final straight = origin != null && target != null ? distanceMeters(origin.latitude, origin.longitude, target.latitude, target.longitude) : null;
+    final fromLabel = me != null ? 'posisimu' : prevStop?.name;
     return Scaffold(
       backgroundColor: AppColors.mapLand,
       body: Stack(
@@ -534,10 +606,30 @@ class _NavigationPageState extends State<NavigationPage> {
                     ),
                   ],
                 ),
-                if (straight != null) ...[
-                  _box([('Jarak garis lurus', meterText(straight))]),
-                  Text('Rute dan waktu tempuh dibuka di Google Maps.', style: AppText.small.muted),
-                ] else if (info != null)
+                if (straight != null)
+                  FutureBuilder<RoadRoute?>(
+                    future: _routeFrom(origin!),
+                    builder: (context, s) {
+                      final r = s.data;
+                      return Gap(
+                        8,
+                        children: [
+                          r != null
+                              ? _box([('Jarak lewat jalan', meterText(r.meters)), ('Perkiraan waktu', '± ${durationText(r.minutes)}')])
+                              : _box([('Jarak garis lurus', meterText(straight))]),
+                          Text(
+                            r != null
+                                ? 'Dari $fromLabel, dihitung untuk mobil. Rute lengkap dibuka di Google Maps.'
+                                : s.connectionState == ConnectionState.waiting
+                                ? 'Menghitung rute jalan dari $fromLabel...'
+                                : 'Dari $fromLabel. Rute dan waktu tempuh dibuka di Google Maps.',
+                            style: AppText.small.muted,
+                          ),
+                        ],
+                      );
+                    },
+                  )
+                else if (info != null)
                   _box([('Jarak', info.$1), (info.$3, '± ${info.$2}')])
                 else
                   Text(

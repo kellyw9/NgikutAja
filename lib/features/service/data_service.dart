@@ -70,8 +70,12 @@ class DataService {
 
   /// Simpan setiap aksi pengguna di aplikasi ke Firestore.
   void connect(AppState app) {
-    app.onPublished = (it) => _publishAndReport(it);
-    app.onFollowChanged = (c, on) => _run(setFollow(app.me, c, on));
+    app.onPublished = (it) => _publishAndReport(app, it);
+    app.onFollowChanged = (c, on) => _run(
+      setFollow(app.me, c, on).then((_) {
+        if (on) app.onPushEvent?.call({'kind': 'follow', 'targetUid': c.id});
+      }),
+    );
     app.onWishChanged = (id, on) => _run(setWish(id, on));
     app.onPaymentChanged = (tx) => _run(savePayment(tx));
     app.onAdopted = (it, sample) => _run(addAdoption(it.id, sample));
@@ -208,7 +212,13 @@ class DataService {
   }
 
   /// Publish memberi kabar di layar, supaya kegagalan tidak diam-diam.
-  Future<void> _publishAndReport(Itinerary it) async {
+  Future<void> _publishAndReport(AppState app, Itinerary it) async {
+    // Foto diunggah dulu (Cloudinary), supaya dokumen publik menyimpan alamat foto, bukan isinya.
+    // Paling lama satu menit; foto yang belum selesai disimpan dengan cara lama.
+    final prepare = app.onPreparePhotos;
+    if (prepare != null) {
+      await prepare(it).timeout(const Duration(minutes: 1), onTimeout: () {}).catchError((Object e) => debugPrint('Foto belum terunggah: $e'));
+    }
     final job = publish(it);
     try {
       await job.timeout(const Duration(seconds: 10));
