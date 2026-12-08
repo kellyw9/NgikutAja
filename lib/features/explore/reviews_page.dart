@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -46,9 +48,12 @@ class _ReviewBody extends StatelessWidget {
 
 /// 2.3 Review & Komentar.
 class ReviewsPage extends StatefulWidget {
-  const ReviewsPage({super.key, required this.it, this.comments = false});
+  const ReviewsPage({super.key, required this.it, this.comments = false, this.focusComment});
   final Itinerary it;
   final bool comments;
+
+  /// Id komentar yang dituju (dari notifikasi): digulir ke tengah layar dan disorot sebentar.
+  final String? focusComment;
 
   @override
   State<ReviewsPage> createState() => _ReviewsPageState();
@@ -63,6 +68,26 @@ class _ReviewsPageState extends State<ReviewsPage> {
   /// Komentar sendiri yang sedang diedit di kolom ketik.
   Comment? editing;
 
+  final _focusKey = GlobalKey();
+  bool _focusDone = false;
+  bool _highlight = false;
+  Timer? _highlightOff;
+
+  /// Komentar tujuan sudah termuat: gulir ke sana sekali, lalu sorotannya memudar.
+  void _scrollToFocus() {
+    if (_focusDone) return;
+    _focusDone = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _focusKey.currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(ctx, alignment: .3, duration: reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 350));
+      setState(() => _highlight = true);
+      _highlightOff = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) setState(() => _highlight = false);
+      });
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -72,6 +97,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
 
   @override
   void dispose() {
+    _highlightOff?.cancel();
     input.dispose();
     focus.dispose();
     super.dispose();
@@ -260,11 +286,16 @@ class _ReviewsPageState extends State<ReviewsPage> {
     if (list.isEmpty) {
       return const EmptyState(icon: 'chat_bubble', title: 'Belum ada komentar', text: 'Tanyakan jam buka, rute, atau tips ke creator di sini.');
     }
+    final target = widget.focusComment;
+    if (target != null && list.any((c) => c.id == target)) _scrollToFocus();
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
         for (final c in list)
-          Padding(
+          AnimatedContainer(
+            key: c.id != null && c.id == target ? _focusKey : null,
+            duration: const Duration(milliseconds: 600),
+            color: c.id != null && c.id == target && _highlight ? AppColors.tealPale : Colors.transparent,
             padding: EdgeInsets.fromLTRB(c.replyTo != null ? kMargin + 36 : kMargin, 12, kMargin, 12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,

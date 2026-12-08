@@ -87,7 +87,8 @@ Future<List<JamendoTrack>> searchJamendo(String query, {http.Client? client, Str
     'client_id': clientId,
     'format': 'json',
     'limit': '30',
-    'audioformat': 'mp32',
+    // mp31: 96 kbps bitrate tetap, lebih kecil dan cepat dilompati ke awal bagian lagu.
+    'audioformat': 'mp31',
     'imagesize': '200',
     if (q.isEmpty) 'order': 'popularity_week' else 'search': q,
   });

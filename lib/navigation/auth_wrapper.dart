@@ -107,5 +107,13 @@ class _SignedInState extends State<_SignedIn> {
   }
 
   @override
-  Widget build(BuildContext context) => const HomeShell();
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    // Beranda baru tampil setelah data akun ini terpasang. Sebelum itu AppState masih berisi
+    // data contoh (akun demo), yang tidak boleh sempat terlihat.
+    final ready = app.loggedIn && app.uid == widget.user.uid;
+    return ready
+        ? const FadeSwitch(id: 'home', child: HomeShell())
+        : FadeSwitch(id: 'loading', child: SplashPage(onDone: () {}, waiting: true, still: true));
+  }
 }

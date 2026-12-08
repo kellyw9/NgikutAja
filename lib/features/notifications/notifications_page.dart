@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../widgets/ui.dart';
 import '../service/data_service.dart' show tintOf;
 import '../explore/creator_profile_page.dart';
-import '../explore/itinerary_detail_page.dart';
+import '../explore/post_page.dart';
 import '../explore/reviews_page.dart';
 import '../purchase/purchase_pages.dart';
 import '../trips/trip_detail_page.dart';
@@ -88,7 +88,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       case NotifKind.departure:
         if (toba != null) push(context, TripDetailPage(trip: toba));
       case NotifKind.like:
-        openItinerary(context, app.itinerary('samosirmotor'));
+        openPost(context, app.itinerary('samosirmotor'));
       case NotifKind.comment:
         push(context, ReviewsPage(it: app.itinerary('samosirmotor'), comments: true));
       case NotifKind.invite:
@@ -106,7 +106,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
     switch (a.kind) {
       case 'like' || 'comment':
         if (it == null) return showNgSnack(context, 'Itinerary ini sudah tidak tersedia.');
-        a.kind == 'comment' ? push(context, ReviewsPage(it: it, comments: true)) : openItinerary(context, it);
+        // Komentar: langsung ke komentarnya (id aktivitas = comment_<id komentar>). Suka: ke postingannya.
+        if (a.kind == 'comment') {
+          push(context, ReviewsPage(it: it, comments: true, focusComment: a.id.startsWith('comment_') ? a.id.substring(8) : null));
+        } else {
+          openPost(context, it);
+        }
       case 'follow':
         push(context, CreatorProfilePage(c: _actor(app, a)));
       case 'payment':

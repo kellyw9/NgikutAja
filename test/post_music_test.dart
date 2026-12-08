@@ -13,6 +13,7 @@ import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/create/create_itinerary_page.dart';
 import 'package:ngikutaja/features/create/post_music_picker.dart';
 import 'package:ngikutaja/features/explore/post_page.dart';
+import 'package:ngikutaja/features/service/clip_player.dart';
 import 'package:ngikutaja/features/service/data_service.dart';
 import 'package:ngikutaja/features/service/music_api.dart';
 
@@ -70,7 +71,7 @@ void main() {
       expect(asked.last.host, 'api.jamendo.com');
       expect(asked.last.queryParameters['search'], 'toba');
       expect(asked.last.queryParameters['client_id'], 'kunci');
-      expect(asked.last.queryParameters['audioformat'], 'mp32');
+      expect(asked.last.queryParameters['audioformat'], 'mp31');
 
       await searchJamendo('  ', client: client, clientId: 'kunci');
       expect(asked.last.queryParameters['order'], 'popularity_week');
@@ -81,6 +82,11 @@ void main() {
       expect(unescapeHtml('Bessonn&amp;sa'), 'Bessonn&sa');
       expect(unescapeHtml('Rock &#039;n&#039; Roll &quot;Live&quot;'), "Rock 'n' Roll \"Live\"");
       expect(unescapeHtml('Tanpa kode'), 'Tanpa kode');
+    });
+
+    test('postingan lama dengan mp32 diputar sebagai mp31', () {
+      expect(streamUrl('https://prod-1.storage.jamendo.com/?trackid=1&format=mp32&from=app'), 'https://prod-1.storage.jamendo.com/?trackid=1&format=mp31&from=app');
+      expect(streamUrl('https://contoh.com/a.mp3'), 'https://contoh.com/a.mp3');
     });
 
     test('tanpa client id dan saat Jamendo menolak, pesannya jelas', () async {

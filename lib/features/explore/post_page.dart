@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../widgets/ui.dart';
 import '../friends/share_sheet.dart';
+import '../service/clip_player.dart';
 import '../trips/adopt_page.dart';
 import 'creator_profile_page.dart';
 import 'explore_page.dart' show goSearch;
@@ -140,9 +140,8 @@ class _ReelState extends State<_Reel> {
 
   /// Musik latar dimatikan penonton.
   bool muted = false;
-  AudioPlayer? _music;
-  StreamSubscription<Duration>? _musicPos;
-  late final AppLifecycleListener _life = AppLifecycleListener(onHide: () => _music?.pause(), onShow: _syncMusic);
+  final _music = ClipPlayer();
+  late final AppLifecycleListener _life = AppLifecycleListener(onHide: () => _music.pause(), onShow: _syncMusic);
 
   @override
   void initState() {
@@ -162,8 +161,7 @@ class _ReelState extends State<_Reel> {
   @override
   void dispose() {
     _life.dispose();
-    _musicPos?.cancel();
-    _music?.dispose();
+    _music.dispose();
     super.dispose();
   }
 
@@ -174,18 +172,10 @@ class _ReelState extends State<_Reel> {
     if (m == null || !mounted || !AppScope.read(context).liveApis) return;
     try {
       if (!widget.active || paused || muted) {
-        await _music?.pause();
+        await _music.pause();
         return;
       }
-      final p = _music ??= AudioPlayer();
-      if (_musicPos == null) {
-        _musicPos = p.onPositionChanged.listen((d) {
-          if (d.inSeconds >= m.end) p.seek(Duration(seconds: m.start));
-        });
-        await p.play(UrlSource(m.audio), position: Duration(seconds: m.start));
-      } else {
-        await p.resume();
-      }
+      await _music.play(m.audio, start: m.start, end: m.end);
     } catch (e) {
       debugPrint('Musik postingan tidak bisa diputar: $e');
     }

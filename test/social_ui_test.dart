@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngikutaja/app.dart';
+import 'package:ngikutaja/core/colors.dart';
 import 'package:ngikutaja/core/format.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/explore/itinerary_detail_page.dart';
+import 'package:ngikutaja/features/explore/post_page.dart';
 import 'package:ngikutaja/features/explore/reviews_page.dart';
 import 'package:ngikutaja/features/friends/friends_pages.dart';
 import 'package:ngikutaja/features/notifications/notifications_page.dart';
@@ -257,6 +259,42 @@ void main() {
       await tester.pump();
       expect(s.following, contains('cici03'));
       expect(find.widgetWithText(NgButton, 'Mengikuti'), findsOneWidget);
+    });
+
+    testWidgets('ketuk notif suka membuka postingannya', (tester) async {
+      final s = newState()..notifications = [];
+      final it = s.itinerary('medan');
+      s.activity = [Activity(id: 'like_x', kind: 'like', actorId: 'ani01', actorName: 'Ani', itineraryId: it.id, itineraryTitle: it.title, at: DateTime.now())];
+      await pump(tester, s, const NotificationsPage());
+      await tester.pump();
+      await tester.tap(find.textContaining('menyukai', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(find.byType(PostPage), findsOneWidget);
+      expect(find.byType(ItineraryDetailPage), findsNothing);
+    });
+
+    testWidgets('ketuk notif komentar membuka komentarnya dan menyorotnya', (tester) async {
+      final s = newState()..notifications = [];
+      final it = s.itinerary('medan');
+      s.comments[it.id] = [
+        Comment(id: 'k1', name: 'Budi', tint: 1, time: '1 jam', text: 'Komentar lain'),
+        Comment(id: 'k9', name: 'Ani', tint: 0, time: 'Baru saja', text: 'Jam buka Istana Maimun?'),
+      ];
+      s.activity = [
+        Activity(id: 'comment_k9', kind: 'comment', actorId: 'ani01', actorName: 'Ani', itineraryId: it.id, itineraryTitle: it.title, text: 'Jam buka Istana Maimun?', at: DateTime.now()),
+      ];
+      await pump(tester, s, const NotificationsPage());
+      await tester.pump();
+      await tester.tap(find.textContaining('Jam buka Istana Maimun?', findRichText: true));
+      await tester.pumpAndSettle();
+      final page = tester.widget<ReviewsPage>(find.byType(ReviewsPage));
+      expect(page.comments, isTrue);
+      expect(page.focusComment, 'k9');
+      await tester.pump(const Duration(milliseconds: 100));
+      final box = tester.widget<AnimatedContainer>(find.ancestor(of: find.text('Jam buka Istana Maimun?'), matching: find.byType(AnimatedContainer)).first);
+      expect((box.decoration as BoxDecoration?)?.color, AppColors.tealPale, reason: 'komentar tujuan disorot');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
     });
   });
 }

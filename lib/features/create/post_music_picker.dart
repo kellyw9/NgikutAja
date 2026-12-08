@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../service/clip_player.dart';
 import '../service/music_api.dart';
 
 /// Panjang bagian lagu yang bisa dipilih untuk postingan (detik).
@@ -40,8 +40,10 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
   int start = 0;
   int length = postMusicLengths.first;
 
-  AudioPlayer? _player;
-  StreamSubscription<Duration>? _pos;
+  late final ClipPlayer _player = ClipPlayer()
+    ..onComplete = () {
+      if (mounted) setState(() => playingId = null);
+    };
   String? playingId;
 
   @override
@@ -53,8 +55,7 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _pos?.cancel();
-    _player?.dispose();
+    _player.dispose();
     query.dispose();
     super.dispose();
   }
@@ -84,27 +85,20 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
   int get _length => picked == null ? length : math.min(length, math.max(1, picked!.duration));
   int get _maxStart => picked == null ? 0 : math.max(0, picked!.duration - _length);
 
-  /// Putar [t] dari [from] sampai [to] detik (pratinjau). Ketuk lagi untuk berhenti.
+  /// Putar [t] dari [from] sampai [to] detik (pratinjau, sekali jalan). Tanpa [to]: seluruh lagu,
+  /// dan ketuk lagi untuk berhenti.
   Future<void> _preview(JamendoTrack t, {int from = 0, int? to}) async {
     if (!AppScope.read(context).liveApis) return;
-    final p = _player ??= AudioPlayer();
     if (playingId == t.id && to == null) {
-      await p.stop();
-      setState(() => playingId = null);
+      await _player.stop();
+      if (mounted) setState(() => playingId = null);
       return;
     }
-    await _pos?.cancel();
-    final stopAt = to;
-    _pos = p.onPositionChanged.listen((d) {
-      if (stopAt != null && d.inSeconds >= stopAt) {
-        p.stop();
-        if (mounted) setState(() => playingId = null);
-      }
-    });
     setState(() => playingId = t.id);
     try {
-      await p.play(UrlSource(t.audio), position: Duration(seconds: from));
-    } catch (_) {
+      await _player.play(t.audio, start: from, end: to ?? math.max(from + 1, t.duration), loop: false);
+    } catch (e) {
+      debugPrint('Pratinjau lagu gagal: $e');
       if (mounted) {
         setState(() => playingId = null);
         showNgSnack(context, 'Lagu ini belum bisa diputar. Coba lagu lain.', kind: SnackKind.error);
@@ -113,7 +107,7 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
   }
 
   void _pick(JamendoTrack t) {
-    _player?.stop();
+    _player.stop();
     setState(() {
       picked = t;
       playingId = null;
@@ -125,7 +119,7 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
   void _use() {
     final t = picked;
     if (t == null) return;
-    _player?.stop();
+    _player.stop();
     Navigator.pop(context, t.toMusic(start, start + _length));
   }
 
