@@ -242,6 +242,12 @@ class AppState extends ChangeNotifier {
   /// Ambil satu itinerary dari server. Null kalau dokumennya sudah dihapus.
   Future<Itinerary?> Function(String id)? onFetchItinerary;
 
+  /// Diisi DataService: pengikut atau yang diikuti akun lain (terbaru dulu, maksimal 100).
+  Future<({List<Person> people, bool more})> Function(String uid, {required bool followers})? onLoadPeople;
+
+  /// Diisi DataService: bio dan angka pengikut/mengikuti satu akun.
+  Future<({String bio, int followers, int following})> Function(String uid)? onLoadProfile;
+
   /// Tambahkan itinerary dari server yang belum ada di memori.
   void addPublished(String uid, List<Itinerary> list) {
     if (uid != (_uid ?? '')) return;
@@ -589,6 +595,23 @@ class AppState extends ChangeNotifier {
     }
     onFollowChanged?.call(c, on);
     notifyListeners();
+  }
+
+  /// Profil yang angkanya belum diketahui (-1, mis. dibuka dari pencarian atau notifikasi):
+  /// lengkapi bio dan angka pengikut/mengikuti di latar belakang. Gagal = tampilan tetap.
+  Future<void> completeProfile(Creator c) async {
+    final load = onLoadProfile;
+    if (load == null || c.followers >= 0 || c.id == me.id || seed.creators.containsKey(c.id)) return;
+    try {
+      final r = await load(c.id);
+      if (r.bio.isNotEmpty) c.bio = r.bio;
+      c
+        ..followers = r.followers
+        ..following = r.following;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Profil ${c.id} belum bisa dimuat: $e');
+    }
   }
 
   // ---------------- sosial: like, dilihat, komentar, ulasan ----------------

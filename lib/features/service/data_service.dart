@@ -85,6 +85,8 @@ class DataService {
     app.onAdopted = (it, sample) => _run(addAdoption(it.id, sample));
     app.onRefreshFeed = () => refreshFeed(app);
     app.onFetchItinerary = (id) => fetchItinerary(app, id);
+    app.onLoadPeople = (id, {required followers}) => peopleOf(id, followers: followers);
+    app.onLoadProfile = profileOf;
     // Backend Midtrans sudah diatur: pembayaran lewat Midtrans, bukan simulasi.
     if (paymentApi.isNotEmpty) {
       app.onStartGateway = startGateway;
@@ -370,10 +372,32 @@ class DataService {
     return batch.commit();
   }
 
-  Future<List<Person>> _people(String name) async => [
-    for (final d in (await _sub(uid, name).get()).docs)
-      Person(d.data()['name'] as String? ?? 'Pengguna', d.data()['handle'] as String? ?? '', tintOf(d.id), d.id),
-  ];
+  /// Pengikut ('followers') atau yang diikuti ('following') akun [of] (bawaan: akun ini).
+  /// Dengan [limit]: terbaru dulu (createdAt), paling banyak [limit] dokumen.
+  Future<List<Person>> _people(String name, {String? of, int? limit}) async {
+    fs.Query<Map<String, dynamic>> q = _sub(of ?? uid, name);
+    if (limit != null) q = q.orderBy('createdAt', descending: true).limit(limit);
+    return [
+      for (final d in (await q.get()).docs)
+        Person(d.data()['name'] as String? ?? 'Pengguna', d.data()['handle'] as String? ?? '', tintOf(d.id), d.id),
+    ];
+  }
+
+  /// Pengikut atau yang diikuti akun lain, terbaru dulu, paling banyak [max].
+  /// `more` = masih ada yang lebih lama dari yang ditampilkan (dibaca [max] + 1 dokumen).
+  Future<({List<Person> people, bool more})> peopleOf(String user, {required bool followers, int max = 100}) async {
+    final list = await _people(followers ? 'followers' : 'following', of: user, limit: max + 1);
+    return (people: list.take(max).toList(), more: list.length > max);
+  }
+
+  /// Bio dari profiles/{uid} dan angka pengikut/mengikuti, untuk profil yang dibuka dari pencarian.
+  /// Angka yang gagal dihitung bernilai -1 (lihat [_count]).
+  Future<({String bio, int followers, int following})> profileOf(String user) async {
+    final profile = _db.collection('profiles').doc(user).get();
+    final followers = _count(user, 'followers'), following = _count(user, 'following');
+    final bio = (await profile).data()?['bio'];
+    return (bio: bio is String ? bio : '', followers: await followers, following: await following);
+  }
 
   Future<void> setWish(String itineraryId, bool on) {
     final ref = _sub(uid, 'wishlist').doc(itineraryId);

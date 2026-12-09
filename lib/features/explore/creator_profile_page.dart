@@ -2,12 +2,33 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../friends/friends_pages.dart';
+import '../profile/people_page.dart';
 import 'itinerary_detail_page.dart';
 
 /// 2.4 Profil Creator.
-class CreatorProfilePage extends StatelessWidget {
+class CreatorProfilePage extends StatefulWidget {
   const CreatorProfilePage({super.key, required this.c});
   final Creator c;
+
+  @override
+  State<CreatorProfilePage> createState() => _CreatorProfilePageState();
+}
+
+class _CreatorProfilePageState extends State<CreatorProfilePage> {
+  Creator get c => widget.c;
+
+  @override
+  void initState() {
+    super.initState();
+    // Dibuka dari pencarian atau notifikasi (angka -1): bio dan angka dimuat di latar belakang.
+    AppScope.read(context).completeProfile(c);
+  }
+
+  /// Daftar pengikut atau mengikuti akun ini. Tamu diminta masuk dulu.
+  void _people(bool followers) {
+    if (!requireLogin(context)) return;
+    push(context, PeoplePage(followers: followers, of: c == AppScope.read(context).me ? null : c));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +48,9 @@ class CreatorProfilePage extends StatelessWidget {
           ProfileHead(
             p: c,
             itins: all.length,
+            // Creator contoh (tidak ada di server): angkanya tampil tapi tidak bisa diketuk.
+            onFollowers: app.seed.creators.containsKey(c.id) ? null : () => _people(true),
+            onFollowing: app.seed.creators.containsKey(c.id) ? null : () => _people(false),
             action: c == app.me
                 ? const SizedBox()
                 : Row(
