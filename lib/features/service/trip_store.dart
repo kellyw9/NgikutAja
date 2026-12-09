@@ -510,7 +510,21 @@ _Json _draftTo(Itinerary d) => _withPhotos((photos) => {
   'dayTitles': d.dayTitles,
   'lodging': d.lodging,
   'plan': _planTo(d.plan, photos),
+  // Draft dari trip hasil adopt: kredit, patokan pembanding (array dalam array dibungkus map), trip sumber.
+  if (d.basedOn != null) 'basedOn': d.basedOn!.toMap(),
+  if (d.baseline != null) 'baseline': [for (final day in d.baseline!) {'keys': day}],
+  if (d.sourceTripId != null) 'sourceTripId': d.sourceTripId,
 });
+
+/// Kebalikan bagian 'baseline' di [_draftTo]. Rusak = null (draft tetap termuat, tapi tidak lolos cek publish).
+List<List<String>>? _baselineFrom(Object? v) {
+  if (v == null) return null;
+  try {
+    return [for (final day in _maps(v)) _strings(day['keys'])];
+  } catch (_) {
+    return null;
+  }
+}
 
 Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   id: id,
@@ -528,6 +542,9 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   lodging: (m['lodging'] as num).toInt(),
   plan: _planFrom(m['plan']),
   isDraft: true,
+  basedOn: ItineraryCredit.fromMap(m['basedOn']),
+  baseline: _baselineFrom(m['baseline']),
+  sourceTripId: m['sourceTripId'] as String?,
 );
 
 /// Isi trip (semua kecuali data anggota). Ini juga satu-satunya bagian yang boleh ditulis editor.

@@ -49,10 +49,15 @@ class _PublishPageState extends State<PublishPage> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
+    final adapted = widget.editOf == null ? d.basedOn : null;
+    final changed = d.baseline != null && stopsChanged(d.baseline!, d.plan);
     final checks = [
       ('Judul terisi', d.title.trim().isNotEmpty),
       ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
       ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
+      ('Maksimal 7 hari', d.plan.length <= 7),
+      // Draft dari trip hasil adopt: hanya saat terbit pertama, bukan di mode ubah.
+      if (adapted != null) ('Ada kegiatan yang diubah dari itinerary asal', changed),
     ];
     final ready = checks.every((c) => c.$2);
     final total = d.plan.fold<int>(0, (a, x) => a + x.fold(0, (b, s) => b + s.cost));
@@ -103,6 +108,12 @@ class _PublishPageState extends State<PublishPage> {
                     ? 'Perubahan langsung terlihat oleh semua orang. Trip yang sudah diadopsi orang lain tidak ikut berubah.'
                     : 'Itinerary yang dipublish bisa dilihat dan diadopsi siapa saja secara gratis.',
               ),
+              if (adapted != null)
+                const NgBanner(
+                  kind: BannerKind.warning,
+                  icon: 'info',
+                  text: 'Catatan dan deskripsi dari trip-mu ikut terbit. Periksa dulu kalau ada catatan pribadi atau tambahan dari anggota lain. Foto boleh diganti.',
+                ),
               Text('Kesiapan itinerary', style: AppText.h2),
               BoxList(
                 inset: 14,
@@ -130,6 +141,14 @@ class _PublishPageState extends State<PublishPage> {
                     ),
                 ],
               ),
+              if (adapted != null && !changed)
+                Text(
+                  d.baseline == null
+                      ? 'Data itinerary asal di draft ini tidak lengkap, jadi perubahanmu tidak bisa dicek.'
+                      : 'Tambah, hapus, atau ganti minimal 1 kegiatan dibanding itinerary "${adapted.title}". Mengubah jam, biaya, catatan, atau urutan saja belum dihitung.',
+                  style: AppText.small.muted,
+                ),
+              if (d.plan.length > 7) Text('Itinerary paling banyak 7 hari. Hapus hari yang tidak perlu di editor hari.', style: AppText.small.muted),
             ],
           ),
         ],

@@ -220,6 +220,8 @@ class DataService {
       'dayTitles': it.dayTitles,
       'lodging': it.lodging,
       'publishedAt': fs.Timestamp.fromDate(it.publishedAt),
+      // Kredit itinerary asal (diterbitkan dari trip hasil adopt). Patokan pembanding tidak ikut terbit.
+      if (it.basedOn != null) 'basedOn': it.basedOn!.toMap(),
       // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
       'plan': [
         for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
@@ -396,6 +398,7 @@ class DataService {
       lodging: _int(m['lodging']),
       publishedAt: _date(m['publishedAt']),
       updatedAt: _date(m['updatedAt']),
+      basedOn: ItineraryCredit.fromMap(m['basedOn']),
       plan: [
         for (var d = 0; d < days; d++) [for (final s in stops.where((s) => _int(s['day']) == d)) stopFromMap(s)],
       ],

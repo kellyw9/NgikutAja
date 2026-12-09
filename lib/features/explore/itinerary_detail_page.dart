@@ -64,6 +64,20 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
     push(context, CreateItineraryPage(draft: copy, editOf: it), fullscreen: true);
   }
 
+  /// Buka itinerary asal dari baris kredit. Sudah dihapus = pesan; kreditnya tetap tampil.
+  Future<void> _openSource(ItineraryCredit b) async {
+    final Itinerary? src;
+    try {
+      src = await AppScope.read(context).itineraryById(b.itineraryId);
+    } catch (_) {
+      if (mounted) showNgSnack(context, 'Itinerary asal belum bisa dibuka. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
+      return;
+    }
+    if (!mounted) return;
+    if (src == null) return showNgSnack(context, 'Itinerary asal sudah dihapus pembuatnya.');
+    openItinerary(context, src);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -142,6 +156,34 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                         ),
                     ],
                   ),
+                  if (it.basedOn case final b?)
+                    Tap(
+                      onTap: () => _openSource(b),
+                      radius: 4,
+                      label: 'Diadaptasi dari ${b.title} oleh ${b.handle}, buka itinerary asal',
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            const AppIcon('call_split', size: 16),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text.rich(
+                                TextSpan(
+                                  style: AppText.small.muted,
+                                  children: [
+                                    const TextSpan(text: 'Diadaptasi dari '),
+                                    TextSpan(text: b.title, style: AppText.smallStrong),
+                                    const TextSpan(text: ' oleh '),
+                                    TextSpan(text: b.handle, style: AppText.smallStrong),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (it.tags.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(it.tags.map((t) => '#${t.toLowerCase().replaceAll(' ', '')}').join('  '), style: AppText.smallStrong.c(AppColors.primaryStrong)),

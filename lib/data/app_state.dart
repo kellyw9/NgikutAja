@@ -36,6 +36,25 @@ class CityInfo {
 
 /// State aplikasi di memori. Belum ada backend: semua data berasal dari [Seed],
 /// lalu berubah sesuai aksi pengguna selama aplikasi berjalan.
+/// Hasil [AppState.draftFromTrip]: tepat satu dari [draft], [own], atau [error] terisi.
+class TripAdaptation {
+  const TripAdaptation.draft(Itinerary this.draft, {this.plain = false}) : own = null, error = null;
+  const TripAdaptation.own(Itinerary this.own) : draft = null, plain = false, error = null;
+  const TripAdaptation.blocked(String this.error) : draft = null, own = null, plain = false;
+
+  /// Draft (baru atau yang sudah ada dari trip yang sama) untuk dibuka di alur Create.
+  final Itinerary? draft;
+
+  /// True kalau [draft] draft biasa tanpa kredit, karena itinerary asal milik sendiri sudah dihapus.
+  final bool plain;
+
+  /// Itinerary asal milik akun sendiri yang masih ada: cukup diubah, bukan diterbitkan ulang.
+  final Itinerary? own;
+
+  /// Alasan trip ini belum bisa diterbitkan.
+  final String? error;
+}
+
 class AppState extends ChangeNotifier {
     AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo, bool? liveApis})
     : seed = Seed(now ?? DateTime.now()),
@@ -1428,6 +1447,55 @@ class AppState extends ChangeNotifier {
   void saveDraft(Itinerary d) {
     if (!drafts.contains(d)) drafts.insert(0, d);
     notifyListeners();
+  }
+
+  /// Draft itinerary dari trip hasil adopt ("Terbitkan sebagai itinerary"). Draft dari trip yang sama
+  /// yang belum dipublish dibuka lagi. Isi yang disalin: judul, kota, wilayah, sampul, deskripsi,
+  /// judul hari, dan jadwal; check-in, pengeluaran, foto perjalanan, jurnal, packing, dan anggota tidak.
+  /// Patokan pembanding dari [Trip.origin]; trip lama tanpa snapshot memakai itinerary asal yang sekarang.
+  Future<TripAdaptation> draftFromTrip(Trip t) async {
+    final existing = drafts.where((d) => d.sourceTripId == t.id).firstOrNull;
+    if (existing != null) return TripAdaptation.draft(existing);
+    final o = t.origin;
+    final id = o?.itineraryId ?? t.fromId ?? t.from?.id;
+    if (id == null) return const TripAdaptation.blocked('Trip ini tidak diadopsi dari itinerary, jadi tidak bisa diterbitkan dari sini.');
+    Itinerary? src;
+    if (o == null || o.creatorId == me.id) {
+      try {
+        src = await itineraryById(id);
+      } catch (_) {
+        return const TripAdaptation.blocked('Belum bisa mengecek itinerary asal. Periksa koneksi, lalu coba lagi.');
+      }
+    }
+    final mine = (o?.creatorId ?? src?.creator.id) == me.id;
+    if (mine && src != null) return TripAdaptation.own(src);
+    if (!mine && o == null && src == null) {
+      return const TripAdaptation.blocked('Itinerary asal sudah dihapus, jadi perubahanmu tidak bisa dicek. Trip ini tidak bisa diterbitkan.');
+    }
+    final d = newDraft()
+      ..title = t.title
+      ..city = t.city
+      ..region = t.region
+      ..cover = t.cover
+      ..desc = t.desc
+      ..days = t.plan.isEmpty ? 1 : t.plan.length
+      ..plan = t.plan.isEmpty ? [[]] : copyPlan(t.plan)
+      ..dayTitles = [for (var i = 0; i < (t.plan.isEmpty ? 1 : t.plan.length); i++) i < t.dayTitles.length ? t.dayTitles[i] : '']
+      ..sourceTripId = t.id;
+    if (!mine) {
+      if (o != null) {
+        d
+          ..basedOn = ItineraryCredit(itineraryId: id, title: o.title, creatorId: o.creatorId, name: o.creatorName, handle: o.creatorHandle)
+          ..baseline = [for (final day in o.days) [for (final s in day) s.key]];
+      } else if (src != null) {
+        final n = src.plan.length > src.days ? src.plan.length : src.days;
+        d
+          ..basedOn = ItineraryCredit(itineraryId: id, title: src.title, creatorId: src.creator.id, name: src.creator.name, handle: src.creator.handle)
+          ..baseline = [for (var i = 0; i < n; i++) [if (i < src.plan.length) for (final s in src.plan[i]) stopKey(s)]];
+      }
+    }
+    saveDraft(d);
+    return TripAdaptation.draft(d, plain: mine);
   }
 
   void deleteDraft(Itinerary d) {

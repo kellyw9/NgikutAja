@@ -152,6 +152,28 @@ class PostMusic {
   }
 }
 
+/// Itinerary asal (hanya asal langsung) untuk itinerary yang diterbitkan dari trip hasil adopt.
+/// Disimpan apa adanya, jadi kreditnya tetap tampil walau itinerary asal sudah dihapus.
+class ItineraryCredit {
+  const ItineraryCredit({required this.itineraryId, required this.title, required this.creatorId, required this.name, required this.handle});
+
+  final String itineraryId;
+  final String title;
+  final String creatorId;
+  final String name;
+  final String handle;
+
+  Map<String, dynamic> toMap() => {'itineraryId': itineraryId, 'title': title, 'creatorId': creatorId, 'name': name, 'handle': handle};
+
+  /// Null kalau tidak ada atau rusak.
+  static ItineraryCredit? fromMap(Object? v) {
+    if (v is! Map) return null;
+    final (id, title, creatorId, name, handle) = (v['itineraryId'], v['title'], v['creatorId'], v['name'], v['handle']);
+    if (id is! String || title is! String || creatorId is! String || name is! String || handle is! String) return null;
+    return ItineraryCredit(itineraryId: id, title: title, creatorId: creatorId, name: name, handle: handle);
+  }
+}
+
 class Itinerary {
   Itinerary({
     required this.id,
@@ -177,6 +199,9 @@ class Itinerary {
     DateTime? publishedAt,
     this.updatedAt,
     this.isDraft = false,
+    this.basedOn,
+    this.baseline,
+    this.sourceTripId,
   }) : dayTitles = dayTitles ?? [],
        plan = plan ?? [],
        publishedAt = publishedAt ?? DateTime(2026, 1, 1);
@@ -218,6 +243,16 @@ class Itinerary {
   /// Terakhir diubah pembuatnya (Fitur ubah itinerary). Null kalau belum pernah diubah.
   DateTime? updatedAt;
   bool isDraft;
+
+  /// Itinerary asal kalau ini diterbitkan dari trip hasil adopt. Tidak ikut diubah di mode ubah.
+  ItineraryCredit? basedOn;
+
+  /// Khusus draft dari trip: kunci stop ([stopKey]) per hari di itinerary asal, patokan syarat
+  /// "ada kegiatan yang diubah" ([stopsChanged]). Tidak ikut terbit.
+  List<List<String>>? baseline;
+
+  /// Khusus draft dari trip: id trip sumbernya, supaya draft yang sama dibuka lagi.
+  String? sourceTripId;
 
   bool get hasVideo => video != null && video!.isNotEmpty;
 
@@ -261,6 +296,7 @@ class Itinerary {
     placesSeed: placesSeed,
     publishedAt: publishedAt,
     updatedAt: updatedAt,
+    basedOn: basedOn,
   );
 
   /// Terapkan isi hasil mode ubah [c]. Pembuat, publishedAt, dan angka gabungan tidak disentuh.
@@ -400,6 +436,22 @@ String stopKey(Stop s) {
   if (s.placeId != null) return 'p:${s.placeId}';
   final name = s.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
   return s.hasPoint ? 'n:$name@${s.lat!.toStringAsFixed(4)},${s.lng!.toStringAsFixed(4)}' : 'n:$name';
+}
+
+/// Apakah [plan] berbeda dari patokan [base] (kunci [stopKey] per hari): ada stop yang ditambah,
+/// dihapus, atau diganti di salah satu hari. Jam, biaya, catatan, dan urutan dalam satu hari tidak
+/// dihitung; memindah stop ke hari lain dihitung. Hari yang tidak ada dianggap kosong.
+bool stopsChanged(List<List<String>> base, List<List<Stop>> plan) {
+  final n = base.length > plan.length ? base.length : plan.length;
+  for (var d = 0; d < n; d++) {
+    final a = [...d < base.length ? base[d] : const <String>[]]..sort();
+    final b = [if (d < plan.length) for (final s in plan[d]) stopKey(s)]..sort();
+    if (a.length != b.length) return true;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return true;
+    }
+  }
+  return false;
 }
 
 /// Satu stop di jadwal asal: kunci ([stopKey]) dan jamnya saat diadopsi.

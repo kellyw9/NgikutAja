@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../create/create_itinerary_page.dart';
 import '../explore/itinerary_detail_page.dart';
 import '../extras/journal_page.dart';
 import '../places/place_page.dart';
@@ -28,6 +29,35 @@ class TripDetailPage extends StatefulWidget {
 class _TripDetailPageState extends State<TripDetailPage> {
   int? _day;
 
+  bool _adapting = false;
+
+  /// "Terbitkan sebagai itinerary": buat (atau buka lagi) draft dari trip ini lalu masuk alur Create.
+  /// Itinerary asal milik sendiri yang masih ada langsung dibuka di mode ubah.
+  Future<void> _adapt() async {
+    if (_adapting) return;
+    _adapting = true;
+    final app = AppScope.read(context);
+    final TripAdaptation r;
+    try {
+      r = await app.draftFromTrip(widget.trip);
+    } finally {
+      _adapting = false;
+    }
+    if (!mounted) return;
+    if (r.error case final e?) {
+      showNgSnack(context, e, kind: SnackKind.error);
+    } else if (r.own case final own?) {
+      if (!app.canEditItinerary(own)) return openItinerary(context, own);
+      showNgSnack(context, 'Itinerary asalnya milikmu sendiri, jadi cukup diubah.');
+      final copy = own.copyForEdit();
+      app.editing = copy;
+      push(context, CreateItineraryPage(draft: copy, editOf: own), fullscreen: true);
+    } else if (r.draft case final d?) {
+      if (r.plain) showNgSnack(context, 'Itinerary asalmu sudah dihapus, jadi trip ini dibuat jadi draft biasa.');
+      push(context, CreateItineraryPage(draft: d), fullscreen: true);
+    }
+  }
+
   void _menu() => showNgSheet<void>(
     context,
     title: widget.trip.title,
@@ -42,6 +72,19 @@ class _TripDetailPageState extends State<TripDetailPage> {
             push(context, EditTripInfoPage(trip: widget.trip), fullscreen: true);
           },
         ),
+        // Hanya pemilik trip, dan hanya trip hasil adopt.
+        if (AppScope.read(context).isOwner(widget.trip) && (widget.trip.origin ?? widget.trip.fromId ?? widget.trip.from) != null) ...[
+          const NgDivider(inset: 36, color: AppColors.line),
+          ListRow(
+            icon: 'public',
+            title: 'Terbitkan sebagai itinerary',
+            padH: 0,
+            onTap: () {
+              Navigator.pop(ctx);
+              _adapt();
+            },
+          ),
+        ],
         const NgDivider(inset: 36, color: AppColors.line),
         ListRow(
           icon: 'download_for_offline',
