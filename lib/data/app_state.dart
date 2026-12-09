@@ -514,6 +514,33 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  /// Itinerary per id: dari memori dulu, lalu server (onFetchItinerary) atau [repo].
+  /// Null kalau dokumennya sudah tidak ada (atau tidak ada sumber untuk mencarinya).
+  /// Melempar kalau belum bisa dicek, misalnya offline dan belum ada di cache.
+  Future<Itinerary?> itineraryById(String id) async {
+    final known = itineraries.where((x) => x.id == id).firstOrNull;
+    if (known != null) return known;
+    final fetch = onFetchItinerary;
+    final r = repo;
+    if (fetch == null && r == null) return null;
+    return (fetch != null ? fetch(id) : r!.fetchOne(id, _creatorFor)).timeout(const Duration(seconds: 8));
+  }
+
+  /// Isi [Trip.from] yang belum ketemu (itinerary asal di luar 100 teratas feed) dari server,
+  /// di latar belakang, lewat [Trip.origin] atau [Trip.fromId] (trip lama). Pemuatan trip tidak
+  /// menunggu ini, dan kegagalan diabaikan (trip tetap tampil, dari snapshot kalau ada).
+  void resolveTripSources() {
+    for (final t in trips.where((t) => t.from == null)) {
+      final id = t.origin?.itineraryId ?? t.fromId;
+      if (id == null) continue;
+      itineraryById(id).then((it) {
+        if (it == null || t.from != null || !trips.contains(t)) return;
+        t.from = it;
+        notifyListeners();
+      }, onError: (Object e) => debugPrint('Itinerary asal $id belum bisa dimuat: $e'));
+    }
+  }
+
   static final cities = <CityInfo>[
     CityInfo('Medan', 'masjidraya', (x) => x.city == 'Medan'),
     CityInfo('Danau Toba', 'holbung', (x) => x.city == 'Samosir' || x.title.contains('Toba')),
@@ -664,7 +691,7 @@ class AppState extends ChangeNotifier {
   ReviewAccess reviewAccess(Itinerary it) {
     if (!loggedIn) return const ReviewAccess(reason: 'Masuk dulu untuk menulis ulasan.');
     if (it.creator.id == me.id) return const ReviewAccess(reason: 'Ini itinerary milikmu sendiri.');
-    final done = trips.where((t) => t.from?.id == it.id && const {TripStatus.berjalan, TripStatus.selesai}.contains(statusOf(t))).toList();
+    final done = trips.where((t) => (t.origin?.itineraryId ?? t.fromId ?? t.from?.id) == it.id && const {TripStatus.berjalan, TripStatus.selesai}.contains(statusOf(t))).toList();
     if (done.isEmpty) {
       return const ReviewAccess(reason: 'Ulasan bisa ditulis setelah kamu menjalankan trip dari itinerary ini.');
     }
@@ -1219,6 +1246,8 @@ class AppState extends ChangeNotifier {
       start: start,
       cover: it.cover,
       from: it,
+      fromId: it.id,
+      origin: TripOrigin.of(it, at: DateTime.now(), days: it.plan.length >= it.days ? it.plan.length : it.days),
       dayTitles: [...it.dayTitles],
       plan: it.plan.length >= it.days ? copyPlan(it.plan) : [...copyPlan(it.plan), for (var i = it.plan.length; i < it.days; i++) <Stop>[]],
       ownerId: _uid,

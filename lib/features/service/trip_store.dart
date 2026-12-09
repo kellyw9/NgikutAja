@@ -89,6 +89,7 @@ class TripStore {
       ..onSaveTripNow = store.saveNow
       ..onReloadTrip = store.reload;
     app.applyStored(uid, drafts: drafts, trips: trips);
+    app.resolveTripSources(); // latar belakang: itinerary asal di luar feed
     app.addListener(_listener = store._save);
     store._save();
   }
@@ -446,7 +447,9 @@ void _assign(Trip t, Trip src) {
     ..start = src.start
     ..cover = src.cover
     ..plan = src.plan
-    ..from = src.from
+    ..from = src.from ?? (t.from != null && t.from!.id == (src.origin?.itineraryId ?? src.fromId) ? t.from : null)
+    ..fromId = src.fromId ?? t.fromId
+    ..origin = src.origin
     ..desc = src.desc
     ..dayTitles = src.dayTitles
     ..members = src.members
@@ -536,7 +539,8 @@ _Json _tripContent(Trip t) => _withPhotos((photos) => {
   'start': t.start?.millisecondsSinceEpoch,
   'cover': t.cover,
   'coverData': encodePhoto(t.cover, photos),
-  'fromId': t.from?.id,
+  'fromId': t.from?.id ?? t.fromId ?? t.origin?.itineraryId,
+  if (t.origin != null) 'origin': _originTo(t.origin!),
   'desc': t.desc,
   'dayTitles': t.dayTitles,
   'plan': _planTo(t.plan, photos),
@@ -570,6 +574,48 @@ _Json _tripContent(Trip t) => _withPhotos((photos) => {
   'remindOffset': t.remindOffset,
 });
 
+/// Snapshot itinerary asal ([TripOrigin]). Tiap hari dibungkus map karena Firestore
+/// tidak mengizinkan array di dalam array (sama seperti 'plan').
+_Json _originTo(TripOrigin o) => {
+  'itineraryId': o.itineraryId,
+  'title': o.title,
+  'creatorId': o.creatorId,
+  'creatorName': o.creatorName,
+  'creatorHandle': o.creatorHandle,
+  'creatorTint': o.creatorTint,
+  'adoptedAt': o.adoptedAt.millisecondsSinceEpoch,
+  'days': [
+    for (final d in o.days)
+      {
+        'stops': [
+          for (final s in d) {'key': s.key, 'start': s.start, 'end': s.end},
+        ],
+      },
+  ],
+};
+
+/// Kebalikan [_originTo]. Tidak ada atau rusak = tanpa snapshot; trip tetap termuat.
+TripOrigin? _originFrom(Object? v) {
+  if (v is! Map) return null;
+  try {
+    return TripOrigin(
+      itineraryId: v['itineraryId'] as String,
+      title: v['title'] as String,
+      creatorId: v['creatorId'] as String,
+      creatorName: v['creatorName'] as String,
+      creatorHandle: v['creatorHandle'] as String,
+      creatorTint: (v['creatorTint'] as num).toInt(),
+      adoptedAt: DateTime.fromMillisecondsSinceEpoch((v['adoptedAt'] as num).toInt()),
+      days: [
+        for (final d in _maps(v['days'])) [for (final s in _maps(d['stops'])) OriginStop(s['key'] as String, s['start'] as String, s['end'] as String)],
+      ],
+    );
+  } catch (e) {
+    debugPrint('Snapshot itinerary asal tidak bisa dibaca: $e');
+    return null;
+  }
+}
+
 /// Trip dari dokumen format lama (users/{uid}/trips, dengan field 'members' tanpa UID).
 /// Dipakai juga oleh [_tripFromDoc] untuk isi trip (dokumen baru tidak punya 'members').
 Trip _tripFrom(String id, _Json m, AppState app) {
@@ -582,6 +628,8 @@ Trip _tripFrom(String id, _Json m, AppState app) {
     start: start == null ? null : DateTime.fromMillisecondsSinceEpoch(start.toInt()),
     cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
     from: app.itineraries.where((x) => x.id == m['fromId']).firstOrNull,
+    origin: _originFrom(m['origin']),
+    fromId: m['fromId'] is String ? m['fromId'] as String : null,
     desc: m['desc'] as String,
     dayTitles: _strings(m['dayTitles']),
     plan: _planFrom(m['plan']),

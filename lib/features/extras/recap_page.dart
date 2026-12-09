@@ -21,7 +21,23 @@ class _RecapPageState extends State<RecapPage> {
     super.initState();
     // Muat ulasan itinerary asal supaya tombol tahu apakah ulasan sudah pernah ditulis.
     final source = trip.from;
-    if (source != null) AppScope.read(context).openItinerary(source, view: false);
+    if (source != null) {
+      AppScope.read(context).openItinerary(source, view: false);
+    } else if ((trip.origin?.itineraryId ?? trip.fromId) case final id?) {
+      _fetchOrigin(id);
+    }
+  }
+
+  /// Itinerary asal yang tidak ada di feed, diambil per id dari [Trip.origin] atau [Trip.fromId] supaya tombol ulasan tetap ada.
+  Itinerary? _fetched;
+
+  void _fetchOrigin(String id) {
+    final app = AppScope.read(context);
+    app.itineraryById(id).then((it) {
+      if (it == null || !mounted) return;
+      app.openItinerary(it, view: false);
+      setState(() => _fetched = it);
+    }, onError: (Object _) {});
   }
 
   String _summary(Trip t) =>
@@ -44,7 +60,7 @@ class _RecapPageState extends State<RecapPage> {
     ];
     final photos = t.photos;
     final app = AppScope.of(context);
-    final source = t.from;
+    final source = t.from ?? _fetched;
     final reviewed = source != null && app.myReview(source) != null;
     return Scaffold(
       backgroundColor: AppColors.ground,

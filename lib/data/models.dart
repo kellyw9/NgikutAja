@@ -324,6 +324,61 @@ class JournalEntry {
   List<String> photos;
 }
 
+/// Kunci stop untuk membandingkan jadwal: tempat katalog lewat [Stop.placeId], selain itu
+/// nama (huruf kecil, spasi dirapikan) ditambah titik yang dibulatkan 4 desimal (sekitar 11 m).
+String stopKey(Stop s) {
+  if (s.placeId != null) return 'p:${s.placeId}';
+  final name = s.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  return s.hasPoint ? 'n:$name@${s.lat!.toStringAsFixed(4)},${s.lng!.toStringAsFixed(4)}' : 'n:$name';
+}
+
+/// Satu stop di jadwal asal: kunci ([stopKey]) dan jamnya saat diadopsi.
+class OriginStop {
+  const OriginStop(this.key, this.start, this.end);
+  OriginStop.of(Stop s) : this(stopKey(s), s.start, s.end);
+  final String key;
+  final String start;
+  final String end;
+}
+
+/// Itinerary asal saat trip diadopsi. Tidak ikut berubah walau itinerary asal diedit atau dihapus.
+/// Null untuk trip lama (diadopsi sebelum ada snapshot) dan trip contoh.
+class TripOrigin {
+  const TripOrigin({
+    required this.itineraryId,
+    required this.title,
+    required this.creatorId,
+    required this.creatorName,
+    required this.creatorHandle,
+    required this.creatorTint,
+    required this.adoptedAt,
+    required this.days,
+  });
+
+  /// Snapshot [it] sebanyak [days] hari (hari tanpa jadwal tersimpan sebagai daftar kosong).
+  factory TripOrigin.of(Itinerary it, {required DateTime at, required int days}) => TripOrigin(
+    itineraryId: it.id,
+    title: it.title,
+    creatorId: it.creator.id,
+    creatorName: it.creator.name,
+    creatorHandle: it.creator.handle,
+    creatorTint: it.creator.tint,
+    adoptedAt: at,
+    days: [
+      for (var d = 0; d < days; d++) [if (d < it.plan.length) for (final s in it.plan[d]) OriginStop.of(s)],
+    ],
+  );
+
+  final String itineraryId;
+  final String title;
+  final String creatorId;
+  final String creatorName;
+  final String creatorHandle;
+  final int creatorTint;
+  final DateTime adoptedAt;
+  final List<List<OriginStop>> days;
+}
+
 class Trip {
   Trip({
     required this.id,
@@ -334,6 +389,8 @@ class Trip {
     required this.cover,
     required this.plan,
     this.from,
+    this.origin,
+    this.fromId,
     this.desc = '',
     List<String>? dayTitles,
     List<Member>? members,
@@ -378,6 +435,12 @@ class Trip {
   String? cover;
   List<List<Stop>> plan;
   Itinerary? from;
+
+  /// Snapshot itinerary asal saat diadopsi (lihat [TripOrigin]). Null untuk trip lama.
+  TripOrigin? origin;
+
+  /// Id itinerary asal, tetap ada walau [from] belum ketemu (di luar feed) atau sudah dihapus.
+  String? fromId;
   String desc;
   List<String> dayTitles;
   List<Member> members;

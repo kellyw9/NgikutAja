@@ -140,6 +140,23 @@ class _TripDetailPageState extends State<TripDetailPage> {
     );
   }
 
+  /// Itinerary asal yang tidak ada di feed: diambil per id. Kalau sudah dihapus, beri tahu.
+  Future<void> _openOrigin(TripOrigin o) async {
+    final Itinerary? it;
+    try {
+      it = await AppScope.read(context).itineraryById(o.itineraryId);
+    } catch (_) {
+      if (mounted) showNgSnack(context, 'Itinerary asal belum bisa dibuka. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
+      return;
+    }
+    if (!mounted) return;
+    if (it == null) {
+      showNgSnack(context, 'Itinerary asal sudah tidak tersedia');
+      return;
+    }
+    openItinerary(context, it);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -192,13 +209,13 @@ class _TripDetailPageState extends State<TripDetailPage> {
                 ),
                 Text(t.title, style: AppText.h1),
                 MetaRow([('location_on', t.city), ('calendar_month', t.dates ?? 'Tanggal belum diatur'), ('schedule', '${t.days} hari')]),
-                if (it != null)
+                if (it != null || t.origin != null)
                   Tap(
-                    onTap: () => openItinerary(context, it),
+                    onTap: () => it != null ? openItinerary(context, it) : _openOrigin(t.origin!),
                     radius: 4,
                     child: Row(
                       children: [
-                        Avatar(it.creator.name, size: 20, tint: it.creator.tint),
+                        Avatar(it?.creator.name ?? t.origin!.creatorName, size: 20, tint: it?.creator.tint ?? t.origin!.creatorTint),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text.rich(
@@ -206,7 +223,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
                               style: AppText.small,
                               children: [
                                 TextSpan(text: 'Diadopsi dari itinerary ', style: AppText.small.muted),
-                                TextSpan(text: it.creator.handle, style: AppText.smallStrong),
+                                TextSpan(text: it?.creator.handle ?? t.origin!.creatorHandle, style: AppText.smallStrong),
                               ],
                             ),
                           ),
