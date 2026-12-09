@@ -35,13 +35,8 @@ class _RegisterPageState extends State<RegisterPage> {
     return mixed && p.length >= 10 ? (1, 'Kuat', AppColors.positive) : (.66, 'Cukup kuat, minimal 8 karakter', AppColors.positive);
   }
 
-  static final _gmailPattern = RegExp(r'^[^@\s]+@gmail\.com$', caseSensitive: false);
-
-  /// Format email umum, lalu wajib berakhiran @gmail.com.
-  String? get emailFormatErr {
-    final value = email.text.trim();
-    return validateEmail(value) ?? (_gmailPattern.hasMatch(value) ? null : 'Gunakan email @gmail.com');
-  }
+  /// Semua email yang formatnya benar diterima (Gmail, email kampus, dan lainnya).
+  String? get emailFormatErr => validateEmail(email.text.trim());
 
   String? get emailErr {
     final e = emailFormatErr;
@@ -127,7 +122,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         label: 'Email',
                         icon: 'mail',
                         controller: email,
-                        hint: 'nama@gmail.com',
+                        hint: 'nama@email.com',
                         onChanged: refresh,
                         keyboardType: TextInputType.emailAddress,
                         textInputAction: TextInputAction.next,

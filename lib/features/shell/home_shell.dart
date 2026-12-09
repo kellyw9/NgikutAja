@@ -34,19 +34,8 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   final _pages = const [ExplorePage(), SearchPage(), SizedBox(), TripsPage(), ProfilePage()];
 
-  bool _askedContacts = false;
+  // Izin kontak tidak diminta di sini: baru diminta saat pengguna menekan "Cari dari kontak" di Tambah teman.
   bool _askedCreatePermissions = false;
-
-  /// Setelah login/register: minta izin kontak sekali. Tamu tidak ditanya.
-  /// Kalau sudah pernah diizinkan, PermissionService langsung melewatinya.
-  void _askContactsOnce(AppState app) {
-    if (_askedContacts || !app.loggedIn) return;
-    _askedContacts = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      PermissionService.requestPermission(context, Permission.contacts, 'Kontak', promptSettings: false);
-    });
-  }
 
   /// Tombol Create: minta kamera, galeri, dan lokasi (hanya yang belum diizinkan,
   /// dan hanya sekali per sesi), lalu buka halaman buat itinerary.
@@ -77,7 +66,6 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    _askContactsOnce(app);
     return ValueListenableBuilder<int>(
       valueListenable: shellTab,
       builder: (context, tab, _) {
@@ -89,7 +77,14 @@ class _HomeShellState extends State<HomeShell> {
             backgroundColor: AppColors.ground,
             body: SafeArea(
               bottom: false,
-              child: IndexedStack(index: t, children: _pages),
+              // Tab tersembunyi tetap tersimpan, tapi animasinya (maskot, video) berhenti.
+              child: TabFade(
+                index: t,
+                child: IndexedStack(
+                  index: t,
+                  children: [for (var i = 0; i < _pages.length; i++) TickerMode(enabled: i == t, child: _pages[i])],
+                ),
+              ),
             ),
             bottomNavigationBar: BottomNav(active: t, onTap: _select),
           ),

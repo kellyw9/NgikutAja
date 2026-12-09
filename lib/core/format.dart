@@ -11,6 +11,18 @@ String thousands(int n) {
 
 String rp(int n) => n < 0 ? '−Rp${thousands(-n)}' : 'Rp${thousands(n)}';
 
+/// Angka ringkas untuk jumlah suka dan adopsi di kartu: 486, 1,2 rb, 12 rb, 1,2 jt.
+String compactCount(int n) {
+  String short(double v) {
+    final s = v < 10 ? decimal(v) : v.floor().toString();
+    return s.endsWith(',0') ? s.substring(0, s.length - 2) : s;
+  }
+
+  if (n < 1000) return '$n';
+  if (n < 1000000) return '${short(n / 1000)} rb';
+  return '${short(n / 1000000)} jt';
+}
+
 String decimal(double v, [int digits = 1]) => v.toStringAsFixed(digits).replaceAll('.', ',');
 
 /// Ambil angka dari teks rupiah yang diketik ("Rp25.000" -> 25000).
@@ -37,6 +49,8 @@ String timeAgo(DateTime t, DateTime now) {
   if (today.difference(day).inDays == 1) return 'Kemarin';
   return '${t.day} ${monthsShort[t.month - 1]}${t.year == now.year ? '' : ' ${t.year}'}';
 }
+
+bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
 /// "Sab, 12 Des"
 String dateShort(DateTime d) => '${weekdaysShort[d.weekday - 1]}, ${d.day} ${monthsShort[d.month - 1]}';

@@ -60,9 +60,17 @@ class TripStore {
       debugPrint('Penyimpanan lokal tidak tersedia: $e');
     }
     final local = store._prefs == null ? const <String, _Json>{} : OfflineTrips.read(store._prefs!, uid);
-    final drafts = await store._readDrafts();
-    await store._migrate();
-    final trips = await store._readTrips();
+    final failed = <Object>[];
+    final drafts = await store._readDrafts(failed);
+    // Sudah logout atau ganti akun selama memuat: jangan terapkan, jangan menulis apa pun (migrasi menulis).
+    if (!store._current) return;
+    await store._migrate(failed);
+    final trips = await store._readTrips(failed);
+    if (!store._current) return;
+    if (failed.isNotEmpty) {
+      // Jangan anggap daftar kosong: trip lama di server tetap utuh, dan bisa dimuat ulang.
+      showSyncMessage('Trip dan draft belum bisa dimuat. ${serverReason(failed.first)}', error: failed.first, retry: () => start(app, uid, db: db));
+    }
     // Trip yang disimpan offline tetap muncul walau Firestore tidak bisa dihubungi dan cache-nya kosong.
     // Kalau server (atau cache Firestore) punya versinya, versi itu yang dipakai.
     final known = trips.map((t) => t.id).toSet();
@@ -76,7 +84,7 @@ class TripStore {
         debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
       }
     }
-    if (_active != store) return; // sudah ganti akun saat masih memuat
+    if (!store._current) return; // sudah logout atau ganti akun saat masih memuat
     app
       ..onSaveTripNow = store.saveNow
       ..onReloadTrip = store.reload;
@@ -95,10 +103,29 @@ class TripStore {
 
   // ---------------------------------------------------------------- MUAT
 
-  Future<List<Itinerary>> _readDrafts() async {
+  /// Store ini masih milik akun yang sedang masuk.
+  bool get _current => _active == this && app.uid == uid && app.loggedIn;
+
+  /// Jalankan [job]. Tepat setelah login, izin Firestore kadang belum mengikuti akun baru:
+  /// permission-denied dicoba lagi sebentar (maksimal 3 kali), selama akun ini masih yang dipakai.
+  Future<T> _retry<T>(Future<T> Function() job) async {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await job();
+      } catch (e) {
+        if (attempt < 3 && isPermissionDenied(e) && _current) {
+          await Future<void>.delayed(Duration(seconds: attempt));
+          continue;
+        }
+        rethrow;
+      }
+    }
+  }
+
+  Future<List<Itinerary>> _readDrafts(List<Object> failed) async {
     final result = <Itinerary>[];
     try {
-      final snap = await _userCol('drafts').get().timeout(const Duration(seconds: 15));
+      final snap = await _retry(() => _userCol('drafts').get().timeout(const Duration(seconds: 15)));
       // Id memuat waktu pembuatan, jadi urutan terbalik = terbaru di atas.
       for (final d in snap.docs.reversed) {
         try {
@@ -110,6 +137,7 @@ class TripStore {
       }
     } catch (e) {
       debugPrint('Gagal memuat drafts: $e');
+      failed.add(e);
     }
     return result;
   }
@@ -121,12 +149,13 @@ class TripStore {
   /// TODO(SHARED_TRIP-CLEANUP): setelah SEMUA anggota tim memakai kode baru, hapus folder lama
   /// users/{uid}/trips (dan blok rules-nya), lalu hapus fungsi ini. Selama masa transisi, perubahan
   /// yang dibuat kode lama di folder lama SETELAH trip disalin tidak ikut pindah.
-  Future<void> _migrate() async {
+  Future<void> _migrate(List<Object> failed) async {
     final List<fs.QueryDocumentSnapshot<_Json>> docs;
     try {
-      docs = (await _userCol('trips').get().timeout(const Duration(seconds: 15))).docs;
+      docs = (await _retry(() => _userCol('trips').get().timeout(const Duration(seconds: 15)))).docs;
     } catch (e) {
       debugPrint('Gagal memeriksa trip lama: $e');
+      failed.add(e);
       return;
     }
     for (final d in docs) {
@@ -150,10 +179,10 @@ class TripStore {
     }
   }
 
-  Future<List<Trip>> _readTrips() async {
+  Future<List<Trip>> _readTrips(List<Object> failed) async {
     final result = <Trip>[];
     try {
-      final snap = await _trips.where('memberIds', arrayContains: uid).get().timeout(const Duration(seconds: 15));
+      final snap = await _retry(() => _trips.where('memberIds', arrayContains: uid).get().timeout(const Duration(seconds: 15)));
       // Id memuat waktu pembuatan, jadi urutan menurun = terbaru di atas.
       final docs = [...snap.docs]..sort((a, b) => b.id.compareTo(a.id));
       for (final d in docs) {
@@ -167,6 +196,7 @@ class TripStore {
       }
     } catch (e) {
       debugPrint('Gagal memuat trips: $e');
+      failed.add(e);
     }
     return result;
   }
@@ -469,7 +499,9 @@ _Json _draftTo(Itinerary d) => _withPhotos((photos) => {
   'days': d.days,
   'cover': d.cover,
   'coverData': encodePhoto(d.cover, photos),
-  'price': d.price,
+  // Draft hanya dibaca pemiliknya, jadi path video di HP ikut disimpan sampai videonya terunggah.
+  'video': d.video,
+  'music': d.music?.toMap(),
   'tags': d.tags,
   'desc': d.desc,
   'dayTitles': d.dayTitles,
@@ -484,8 +516,9 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   region: m['region'] as String,
   days: (m['days'] as num).toInt(),
   cover: restorePhoto(m['cover'] as String?, m['coverData'] as String?),
+  video: m['video'] as String?,
+  music: PostMusic.fromMap(m['music']),
   creator: me,
-  price: (m['price'] as num).toInt(),
   tags: _strings(m['tags']),
   desc: m['desc'] as String,
   dayTitles: _strings(m['dayTitles']),

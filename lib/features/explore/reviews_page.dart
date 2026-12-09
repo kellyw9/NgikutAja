@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../widgets/ui.dart';
 import 'review_sheet.dart';
@@ -45,9 +48,12 @@ class _ReviewBody extends StatelessWidget {
 
 /// 2.3 Review & Komentar.
 class ReviewsPage extends StatefulWidget {
-  const ReviewsPage({super.key, required this.it, this.comments = false});
+  const ReviewsPage({super.key, required this.it, this.comments = false, this.focusComment});
   final Itinerary it;
   final bool comments;
+
+  /// Id komentar yang dituju (dari notifikasi): digulir ke tengah layar dan disorot sebentar.
+  final String? focusComment;
 
   @override
   State<ReviewsPage> createState() => _ReviewsPageState();
@@ -59,6 +65,29 @@ class _ReviewsPageState extends State<ReviewsPage> {
   final focus = FocusNode();
   String? replyTo;
 
+  /// Komentar sendiri yang sedang diedit di kolom ketik.
+  Comment? editing;
+
+  final _focusKey = GlobalKey();
+  bool _focusDone = false;
+  bool _highlight = false;
+  Timer? _highlightOff;
+
+  /// Komentar tujuan sudah termuat: gulir ke sana sekali, lalu sorotannya memudar.
+  void _scrollToFocus() {
+    if (_focusDone) return;
+    _focusDone = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _focusKey.currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(ctx, alignment: .3, duration: reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 350));
+      setState(() => _highlight = true);
+      _highlightOff = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) setState(() => _highlight = false);
+      });
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -68,6 +97,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
 
   @override
   void dispose() {
+    _highlightOff?.cancel();
     input.dispose();
     focus.dispose();
     super.dispose();
@@ -76,10 +106,28 @@ class _ReviewsPageState extends State<ReviewsPage> {
   void _send() {
     if (!requireLogin(context)) return;
     if (input.text.trim().isEmpty) return;
-    AppScope.read(context).addComment(widget.it, input.text, replyTo: replyTo);
+    final app = AppScope.read(context);
+    if (editing != null) {
+      app.editComment(widget.it, editing!, input.text);
+    } else {
+      app.addComment(widget.it, input.text, replyTo: replyTo);
+    }
     input.clear();
-    setState(() => replyTo = null);
+    setState(() {
+      replyTo = null;
+      editing = null;
+    });
     focus.unfocus();
+  }
+
+  void _startEdit(Comment c) {
+    setState(() {
+      editing = c;
+      replyTo = null;
+    });
+    input.text = c.text;
+    input.selection = TextSelection.collapsed(offset: c.text.length);
+    focus.requestFocus();
   }
 
   @override
@@ -91,10 +139,8 @@ class _ReviewsPageState extends State<ReviewsPage> {
       appBar: NgAppBar(title: 'Ulasan dan komentar', sub: it.title, rule: true),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 0),
-            child: Segmented(items: const ['Review', 'Komentar'], active: tab, onChanged: (t) => setState(() => tab = t)),
-          ),
+          const SizedBox(height: 4),
+          TabStrip(items: const ['Review', 'Komentar'], active: tab, onChanged: (t) => setState(() => tab = t)),
           Expanded(child: tab == 'Review' ? _reviews(app, it) : _comments(app, it)),
         ],
       ),
@@ -240,11 +286,16 @@ class _ReviewsPageState extends State<ReviewsPage> {
     if (list.isEmpty) {
       return const EmptyState(icon: 'chat_bubble', title: 'Belum ada komentar', text: 'Tanyakan jam buka, rute, atau tips ke creator di sini.');
     }
+    final target = widget.focusComment;
+    if (target != null && list.any((c) => c.id == target)) _scrollToFocus();
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
         for (final c in list)
-          Padding(
+          AnimatedContainer(
+            key: c.id != null && c.id == target ? _focusKey : null,
+            duration: const Duration(milliseconds: 600),
+            color: c.id != null && c.id == target && _highlight ? AppColors.tealPale : Colors.transparent,
             padding: EdgeInsets.fromLTRB(c.replyTo != null ? kMargin + 36 : kMargin, 12, kMargin, 12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -262,7 +313,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
                         children: [
                           Text(c.name, style: AppText.bodyStrong),
                           if (c.creator) const Pill('Creator', kind: PillKind.teal),
-                          Text(c.time, style: AppText.small.muted),
+                          Text(c.edited ? '${c.time} (diedit)' : c.time, style: AppText.small.muted),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -279,12 +330,23 @@ class _ReviewsPageState extends State<ReviewsPage> {
                               focus.requestFocus();
                             },
                           ),
+                          if (app.isMine(c)) TextLink('Edit', style: AppText.smallStrong, onTap: () => _startEdit(c)),
                           if (app.isMine(c))
                             TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: () => _deleteComment(app, it, c)),
                         ],
                       ),
                     ],
                   ),
+                ),
+                // Suka komentar: hati kecil dengan jumlahnya, seperti di bawah postingan.
+                _CommentLike(
+                  on: c.likedBy.contains(app.me.id),
+                  count: c.likedBy.length,
+                  onTap: () {
+                    if (!requireLogin(context)) return;
+                    if (!c.likedBy.contains(app.me.id)) HapticFeedback.lightImpact();
+                    app.toggleCommentLike(it, c);
+                  },
                 ),
               ],
             ),
@@ -317,6 +379,26 @@ class _ReviewsPageState extends State<ReviewsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(height: 1, color: AppColors.line),
+            if (editing != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(kMargin, 6, 4, 0),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('Mengedit komentar', style: AppText.smallStrong.c(AppColors.primaryStrong))),
+                    IconBtn(
+                      'close',
+                      label: 'Batal mengedit',
+                      size: 32,
+                      iconSize: 16,
+                      color: AppColors.muted,
+                      onTap: () {
+                        input.clear();
+                        setState(() => editing = null);
+                      },
+                    ),
+                  ],
+                ),
+              ),
             if (replyTo != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(kMargin, 6, 4, 0),
@@ -357,11 +439,42 @@ class _ReviewsPageState extends State<ReviewsPage> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  IconBtn('east', label: 'Kirim komentar', bg: AppColors.ink, color: AppColors.white, onTap: _send),
+                  IconBtn(editing != null ? 'check' : 'east', label: editing != null ? 'Simpan komentar' : 'Kirim komentar', bg: AppColors.ink, color: AppColors.white, onTap: _send),
                 ],
               ),
             ),
           ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Hati kecil untuk menyukai komentar, dengan jumlah suka di bawahnya.
+class _CommentLike extends StatelessWidget {
+  const _CommentLike({required this.on, required this.count, required this.onTap});
+  final bool on;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: on ? 'Batal suka komentar, $count suka' : 'Suka komentar, $count suka',
+    child: InkWell(
+      onTap: onTap,
+      customBorder: const CircleBorder(),
+      child: SizedBox(
+        width: 44,
+        height: 48,
+        child: ExcludeSemantics(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              HeartIcon(on: on, size: 18, color: AppColors.muted),
+              if (count > 0) Text(compactCount(count), style: AppText.small.muted),
+            ],
+          ),
         ),
       ),
     ),

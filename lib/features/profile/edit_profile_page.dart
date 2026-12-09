@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
+import '../service/data_service.dart' show serverReason;
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 
@@ -16,9 +17,20 @@ class _EditProfilePageState extends State<EditProfilePage> {
   late final name = TextEditingController(text: me.name);
   late final user = TextEditingController(text: me.handle.replaceFirst('@', ''));
   late final bio = TextEditingController(text: me.bio);
+  late final phone = TextEditingController(text: AppScope.read(context).phone ?? '');
   late String? photo = me.photo;
 
-  bool get dirty => name.text.trim() != me.name || '@${user.text.trim()}' != me.handle || bio.text.trim() != me.bio || photo != me.photo;
+  bool get phoneChanged => phone.text.trim() != (AppScope.read(context).phone ?? '');
+
+  bool get dirty =>
+      name.text.trim() != me.name || '@${user.text.trim()}' != me.handle || bio.text.trim() != me.bio || photo != me.photo || phoneChanged;
+
+  String? get phoneErr {
+    final t = phone.text.trim();
+    if (t.isEmpty) return null;
+    final digits = t.replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.length < 9 || digits.length > 15 ? 'Nomor HP tidak valid' : null;
+  }
 
   String? get userErr {
     final u = user.text.trim();
@@ -29,12 +41,14 @@ class _EditProfilePageState extends State<EditProfilePage> {
   }
 
    void _save() {
-    if (name.text.trim().isEmpty || userErr != null) {
+    if (name.text.trim().isEmpty || userErr != null || phoneErr != null) {
       setState(() {});
       return;
     }
     me.photo = photo;
-    AppScope.read(context).updateProfile(name: name.text, username: user.text, bio: bio.text);
+    final app = AppScope.read(context);
+    if (phoneChanged) app.setPhone(phone.text);
+    app.updateProfile(name: name.text, username: user.text, bio: bio.text);
 
     // UPDATE ke Firestore. Tidak di-await: SDK menulis ke cache lokal dulu,
     // jadi layar tidak menunggu server (sama seperti centang checkbox di tutorial).
@@ -43,8 +57,9 @@ class _EditProfilePageState extends State<EditProfilePage> {
     if (uid != null) {
       UserService()
           .updateProfile(uid, name: name.text, handle: '@${user.text.trim()}', bio: bio.text)
-          .catchError((e) {
-        if (host.mounted) showNgSnack(host, 'Perubahan belum tersimpan ke server: $e', kind: SnackKind.error);
+          .catchError((Object e) {
+        debugPrint('Profil belum tersimpan: $e');
+        if (host.mounted) showNgSnack(host, 'Perubahan belum tersimpan ke server. ${serverReason(e)}', kind: SnackKind.error);
       });
     }
 
@@ -57,6 +72,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
     name.dispose();
     user.dispose();
     bio.dispose();
+    phone.dispose();
     super.dispose();
   }
 
@@ -80,6 +96,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
           name.text = me.name;
           user.text = me.handle.replaceFirst('@', '');
           bio.text = me.bio;
+          phone.text = AppScope.read(context).phone ?? '';
           photo = me.photo;
           Navigator.pop(context);
         }
@@ -136,6 +153,15 @@ class _EditProfilePageState extends State<EditProfilePage> {
                     const SizedBox(height: 4),
                     Text('${bio.text.length}/150', style: AppText.small.muted, textAlign: TextAlign.right),
                   ],
+                ),
+                NgField(
+                  label: 'Nomor HP (opsional)',
+                  controller: phone,
+                  keyboardType: TextInputType.phone,
+                  hint: '0812xxxxxxx',
+                  onChanged: (_) => setState(() {}),
+                  helper: phoneErr == null ? 'Tidak tampil di profil. Dipakai agar teman yang menyimpan nomormu bisa menemukanmu.' : null,
+                  error: phoneErr,
                 ),
               ],
             ),

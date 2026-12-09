@@ -31,6 +31,9 @@ class _LoginPageState extends State<LoginPage> {
   bool obscure = true;
   bool loading = false;
   bool wrong = false;
+
+  /// Firebase memastikan email ini tidak terdaftar (hanya kalau perlindungan enumerasi email mati).
+  bool notRegistered = false;
   String? emailErr;
   String? passErr;
 
@@ -68,11 +71,12 @@ class _LoginPageState extends State<LoginPage> {
       emailErr = validateEmail(email.text);
       passErr = pass.text.isEmpty ? 'Isi password dulu' : null;
       wrong = false;
+      notRegistered = false;
     });
     if (emailErr != null || passErr != null) return;
     setState(() => loading = true);
 
-    var ok = false, bad = false;
+    var ok = false, bad = false, unknown = false;
     try {
       final user = await _authService.loginWithEmail(email.text, pass.text);
       if (user != null && mounted) {
@@ -80,8 +84,11 @@ class _LoginPageState extends State<LoginPage> {
         ok = true;
       }
     } on FirebaseAuthException catch (e) {
-      const wrongCodes = {'invalid-credential', 'wrong-password', 'user-not-found'};
-      if (wrongCodes.contains(e.code)) {
+      // Dengan perlindungan enumerasi email (bawaan Firebase), email yang tidak terdaftar atau akun
+      // yang sudah dihapus juga dijawab invalid-credential, sama seperti password salah.
+      if (e.code == 'user-not-found' || e.code == 'user-disabled') {
+        unknown = true;
+      } else if (e.code == 'invalid-credential' || e.code == 'wrong-password') {
         bad = true;
       } else if (mounted) {
         showNgSnack(context, authErrorMessage(e.code), kind: SnackKind.error);
@@ -91,7 +98,9 @@ class _LoginPageState extends State<LoginPage> {
     setState(() {
       loading = false;
       wrong = bad;
-      passErr = bad ? 'Password tidak cocok dengan email ini' : null;
+      notRegistered = unknown;
+      passErr = null;
+      emailErr = unknown ? 'Email ini belum terdaftar' : null;
     });
     if (ok) {
       FocusScope.of(context).unfocus();
@@ -139,8 +148,16 @@ class _LoginPageState extends State<LoginPage> {
                           const SizedBox(height: 24),
                           const NgBanner(
                             kind: BannerKind.error,
-                            title: 'Email atau password salah',
-                            text: 'Periksa lagi, atau atur ulang password lewat Lupa password.',
+                            title: 'Email atau password salah, atau akun belum terdaftar',
+                            text: 'Periksa lagi email dan password. Akun yang sudah dihapus perlu didaftarkan ulang lewat Daftar di bawah. Lupa password? Atur ulang lewat Lupa password.',
+                          ),
+                        ],
+                        if (notRegistered) ...[
+                          const SizedBox(height: 24),
+                          const NgBanner(
+                            kind: BannerKind.error,
+                            title: 'Akun belum terdaftar',
+                            text: 'Email ini belum punya akun NgikutAja, atau akunnya sudah dihapus. Buat akun baru lewat Daftar di bawah.',
                           ),
                         ],
                         const SizedBox(height: 24),
@@ -193,6 +210,19 @@ class _LoginPageState extends State<LoginPage> {
                           label: googleLoading ? 'Sedang masuk...' : 'Masuk dengan Google',
                           onTap: _handleGoogleLogin,
                         ),
+                        if (!widget.popOnSuccess) ...[
+                          const SizedBox(height: 12),
+                          NgButton(
+                            'Lihat-lihat dulu tanpa akun',
+                            kind: BtnKind.text,
+                            expand: true,
+                            onPressed: () {
+                              final app = AppScope.read(context)..browseAsGuest();
+                              startGuest(app);
+                              resetTo(context, const HomeShell());
+                            },
+                          ),
+                        ],
                         const Spacer(),
                         const SizedBox(height: 24),
                         Center(

@@ -3,9 +3,22 @@
 // (Diadopsi, Berjalan, Selesai) dan hitung mundur tetap masuk akal kapan pun aplikasi dibuka.
 import '../core/format.dart';
 import 'models.dart';
+import 'places.dart';
 
-Stop _s(String start, String end, String name, Category cat, int cost, [String? photo, String? note, String? desc]) =>
-    Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc);
+/// Stop contoh. Kalau tempatnya ada di katalog, titik GPS dan alamatnya ikut diisi, supaya
+/// check-in GPS dan pembelian tiket bisa dicoba dengan itinerary contoh.
+Stop _s(String start, String end, String name, Category cat, int cost, [String? photo, String? note, String? desc]) {
+  final s = Stop(start: start, end: end, name: name, cat: cat, cost: cost, photo: photo, note: note, desc: desc);
+  final p = placeForStop(s);
+  if (p != null) {
+    s
+      ..placeId = p.id
+      ..lat = p.lat
+      ..lng = p.lng
+      ..address = p.address;
+  }
+  return s;
+}
 
 const _m = Category.makan, _b = Category.budaya, _a = Category.alam, _so = Category.sosial, _l = Category.lainnya;
 
@@ -33,11 +46,14 @@ class Seed {
   late final Map<String, List<LocalTip>> tips;
   late final List<Person> followers;
   late final List<Person> followingPeople;
+  late final List<Person> friends;
+  late final List<FriendRequest> friendRequests;
+  late final Map<String, List<ChatMessage>> chats;
+
+  /// Cerita contoh dari teman akun demo (hanya untuk demo tanpa server).
+  late final List<Story> stories;
 
   static const ratingDist = {5: 27, 4: 7, 3: 2, 2: 0, 1: 0};
-
-  /// Penjualan bulanan "Samosir Naik Motor 2 Hari" (Jul sampai Nov).
-  static const monthly = [('Jul', 2), ('Agu', 4), ('Sep', 5), ('Okt', 6), ('Nov', 1)];
 
   static const recentSearches = ['Danau Toba', 'Medan', 'Bukittinggi'];
 
@@ -120,7 +136,6 @@ class Seed {
       days: 3,
       cover: 'maimun',
       creator: c['rahmat']!,
-      price: 0,
       adopted: 212,
       likes: 486,
       rating: 4.8,
@@ -167,7 +182,6 @@ class Seed {
       days: 2,
       cover: 'toba',
       creator: c['lestari']!,
-      price: 25000,
       adopted: 97,
       likes: 233,
       rating: 4.9,
@@ -212,7 +226,6 @@ class Seed {
       days: 3,
       cover: 'prambanan',
       creator: c['bayu']!,
-      price: 0,
       adopted: 341,
       likes: 702,
       rating: 4.7,
@@ -243,7 +256,6 @@ class Seed {
         days: 4,
         cover: 'bratan',
         creator: c['komang']!,
-        price: 35000,
         adopted: 58,
         likes: 140,
         rating: 4.6,
@@ -261,7 +273,6 @@ class Seed {
         days: 3,
         cover: 'labuanbajo',
         creator: c['yosef']!,
-        price: 45000,
         adopted: 73,
         likes: 198,
         rating: 4.8,
@@ -279,7 +290,6 @@ class Seed {
         days: 2,
         cover: 'bandung',
         creator: c['nadia']!,
-        price: 0,
         adopted: 129,
         likes: 266,
         rating: 4.7,
@@ -297,7 +307,6 @@ class Seed {
         days: 1,
         cover: 'kesawan',
         creator: c['rahmat']!,
-        price: 15000,
         adopted: 64,
         rating: 4.8,
         tags: ['Kuliner'],
@@ -312,7 +321,6 @@ class Seed {
         days: 1,
         cover: 'tjongafie',
         creator: c['rahmat']!,
-        price: 0,
         adopted: 140,
         rating: 4.7,
         tags: ['Budaya'],
@@ -326,7 +334,6 @@ class Seed {
         days: 3,
         cover: 'toba',
         creator: c['lestari']!,
-        price: 20000,
         adopted: 41,
         rating: 4.6,
         tags: ['Alam'],
@@ -340,7 +347,6 @@ class Seed {
         days: 2,
         cover: 'samosir',
         creator: me,
-        price: 20000,
         adopted: 18,
         likes: 52,
         tags: ['Alam'],
@@ -370,7 +376,6 @@ class Seed {
         days: 1,
         cover: 'soto',
         creator: me,
-        price: 0,
         adopted: 34,
         likes: 41,
         tags: ['Kuliner'],
@@ -538,18 +543,29 @@ class Seed {
       ],
     };
 
-    final bali = itineraries.firstWhere((x) => x.id == 'bali');
-    final bajo = itineraries.firstWhere((x) => x.id == 'bajo');
+    Transaction order(String id, String placeId, List<(String, int)> items, DateTime date, String method, TxStatus status, {DateTime? visit, String? trip}) {
+      final p = placeById(placeId)!;
+      return Transaction(
+        id: id,
+        placeId: p.id,
+        placeName: p.name,
+        city: p.city,
+        photo: p.photo,
+        lines: [for (final (offerId, qty) in items) OrderLine(p.offers.firstWhere((o) => o.id == offerId), qty)],
+        visitDate: visit,
+        tripId: trip,
+        date: date,
+        method: method,
+        status: status,
+      );
+    }
+
     transactions = [
-      Transaction(
-        id: _trx(_d(-5), '0977'),
-        item: bajo,
-        date: _d(-5).add(const Duration(hours: 21, minutes: 2)),
-        method: 'E-Wallet',
-        amount: 45000,
-        status: TxStatus.gagal,
-      ),
-      Transaction(id: _trx(today, '0103'), item: bali, date: _pendingAt, method: 'Transfer Bank', amount: 35000, status: TxStatus.pending),
+      order(_trx(today, '0103'), 'tomok', [('tomok-tiket', 2)], _pendingAt, 'Transfer Bank', TxStatus.pending, visit: _d(1), trip: 'toba-kampus'),
+      order(_trx(_d(-2), '0841'), 'holbung', [('holbung-tiket', 3)], _d(-2).add(const Duration(hours: 20, minutes: 15)), 'QRIS', TxStatus.berhasil,
+          visit: today, trip: 'toba-kampus'),
+      order(_trx(_d(-5), '0977'), 'padar', [('padar-tiket', 2)], _d(-5).add(const Duration(hours: 21, minutes: 2)), 'E-Wallet', TxStatus.gagal,
+          visit: _d(30)),
     ];
     final pendingTime = fromMinutes(_pendingAt.hour * 60 + _pendingAt.minute);
 
@@ -580,7 +596,7 @@ class Seed {
         kind: NotifKind.payment,
         icon: 'receipt_long',
         lead: 'Pembayaran menunggu: ',
-        text: 'Bali Utara yang Lebih Tenang, ${rp(35000)} via Transfer Bank.',
+        text: '2 Tiket masuk makam Raja Sidabutar di Desa Tomok, ${rp(20000)} via Transfer Bank.',
         time: pendingTime,
         today: true,
       ),
@@ -650,13 +666,30 @@ class Seed {
     };
 
     followers = [
-      Person('Kevin Tambunan', '@kevintbn', 2),
-      Person('Sari Lubis', '@sarilubis', 3),
-      Person('Putri Hasibuan', '@putrihsb', 1),
-      Person('Dodi Ginting', '@dodiginting', 4),
-      Person('Yohana Pardede', '@yohanapdd', 2),
+      Person('Kevin Tambunan', '@kevintbn', 2, 'kevintbn'),
+      Person('Sari Lubis', '@sarilubis', 3, 'sarilubis'),
+      Person('Putri Hasibuan', '@putrihsb', 1, 'putrihsb'),
+      Person('Dodi Ginting', '@dodiginting', 4, 'dodiginting'),
+      Person('Yohana Pardede', '@yohanapdd', 2, 'yohanapdd'),
     ];
     followingPeople = [...followers];
+
+    // Teman akun demo: Kevin dan Sari ikut trip Danau Toba. Putri baru mengirim permintaan.
+    friends = [followers[0], followers[1]];
+    friendRequests = [FriendRequest(from: followers[2], at: now.subtract(const Duration(hours: 3)))];
+    stories = [
+      Story(id: 'cs1', uid: 'kevintbn', name: 'Kevin Tambunan', handle: '@kevintbn', tint: 2, photo: 'toba', text: 'Pagi di Danau Toba', at: now.subtract(const Duration(hours: 5))),
+      Story(id: 'cs2', uid: 'kevintbn', name: 'Kevin Tambunan', handle: '@kevintbn', tint: 2, photo: 'samosir', at: now.subtract(const Duration(hours: 4))),
+      Story(id: 'cs3', uid: 'sarilubis', name: 'Sari Lubis', handle: '@sarilubis', tint: 3, photo: 'bika', text: 'Oleh-oleh wajib dari Medan', at: now.subtract(const Duration(hours: 2))),
+    ];
+    final yesterday = _d(-1);
+    chats = {
+      'kevintbn': [
+        ChatMessage(id: 'm1', from: 'kevintbn', text: 'Besok kapal jam 8 kan? Aku bawa motor dari Medan.', at: yesterday.add(const Duration(hours: 20, minutes: 4))),
+        ChatMessage(id: 'm2', from: me.id, text: 'Iya, kumpul di Ajibata jam 7.30. Tiket Holbung sudah kubeli bertiga.', at: yesterday.add(const Duration(hours: 20, minutes: 11))),
+        ChatMessage(id: 'm3', from: 'kevintbn', text: 'Mantap, nanti kuganti di Tuktuk.', at: yesterday.add(const Duration(hours: 20, minutes: 15))),
+      ],
+    };
   }
 
   static String _fmt(DateTime d) => '${d.day} ${monthsShort[d.month - 1]} ${d.year}';

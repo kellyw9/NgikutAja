@@ -45,6 +45,10 @@ class _DayEditorPageState extends State<DayEditorPage> {
       AddStopPage(
         stop: i == null ? null : d.plan[day][i].copy(),
         city: d.city,
+        dayStops: [
+          for (var k = 0; k < d.plan[day].length; k++)
+            if (k != i) d.plan[day][k],
+        ],
         defaultStart: d.plan[day].isEmpty ? '08.00' : fromMinutes(d.plan[day].map((s) => s.endMin).reduce((a, b) => a > b ? a : b) + 15),
       ),
       fullscreen: true,
@@ -71,6 +75,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
   Widget build(BuildContext context) {
     final stops = d.plan[day];
     final conflicts = conflictsIn(stops);
+    final warns = dayWarnings(stops);
     final anyError = [for (var k = 0; k < d.plan.length; k++) _dayHasError(k)].any((x) => x);
     final cost = stops.fold<int>(0, (a, s) => a + s.cost);
 
@@ -156,13 +161,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
               child: Gap(
                 12,
                 children: [
-                  NgField(
-                    label: 'Judul hari',
-                    icon: 'event_note',
-                    controller: dayTitle,
-                    hint: 'Misal: Istana dan kota tua',
-                    onChanged: (_) => _saveTitle(),
-                  ),
+                  NgField(label: 'Judul hari', icon: 'event_note', controller: dayTitle, hint: 'Misal: Istana dan kota tua', onChanged: (_) => _saveTitle()),
                   if (stops.isEmpty) ...[
                     Text('Hari ${day + 1} belum punya stop.', style: AppText.body.muted),
                     NgCard(
@@ -186,12 +185,12 @@ class _DayEditorPageState extends State<DayEditorPage> {
                       ),
                     ),
                   ] else ...[
+                    MetaRow([('pin_drop', '${stops.length} tempat'), ('payments', rp(cost))], color: AppColors.ink),
                     Row(
                       children: [
                         const AppIcon('drag_indicator', size: 16, color: AppColors.muted),
                         const SizedBox(width: 4),
-                        Expanded(child: Text('Geser untuk mengurutkan', style: AppText.small.muted)),
-                        MetaRow([('pin_drop', '${stops.length} tempat'), ('payments', rp(cost))], color: AppColors.ink),
+                        Expanded(child: Text('Geser ikon di kiri kartu untuk mengubah urutan', style: AppText.small.muted)),
                       ],
                     ),
                     ReorderableListView(
@@ -215,7 +214,13 @@ class _DayEditorPageState extends State<DayEditorPage> {
                           Padding(
                             key: ObjectKey(stops[i]),
                             padding: const EdgeInsets.only(bottom: 10),
-                            child: _StopCard(stop: stops[i], index: i, conflict: conflictIndexes(stops).contains(i), onEdit: () => _editStop(i)),
+                            child: _StopCard(
+                              stop: stops[i],
+                              index: i,
+                              conflict: conflictIndexes(stops).contains(i),
+                              warnings: warns[i] ?? const [],
+                              onEdit: () => _editStop(i),
+                            ),
                           ),
                       ],
                     ),
@@ -266,10 +271,11 @@ class _DayEditorPageState extends State<DayEditorPage> {
 }
 
 class _StopCard extends StatelessWidget {
-  const _StopCard({required this.stop, required this.index, required this.conflict, required this.onEdit});
+  const _StopCard({required this.stop, required this.index, required this.conflict, this.warnings = const [], required this.onEdit});
   final Stop stop;
   final int index;
   final bool conflict;
+  final List<String> warnings;
   final VoidCallback onEdit;
 
   @override
@@ -316,6 +322,7 @@ class _StopCard extends StatelessWidget {
                 ('schedule', '${stop.start}–${stop.end}'),
                 ('payments', stop.cost > 0 ? rp(stop.cost) : 'Gratis'),
               ], color: conflict ? AppColors.negative : AppColors.muted),
+              for (final w in warnings) WarningNote(w),
             ],
           ),
         ),

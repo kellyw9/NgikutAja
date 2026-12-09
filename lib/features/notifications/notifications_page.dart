@@ -1,15 +1,80 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
-import '../explore/itinerary_detail_page.dart';
+import '../service/data_service.dart' show tintOf;
+import '../explore/creator_profile_page.dart';
+import '../explore/post_page.dart';
 import '../explore/reviews_page.dart';
 import '../purchase/purchase_pages.dart';
 import '../trips/trip_detail_page.dart';
 import '../travel/travel_mode_page.dart';
 
-/// 10.1 Daftar Notifikasi.
-class NotificationsPage extends StatelessWidget {
+/// Kelompok aktivitas di satu baris: suka di itinerary yang sama digabung ("A, B, dan 3 lainnya").
+class ActivityGroup {
+  ActivityGroup(this.items);
+  final List<Activity> items;
+  Activity get first => items.first;
+  String get kind => first.kind;
+  DateTime get at => first.at;
+}
+
+/// Bagian waktu seperti di aplikasi sosial: Hari ini, Kemarin, 7 hari terakhir, Sebelumnya.
+String activitySection(DateTime at, DateTime now) {
+  final day = DateTime(at.year, at.month, at.day), today = DateTime(now.year, now.month, now.day);
+  final d = today.difference(day).inDays;
+  if (d <= 0) return 'Hari ini';
+  if (d == 1) return 'Kemarin';
+  if (d < 7) return '7 hari terakhir';
+  return 'Sebelumnya';
+}
+
+/// Kelompokkan aktivitas (terbaru di depan) per bagian waktu. Suka di itinerary yang sama dalam
+/// satu bagian digabung; komentar, pengikut baru, dan pembayaran tetap satu per baris.
+List<(String, List<ActivityGroup>)> groupActivity(List<Activity> list, DateTime now) {
+  final sorted = [...list]..sort((a, b) => b.at.compareTo(a.at));
+  final out = <(String, List<ActivityGroup>)>[];
+  for (final a in sorted) {
+    final section = activitySection(a.at, now);
+    if (out.isEmpty || out.last.$1 != section) out.add((section, []));
+    final groups = out.last.$2;
+    final same = a.kind == 'like' ? groups.where((g) => g.kind == 'like' && g.first.itineraryId == a.itineraryId).firstOrNull : null;
+    if (same != null) {
+      if (!same.items.any((x) => x.actorId == a.actorId)) same.items.add(a);
+    } else {
+      groups.add(ActivityGroup([a]));
+    }
+  }
+  return out;
+}
+
+/// "Ani", "Ani dan Budi", "Ani, Budi, dan 3 lainnya".
+String actorsText(List<Activity> items) {
+  final names = items.map((a) => a.actorName).toList();
+  if (names.length == 1) return names.first;
+  if (names.length == 2) return '${names[0]} dan ${names[1]}';
+  return '${names[0]}, ${names[1]}, dan ${names.length - 2} lainnya';
+}
+
+/// 10.1 Notifikasi: aktivitas dari server dikelompokkan per waktu, ditambah pengingat dan undangan di HP.
+class NotificationsPage extends StatefulWidget {
   const NotificationsPage({super.key});
+
+  @override
+  State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+  /// Aktivitas yang belum dibaca saat halaman dibuka: tetap disorot selama halaman ini terbuka.
+  late final Set<String> fresh = {for (final a in AppScope.read(context).activity) if (!a.read) a.id};
+
+  @override
+  void initState() {
+    super.initState();
+    fresh;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppScope.read(context).markActivityRead();
+    });
+  }
 
   void _open(BuildContext context, AppState app, AppNotification n) {
     app.markRead(n);
@@ -18,12 +83,12 @@ class NotificationsPage extends StatelessWidget {
       case NotifKind.reminder:
         push(context, NotificationDetailPage(n: n));
       case NotifKind.payment:
-        final tx = app.transactions.where((t) => t.item.id == 'bali').firstOrNull;
+        final tx = app.transactions.where((t) => t.placeId == 'tomok').firstOrNull;
         if (tx != null) push(context, TransactionDetailPage(tx: tx));
       case NotifKind.departure:
         if (toba != null) push(context, TripDetailPage(trip: toba));
       case NotifKind.like:
-        openItinerary(context, app.itinerary('samosirmotor'));
+        openPost(context, app.itinerary('samosirmotor'));
       case NotifKind.comment:
         push(context, ReviewsPage(it: app.itinerary('samosirmotor'), comments: true));
       case NotifKind.invite:
@@ -31,36 +96,66 @@ class NotificationsPage extends StatelessWidget {
     }
   }
 
+  Creator _actor(AppState app, Activity a) =>
+      app.itineraries.where((x) => x.creator.id == a.actorId).firstOrNull?.creator ??
+      Creator(id: a.actorId, name: a.actorName, handle: '', tint: tintOf(a.actorId), bio: '', followers: -1, following: -1);
+
+  void _openActivity(BuildContext context, AppState app, ActivityGroup g) {
+    final a = g.first;
+    final it = a.itineraryId == null ? null : app.itineraries.where((x) => x.id == a.itineraryId).firstOrNull;
+    switch (a.kind) {
+      case 'like' || 'comment':
+        if (it == null) return showNgSnack(context, 'Itinerary ini sudah tidak tersedia.');
+        // Komentar: langsung ke komentarnya (id aktivitas = comment_<id komentar>). Suka: ke postingannya.
+        if (a.kind == 'comment') {
+          push(context, ReviewsPage(it: it, comments: true, focusComment: a.id.startsWith('comment_') ? a.id.substring(8) : null));
+        } else {
+          openPost(context, it);
+        }
+      case 'follow':
+        push(context, CreatorProfilePage(c: _actor(app, a)));
+      case 'payment':
+        push(context, const PurchaseHistoryPage());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final today = app.notifications.where((n) => n.today).toList();
-    final older = app.notifications.where((n) => !n.today).toList();
+    final now = DateTime.now();
+    final sections = groupActivity(app.activity, now);
+    final local = app.notifications;
+    final empty = sections.isEmpty && local.isEmpty;
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
         title: 'Notifikasi',
-        actions: [NgButton('Tandai dibaca', kind: BtnKind.text, size: BtnSize.md, onPressed: app.hasUnread ? app.markAllRead : null)],
+        actions: [
+          if (local.isNotEmpty) NgButton('Tandai dibaca', kind: BtnKind.text, size: BtnSize.md, onPressed: local.any((n) => n.unread) ? app.markAllRead : null),
+        ],
       ),
-      body: app.notifications.isEmpty
+      body: empty
           ? const EmptyState(
               icon: 'notifications',
               title: 'Belum ada notifikasi',
-              text: 'Pengingat trip, undangan, dan status pembayaran muncul di sini.',
+              text: 'Suka, komentar, pengikut baru, pengingat trip, dan status pembayaran muncul di sini.',
             )
           : ListView(
               padding: const EdgeInsets.only(bottom: 24),
               children: [
-                if (today.isNotEmpty) ...[_group('Hari ini'), for (final n in today) _row(context, app, n)],
-                if (older.isNotEmpty) ...[_group('Kemarin'), for (final n in older) _row(context, app, n)],
+                if (local.isNotEmpty) ...[_group('Pengingat dan undangan'), for (final n in local) _row(context, app, n)],
+                for (final (title, groups) in sections) ...[
+                  _group(title),
+                  for (final g in groups) _ActivityRow(g, now: now, fresh: g.items.any((a) => fresh.contains(a.id)), onTap: () => _openActivity(context, app, g), actor: _actor(app, g.first)),
+                ],
               ],
             ),
     );
   }
 
   Widget _group(String t) => Padding(
-    padding: const EdgeInsets.fromLTRB(kMargin, 14, kMargin, 6),
-    child: Text(t, style: AppText.smallStrong.muted),
+    padding: const EdgeInsets.fromLTRB(kMargin, 18, kMargin, 6),
+    child: Semantics(header: true, child: Text(t, style: AppText.title)),
   );
 
   Widget _row(BuildContext context, AppState app, AppNotification n) {
@@ -128,6 +223,96 @@ class NotificationsPage extends StatelessWidget {
                       )
                     : const SizedBox(width: 8),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Satu baris aktivitas: avatar (bertumpuk kalau beberapa orang), kalimat dengan nama tebal dan waktu,
+/// lalu sampul itinerary atau tombol Ikuti balik di kanan.
+class _ActivityRow extends StatelessWidget {
+  const _ActivityRow(this.g, {required this.now, required this.fresh, required this.onTap, required this.actor});
+  final ActivityGroup g;
+  final DateTime now;
+  final bool fresh;
+  final VoidCallback onTap;
+  final Creator actor;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final a = g.first;
+    final title = a.itineraryTitle == null || a.itineraryTitle!.isEmpty ? 'itinerary-mu' : '"${a.itineraryTitle}"';
+    final cover = a.itineraryId == null ? null : app.itineraries.where((x) => x.id == a.itineraryId).firstOrNull?.cover;
+    final (String lead, String rest) = switch (a.kind) {
+      'like' => (actorsText(g.items), ' menyukai $title.'),
+      'comment' => (a.actorName, ' mengomentari $title: ${a.text ?? ''}'),
+      'follow' => (a.actorName, ' mulai mengikutimu.'),
+      'payment' => (a.status == 'berhasil' ? 'Pembayaran berhasil. ' : 'Pembayaran tidak selesai. ', a.text ?? ''),
+      _ => (a.actorName, ''),
+    };
+
+    Widget leading;
+    if (a.kind == 'payment') {
+      leading = const IconTile('local_activity', size: 44, iconSize: 22, fill: AppColors.sunk);
+    } else if (g.items.length > 1) {
+      // Dua avatar bertumpuk untuk suka dari beberapa orang.
+      leading = SizedBox.square(
+        dimension: 44,
+        child: Stack(
+          children: [
+            Avatar(g.items[1].actorName, size: 32, tint: tintOf(g.items[1].actorId)),
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: fresh ? AppColors.surface : AppColors.ground, width: 2)),
+                child: Avatar(a.actorName, size: 32, tint: tintOf(a.actorId)),
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      leading = Avatar(a.actorName, size: 44, tint: tintOf(a.actorId));
+    }
+
+    Widget? trailing;
+    if (a.kind == 'follow') {
+      final on = app.isFollowing(actor);
+      trailing = NgButton(on ? 'Mengikuti' : 'Ikuti balik', kind: on ? BtnKind.ghost : BtnKind.primary, size: BtnSize.md, onPressed: () => app.toggleFollow(actor));
+    } else if (a.kind == 'like' || a.kind == 'comment') {
+      trailing = Photo(cover, width: 48, height: 48, radius: 6, placeholderIcon: 'landscape');
+    }
+
+    return Material(
+      color: fresh ? AppColors.surface : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10),
+          child: Row(
+            children: [
+              leading,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    style: AppText.body,
+                    children: [
+                      TextSpan(text: lead, style: AppText.bodyStrong),
+                      TextSpan(text: rest),
+                      TextSpan(text: ' ${timeAgo(a.at, now)}', style: AppText.small.muted),
+                    ],
+                  ),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (trailing != null) ...[const SizedBox(width: 12), trailing],
             ],
           ),
         ),

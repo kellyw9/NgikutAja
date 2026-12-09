@@ -262,11 +262,13 @@ class _AdoptProgressPageState extends State<AdoptProgressPage> {
                 ],
               )
             : StatusView(
+                celebrate: true,
                 icon: 'check',
                 tone: AppColors.positivePale,
                 iconColor: AppColors.positiveInk,
                 title: 'Trip berhasil ditambahkan',
-                text: '"${it.title}" sekarang ada di Trip Saya pada tab ${app.statusOf(trip!).label}. ${app.countdown(trip!) ?? ''}'.trim(),
+                text: '"${it.title}" sekarang ada di Trip Saya pada tab ${app.statusOf(trip!).label}.'
+                    '${app.countdown(trip!) == null ? '' : ' ${app.countdown(trip!)}.'}',
                 middle: TripCard(
                   status: app.statusOf(trip!),
                   title: trip!.title,

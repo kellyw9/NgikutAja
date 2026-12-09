@@ -1,11 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../../data/places.dart';
+import '../explore/creator_profile_page.dart';
 import '../explore/itinerary_detail_page.dart';
+import '../places/place_page.dart';
+
+/// Tempat di katalog yang namanya, kotanya, atau provinsinya cocok dengan kata kunci.
+List<Place> placesMatching(String q) {
+  final t = q.trim().toLowerCase();
+  if (t.isEmpty) return const [];
+  return placeCatalog
+      .where((p) => p.name.toLowerCase().contains(t) || p.city.toLowerCase().contains(t) || p.region.toLowerCase().contains(t) || t.contains(p.city.toLowerCase()))
+      .toList();
+}
 
 class SearchRequest {
-  SearchRequest(this.query);
+  SearchRequest(this.query, {this.mode});
   final String query;
+
+  /// 'Kota', 'Itinerary', atau 'Akun'. Null = tidak diubah.
+  final String? mode;
 }
 
 /// Permintaan pencarian dari halaman lain (misalnya kartu kota di Explore).
@@ -14,22 +31,20 @@ final searchRequest = ValueNotifier<SearchRequest?>(null);
 const _maxBudget = 5000000.0;
 const _durations = ['1 hari', '2–3 hari', '4–5 hari', '> 5 hari'];
 const _ratings = ['3+', '4+', '4,5+'];
-const _sorts = ['Relevan', 'Rating tertinggi', 'Paling banyak diadopsi', 'Harga terendah'];
+const _sorts = ['Relevan', 'Rating tertinggi', 'Paling banyak diadopsi', 'Estimasi termurah'];
 
 class SearchFilter {
   String? duration;
   RangeValues budget = const RangeValues(0, _maxBudget);
   String? rating;
-  String price = 'Semua';
 
   bool get budgetOn => budget.start > 0 || budget.end < _maxBudget;
-  int get count => [duration != null, budgetOn, rating != null, price != 'Semua'].where((x) => x).length;
+  int get count => [duration != null, budgetOn, rating != null].where((x) => x).length;
 
   SearchFilter copy() => SearchFilter()
     ..duration = duration
     ..budget = budget
-    ..rating = rating
-    ..price = price;
+    ..rating = rating;
 
   bool match(Itinerary it) {
     final d = it.days;
@@ -48,8 +63,6 @@ class SearchFilter {
       _ => null,
     };
     if (min != null && (it.rating ?? 0) < min) return false;
-    if (price == 'Gratis' && it.isPaid) return false;
-    if (price == 'Berbayar' && !it.isPaid) return false;
     return true;
   }
 }
@@ -81,11 +94,14 @@ class _SearchPageState extends State<SearchPage> {
     final r = searchRequest.value;
     if (r == null) return;
     searchRequest.value = null;
+    if (r.mode != null) setState(() => mode = r.mode!);
     if (r.query.isEmpty) {
       setState(() {
         submitted = null;
         input.clear();
       });
+      // Dari tombol "Cari creator": langsung siap mengetik nama atau username.
+      if (r.mode == 'Akun') focus.requestFocus();
     } else {
       _submit(r.query);
     }
@@ -126,8 +142,9 @@ class _SearchPageState extends State<SearchPage> {
         list.sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
       case 'Paling banyak diadopsi':
         list.sort((a, b) => b.adopted.compareTo(a.adopted));
-      case 'Harga terendah':
-        list.sort((a, b) => a.price.compareTo(b.price));
+      case 'Estimasi termurah':
+        // Itinerary tanpa estimasi ditaruh paling bawah.
+        list.sort((a, b) => (a.estimate ?? 1 << 40).compareTo(b.estimate ?? 1 << 40));
       default:
         // relevan: judul yang memuat kata kunci didahulukan, lalu yang paling banyak diadopsi
         int score(Itinerary x) => (x.title.toLowerCase().contains(q.toLowerCase()) ? 10000 : 0) + x.adopted;
@@ -145,12 +162,17 @@ class _SearchPageState extends State<SearchPage> {
       children: [
         const TabHeader('Cari'),
         _searchRow(),
-        if (submitted == null || typing)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: kMargin),
-            child: Segmented(items: const ['Kota', 'Itinerary'], active: mode, onChanged: (m) => setState(() => mode = m)),
-          ),
-        Expanded(child: typing ? _suggestions(app) : (submitted == null ? _idle(app) : _results(app, submitted!))),
+        // Tab muncul saat mencari (dan tetap di hasil), supaya kata kunci yang sama bisa dicari sebagai
+        // kota, itinerary, atau akun. Saat tidak mencari, halaman ini untuk jelajah.
+        if (focus.hasFocus || submitted != null || input.text.isNotEmpty)
+          TabStrip(items: const ['Kota', 'Itinerary', 'Akun'], active: mode, onChanged: (m) => setState(() => mode = m)),
+        Expanded(
+          child: mode == 'Akun' && (typing || submitted != null)
+              ? PeopleResults(query: typing ? input.text.trim() : submitted!)
+              : typing
+              ? _suggestions(app)
+              : (submitted == null ? (focus.hasFocus ? _idle(app) : _discover(app)) : _results(app, submitted!)),
+        ),
       ],
     );
   }
@@ -180,7 +202,7 @@ class _SearchPageState extends State<SearchPage> {
                     textInputAction: TextInputAction.search,
                     onChanged: (_) => setState(() {}),
                     onSubmitted: _submit,
-                    decoration: InputDecoration.collapsed(hintText: 'Cari kota atau itinerary', hintStyle: AppText.body.muted),
+                    decoration: InputDecoration.collapsed(hintText: 'Cari kota, itinerary, atau akun', hintStyle: AppText.body.muted),
                   ),
                 ),
                 if (input.text.isNotEmpty)
@@ -232,8 +254,45 @@ class _SearchPageState extends State<SearchPage> {
     ),
   );
 
+  /// Jelajah (kolom cari tidak aktif): kota populer, tempat wisata, dan itinerary trending.
+  Widget _discover(AppState app) => ListView(
+    padding: const EdgeInsets.only(top: 4, bottom: 24),
+    children: [
+      SizedBox(
+        height: 100,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            for (final c in AppState.cities)
+              StoryCircle(
+                label: c.name,
+                photo: c.photo,
+                semantic: '${c.name}, ${app.cityCount(c) == 0 ? 'belum ada itinerary' : '${app.cityCount(c)} itinerary'}',
+                onTap: () => _submit(c.name),
+              ),
+          ],
+        ),
+      ),
+      ListRow(
+        icon: 'local_activity',
+        title: 'Tempat wisata dan tiket masuk',
+        sub: 'Jam buka, info, dan tiket di ${placeCatalog.length} tempat',
+        onTap: () => push(context, const PlacesPage()),
+      ),
+      const SizedBox(height: 16),
+      const SectionHead('Trending'),
+      const SizedBox(height: 12),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: kMargin),
+        child: TileGrid(app.trending(), onTap: (it) => openItinerary(context, it)),
+      ),
+    ],
+  );
+
+  /// Kolom cari diketuk tapi belum diisi: riwayat pencarian dan kota populer.
   Widget _idle(AppState app) => ListView(
-    padding: const EdgeInsets.only(top: 16, bottom: 24),
+    padding: const EdgeInsets.only(top: 8, bottom: 24),
     children: [
       if (app.recentSearches.isNotEmpty) ...[
         SectionHead('Pencarian terakhir', action: 'Hapus', onAction: app.clearRecent),
@@ -286,6 +345,8 @@ class _SearchPageState extends State<SearchPage> {
       if (mode == 'Kota')
         for (final c in cities) _suggest('location_on', c.name, 'Kota, ${app.cityCount(c)} itinerary', () => _submit(c.name)),
       for (final it in itins) _suggest('map', it.title, 'Itinerary oleh ${it.creator.handle}', () => openItinerary(context, it)),
+      for (final p in placeCatalog.where((p) => p.name.toLowerCase().contains(q)).take(3))
+        _suggest('local_activity', p.name, 'Tempat wisata di ${p.city}', () => openPlace(context, p)),
       if (mode == 'Itinerary')
         for (final c in cities) _suggest('location_on', c.name, 'Kota, ${app.cityCount(c)} itinerary', () => _submit(c.name)),
     ];
@@ -342,6 +403,24 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _results(AppState app, String q) {
     final list = results(app, q);
+    final places = placesMatching(q);
+    final oneCity = places.map((p) => p.city).toSet().length == 1 ? places.first.city : '';
+    final placeSection = places.isEmpty
+        ? const <Widget>[]
+        : [
+            const SizedBox(height: 24),
+            SectionHead(
+              'Tempat wisata',
+              sub: 'Info tempat dan tiket masuk',
+              action: places.length > 4 ? 'Lihat semua' : null,
+              onAction: () => push(context, PlacesPage(city: oneCity)),
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: kMargin),
+              child: BoxList(inset: 78, children: [for (final p in places.take(4)) PlaceRow(p, onTap: () => openPlace(context, p))]),
+            ),
+          ];
     final chips = <Widget>[
       if (filter.duration != null) NgChip(filter.duration!, selected: true, close: true, onTap: () => setState(() => filter.duration = null)),
       if (filter.budgetOn)
@@ -352,7 +431,6 @@ class _SearchPageState extends State<SearchPage> {
           onTap: () => setState(() => filter.budget = const RangeValues(0, _maxBudget)),
         ),
       if (filter.rating != null) NgChip('Rating ${filter.rating}', selected: true, close: true, onTap: () => setState(() => filter.rating = null)),
-      if (filter.price != 'Semua') NgChip(filter.price, selected: true, close: true, onTap: () => setState(() => filter.price = 'Semua')),
     ];
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
@@ -369,7 +447,7 @@ class _SearchPageState extends State<SearchPage> {
               icon: 'travel_explore',
               title: 'Itinerary tidak ditemukan',
               text: filter.count > 0
-                  ? 'Belum ada itinerary $q yang cocok dengan filter ini. Coba hapus filter durasi atau harga.'
+                  ? 'Belum ada itinerary $q yang cocok dengan filter ini. Coba hapus filter durasi, budget, atau rating.'
                   : 'Belum ada itinerary untuk "$q". Coba nama kota lain.',
               action: filter.count > 0
                   ? NgButton('Reset filter', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => setState(() => filter = SearchFilter()))
@@ -403,12 +481,13 @@ class _SearchPageState extends State<SearchPage> {
               children: [
                 for (var i = 0; i < list.length; i++) ...[
                   if (i > 0) const NgDivider(),
-                  WisataCard(list[i], variant: CardVariant.row, onTap: () => openItinerary(context, list[i]), onGuest: () => requireLogin(context)),
+                  WisataCard(list[i], onTap: () => openItinerary(context, list[i]), onGuest: () => requireLogin(context)),
                 ],
               ],
             ),
           ),
         ],
+        ...placeSection,
       ],
     );
   }
@@ -501,16 +580,6 @@ class _SearchPageState extends State<SearchPage> {
                   ],
                 ),
               ),
-              group(
-                'Harga itinerary',
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final p in const ['Semua', 'Gratis', 'Berbayar'])
-                      NgChip(p, selected: draft.price == p, onTap: () => set(() => draft.price = p)),
-                  ],
-                ),
-              ),
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Row(
@@ -522,8 +591,7 @@ class _SearchPageState extends State<SearchPage> {
                         draft
                           ..duration = null
                           ..budget = const RangeValues(0, _maxBudget)
-                          ..rating = null
-                          ..price = 'Semua';
+                          ..rating = null;
                       }),
                     ),
                     const SizedBox(width: 12),
@@ -629,4 +697,154 @@ class _SquareThumb extends RangeSliderThumbShape {
         ..strokeWidth = 2,
     );
   }
+}
+
+/// Hasil pencarian akun: creator dan pengguna, dengan tombol Ikuti. Dicari setelah berhenti mengetik sebentar.
+class PeopleResults extends StatefulWidget {
+  const PeopleResults({super.key, required this.query});
+  final String query;
+
+  @override
+  State<PeopleResults> createState() => _PeopleResultsState();
+}
+
+class _PeopleResultsState extends State<PeopleResults> {
+  Timer? _wait;
+  Future<List<Person>>? _future;
+  String _asked = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(PeopleResults old) {
+    super.didUpdateWidget(old);
+    if (old.query != widget.query) _schedule();
+  }
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
+
+  void _schedule() {
+    _wait?.cancel();
+    _wait = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted || widget.query == _asked) return;
+      setState(() {
+        _asked = widget.query;
+        _future = _search(AppScope.read(context), widget.query);
+      });
+    });
+  }
+
+  /// Akun dari server ditambah creator itinerary yang ada di feed (termasuk contoh bawaan).
+  static Future<List<Person>> _search(AppState app, String q) async {
+    final t = q.toLowerCase().replaceFirst('@', '');
+    if (t.length < 2) return const [];
+    List<Person> found;
+    try {
+      found = await app.searchPeople(q);
+    } catch (e) {
+      debugPrint('Cari akun gagal: $e');
+      found = const [];
+    }
+    final out = <String, Person>{for (final p in found) p.id: p};
+    for (final it in app.itineraries) {
+      final c = it.creator;
+      if (c.id == app.me.id || out.containsKey(c.id)) continue;
+      if (c.handle.toLowerCase().contains(t) || c.name.toLowerCase().contains(t)) out[c.id] = Person(c.name, c.handle, c.tint, c.id);
+    }
+    return out.values.toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    if (widget.query.replaceFirst('@', '').length < 2) {
+      return Padding(
+        padding: const EdgeInsets.all(kMargin),
+        child: Text('Ketik minimal 2 huruf dari nama atau username.', style: AppText.body.muted),
+      );
+    }
+    return FutureBuilder<List<Person>>(
+      future: _future,
+      builder: (_, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+        }
+        final list = snap.data ?? const [];
+        if (list.isEmpty) {
+          return EmptyState(icon: 'person', title: 'Akun tidak ditemukan', text: 'Coba username lain, misalnya @jalanjalanmedan.');
+        }
+        return ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            for (final p in list)
+              () {
+                // Pakai objek creator yang sudah dimuat supaya angka pengikutnya ikut berubah.
+                final c =
+                    app.itineraries.where((x) => x.creator.id == p.id).firstOrNull?.creator ??
+                    Creator(id: p.id, name: p.name, handle: p.handle, tint: p.tint, bio: '', followers: -1, following: -1);
+                final on = app.isFollowing(c);
+                final itins = app.byCreator(c).where((x) => !x.isDraft).length;
+                return _PersonResult(
+                  p,
+                  sub: itins == 0 ? p.handle : '${p.handle}, $itins itinerary',
+                  following: on,
+                  onFollow: () {
+                    if (requireLogin(context)) app.toggleFollow(c);
+                  },
+                  onTap: () => push(context, CreatorProfilePage(c: c)),
+                );
+              }(),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PersonResult extends StatelessWidget {
+  const _PersonResult(this.p, {required this.sub, required this.following, required this.onFollow, required this.onTap});
+  final Person p;
+  final String sub;
+  final bool following;
+  final VoidCallback onFollow;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tap(
+    onTap: onTap,
+    label: '${p.name}, $sub',
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 8),
+      child: Row(
+        children: [
+          Avatar(p.name, size: 48, tint: p.tint),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(p.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(sub, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          NgButton(
+            following ? 'Mengikuti' : 'Ikuti',
+            kind: following ? BtnKind.ghost : BtnKind.primary,
+            size: BtnSize.md,
+            onPressed: onFollow,
+          ),
+        ],
+      ),
+    ),
+  );
 }
