@@ -169,7 +169,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
       appBar: const HeroScrim(),
       extendBodyBehindAppBar: true,
       body: ListView(
-        padding: EdgeInsets.zero,
+        padding: withNavInset(context, EdgeInsets.zero),
         children: [
           HeroPhoto(
             t.cover,

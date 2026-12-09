@@ -23,7 +23,7 @@ class _PeoplePageState extends State<PeoplePage> {
         sub: widget.followers ? '${app.me.followers} pengikut' : '${app.me.following} mengikuti',
       ),
       body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: withNavInset(context, const EdgeInsets.symmetric(vertical: 8)),
         children: [
           for (var i = 0; i < list.length; i++) ...[
             if (i > 0) const NgDivider(inset: kMargin + 52),

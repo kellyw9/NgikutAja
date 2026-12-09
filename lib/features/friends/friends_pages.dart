@@ -131,7 +131,7 @@ class _FriendsPageState extends State<FriendsPage> {
         actions: [IconBtn('person_add', label: 'Tambah teman', onTap: () => push(context, const AddFriendPage()))],
       ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: withNavInset(context, const EdgeInsets.only(bottom: 24)),
         children: [
           TabStrip(
             items: ['Teman', reqLabel],
@@ -254,7 +254,7 @@ class _AddFriendPageState extends State<AddFriendPage> {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(title: 'Tambah teman'),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: withNavInset(context, const EdgeInsets.only(bottom: 24)),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(kMargin, 4, kMargin, 0),
@@ -367,7 +367,7 @@ class _ContactFriendsPageState extends State<ContactFriendsPage> {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(title: 'Cari dari kontak'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(0, 8, 0, 24)),
         children: [
           if (f == null)
             Padding(
@@ -446,7 +446,7 @@ class _ChatListPageState extends State<ChatListPage> {
                 ? (app.requestsIn.isEmpty
                       ? const EmptyState(icon: 'person_add', title: 'Tidak ada permintaan', text: 'Permintaan pertemanan yang masuk muncul di sini.')
                       : ListView(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          padding: withNavInset(context, const EdgeInsets.symmetric(vertical: 8)),
                           children: [for (final r in app.requestsIn) _RequestRow(r)],
                         ))
                 : list.isEmpty
@@ -457,7 +457,7 @@ class _ChatListPageState extends State<ChatListPage> {
                     action: NgButton('Tambah teman', kind: BtnKind.secondary, icon: 'person_add', onPressed: () => push(context, const AddFriendPage())),
                   )
                 : ListView(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    padding: withNavInset(context, const EdgeInsets.symmetric(vertical: 8)),
                     children: [
                       for (final p in list)
                         _InboxRow(

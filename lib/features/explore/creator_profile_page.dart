@@ -22,7 +22,7 @@ class CreatorProfilePage extends StatelessWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: withNavInset(context, const EdgeInsets.only(bottom: 24)),
         children: [
           ProfileHead(
             p: c,

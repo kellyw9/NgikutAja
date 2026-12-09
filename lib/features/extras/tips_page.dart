@@ -15,7 +15,7 @@ class TipsPage extends StatelessWidget {
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(title: 'Local tips', sub: trip.city == 'Samosir' ? 'Samosir dan Danau Toba' : trip.city),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16)),
         children: [
           if (tips.isEmpty)
             EmptyState(icon: 'lightbulb', title: 'Belum ada tips untuk ${trip.city}', text: 'Tips dari creator dan komunitas akan muncul di sini.')
@@ -63,7 +63,7 @@ class TipDetailPage extends StatelessWidget {
     backgroundColor: AppColors.ground,
     appBar: const NgAppBar(),
     body: ListView(
-      padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
+      padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16)),
       children: [
         Gap(
           14,

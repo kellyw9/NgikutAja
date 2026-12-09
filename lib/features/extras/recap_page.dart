@@ -53,7 +53,7 @@ class _RecapPageState extends State<RecapPage> {
         actions: [IconBtn('share', label: 'Bagikan recap', onTap: () => shareText(_summary(t)))],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
         children: [
           Gap(
             16,

@@ -118,7 +118,7 @@ class SettingsPage extends StatelessWidget {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(title: 'Pengaturan'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
         children: [
           Gap(
             16,
@@ -178,7 +178,7 @@ class AboutPage extends StatelessWidget {
       builder: (context, snap) {
         final credits = snap.hasData ? (jsonDecode(snap.data!) as Map<String, dynamic>) : const <String, dynamic>{};
         return ListView(
-          padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+          padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
           children: [
             Gap(
               16,

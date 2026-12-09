@@ -266,7 +266,7 @@ class _EditStopPageState extends State<EditStopPage> {
         actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: _timeError == null ? _save : null)],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
         children: [
           Gap(
             16,
@@ -574,7 +574,7 @@ class _EditTripInfoPageState extends State<EditTripInfoPage> {
         actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: _save)],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
         children: [
           Gap(
             16,
