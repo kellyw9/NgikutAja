@@ -19,8 +19,11 @@ void saveDraftAndClose(BuildContext context, Itinerary d) {
 
 /// Langkah 1: Buat Itinerary (+ state validasi error).
 class CreateItineraryPage extends StatefulWidget {
-  const CreateItineraryPage({super.key, this.draft});
+  const CreateItineraryPage({super.key, this.draft, this.editOf});
   final Itinerary? draft;
+
+  /// Mode ubah: itinerary terbit yang diubah. [draft] berisi salinannya (Itinerary.copyForEdit).
+  final Itinerary? editOf;
 
   @override
   State<CreateItineraryPage> createState() => _CreateItineraryPageState();
@@ -83,7 +86,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     setState(() => tried = true);
     if (!titleOk) return;
     _apply();
-    push(context, DayEditorPage(d: d));
+    push(context, DayEditorPage(d: d, editOf: widget.editOf));
   }
 
   Future<void> _addTag() async {
@@ -124,7 +127,29 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     if (r != null && r.isNotEmpty && !d.tags.contains(r)) setState(() => d.tags = [...d.tags, r]);
   }
 
+  /// Mode ubah: keluar tanpa simpan. Perubahan dihitung dari isi salinan dibanding aslinya.
+  /// Tidak ada "Simpan draft": salinan ini bukan draft dan tidak boleh masuk Trip Saya.
+  Future<bool> _confirmDiscardEdit(Itinerary original) async {
+    _apply();
+    final app = AppScope.read(context);
+    if (contentKey(d) != contentKey(original)) {
+      final r = await showNgDialog(
+        context,
+        title: 'Buang perubahan?',
+        body: 'Perubahan pada itinerary ini belum disimpan.',
+        actions: const [
+          DialogAction('Lanjut mengedit', kind: BtnKind.primary, value: false),
+          DialogAction('Buang perubahan', kind: BtnKind.dangerText, value: true),
+        ],
+      );
+      if (r != true) return false;
+    }
+    if (identical(app.editing, d)) app.editing = null;
+    return true;
+  }
+
   Future<bool> _confirmClose() async {
+    if (widget.editOf case final original?) return _confirmDiscardEdit(original);
     // Sampul, video, atau musik yang sudah dipilih juga dihitung, supaya tidak hilang diam-diam.
     // Jadwal dari day editor (stop di hari mana pun, atau lebih dari 1 hari) juga dihitung.
     final dirty = touched || title.text.trim() != d.title || desc.text.trim() != d.desc || d.cover != null || d.hasVideo || d.music != null
@@ -173,7 +198,11 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
       },
       child: Scaffold(
         backgroundColor: AppColors.ground,
-        appBar: NgAppBar(title: 'Buat itinerary', onBack: () => Navigator.maybePop(context), trailingTitle: draftPill),
+        appBar: NgAppBar(
+          title: widget.editOf != null ? 'Ubah itinerary' : 'Buat itinerary',
+          onBack: () => Navigator.maybePop(context),
+          trailingTitle: widget.editOf != null ? null : draftPill,
+        ),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
           children: [
@@ -274,6 +303,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
               children: [
                 // Panah menandai langkah berikutnya dalam alur bertahap (form, hari & stop, publish).
                 NgButton('Lanjut ke hari & stop', trailingIcon: 'arrow_forward', expand: true, onPressed: _next),
+                if (widget.editOf == null)
                 NgButton(
                   'Simpan draft',
                   kind: BtnKind.secondary,

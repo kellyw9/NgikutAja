@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../core/format.dart';
 
 enum Category {
@@ -173,6 +175,7 @@ class Itinerary {
     this.estimateSeed,
     this.placesSeed,
     DateTime? publishedAt,
+    this.updatedAt,
     this.isDraft = false,
   }) : dayTitles = dayTitles ?? [],
        plan = plan ?? [],
@@ -211,6 +214,9 @@ class Itinerary {
   int? estimateSeed;
   int? placesSeed;
   DateTime publishedAt;
+
+  /// Terakhir diubah pembuatnya (Fitur ubah itinerary). Null kalau belum pernah diubah.
+  DateTime? updatedAt;
   bool isDraft;
 
   bool get hasVideo => video != null && video!.isNotEmpty;
@@ -229,7 +235,71 @@ class Itinerary {
   int get places => hasFullPlan ? stopCount : (placesSeed ?? stopCount);
 
   String dayTitle(int d) => d < dayTitles.length && dayTitles[d].isNotEmpty ? dayTitles[d] : 'Hari ${d + 1}';
+
+  /// Salinan untuk mode ubah (CreateItineraryPage.editOf): isi disalin dalam, objek ini (di feed)
+  /// tidak tersentuh sampai simpan ke server berhasil ([applyEditFrom]).
+  Itinerary copyForEdit() => Itinerary(
+    id: id,
+    title: title,
+    city: city,
+    region: region,
+    days: days,
+    cover: cover,
+    creator: creator,
+    video: video,
+    music: music,
+    adopted: adopted,
+    likes: likes,
+    rating: rating,
+    reviews: reviews,
+    tags: [...tags],
+    desc: desc,
+    dayTitles: [...dayTitles],
+    plan: copyPlan(plan),
+    lodging: lodging,
+    estimateSeed: estimateSeed,
+    placesSeed: placesSeed,
+    publishedAt: publishedAt,
+    updatedAt: updatedAt,
+  );
+
+  /// Terapkan isi hasil mode ubah [c]. Pembuat, publishedAt, dan angka gabungan tidak disentuh.
+  void applyEditFrom(Itinerary c) {
+    title = c.title;
+    city = c.city;
+    region = c.region;
+    days = c.days;
+    cover = c.cover;
+    video = c.video;
+    music = c.music;
+    tags = [...c.tags];
+    desc = c.desc;
+    dayTitles = [...c.dayTitles];
+    lodging = c.lodging;
+    plan = copyPlan(c.plan);
+  }
 }
+
+/// Sidik isi itinerary (field yang bisa diubah pembuatnya), untuk tahu apakah mode ubah mengubah sesuatu.
+String contentKey(Itinerary it) => jsonEncode([
+  it.title,
+  it.city,
+  it.region,
+  it.days,
+  it.cover,
+  it.video,
+  it.music?.toMap(),
+  it.tags,
+  it.desc,
+  it.dayTitles,
+  it.lodging,
+  [
+    for (final d in it.plan)
+      [
+        for (final s in d) [s.start, s.end, s.name, s.cat.name, s.cost, s.photo, s.note, s.desc, s.address, s.lat, s.lng, s.placeId],
+      ],
+  ],
+]);
 
 enum TripStatus {
   draft('Draft'),

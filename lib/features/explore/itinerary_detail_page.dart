@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../create/create_itinerary_page.dart';
 import '../friends/share_sheet.dart';
 import '../places/place_page.dart';
 import '../trips/schedule_logic.dart';
@@ -56,6 +57,13 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
     });
   }
 
+  /// Ubah itinerary sendiri: editor bekerja pada salinan; aslinya baru berubah setelah tersimpan di server.
+  void _edit(Itinerary it) {
+    final copy = it.copyForEdit();
+    AppScope.read(context).editing = copy;
+    push(context, CreateItineraryPage(draft: copy, editOf: it), fullscreen: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -80,7 +88,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                 if (!app.liked.contains(it.id)) app.toggleLike(it);
                 return true;
               },
-              child: HeroPhoto(it.cover, semantic: 'Foto sampul ${it.title}. Ketuk dua kali untuk menyukai.'),
+              child: HeroPhoto(it.cover, right: [if (app.canEditItinerary(it)) IconBtn('edit', label: 'Ubah itinerary', bg: AppColors.surface, size: 40, onTap: () => _edit(it))], semantic: 'Foto sampul ${it.title}. Ketuk dua kali untuk menyukai.'),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 4, 0),
@@ -112,6 +120,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Meta('location_on', it.region),
+                      if (it.updatedAt != null) Meta('edit', 'Diperbarui ${dateLong(it.updatedAt!)}'),
                       if (it.rating != null)
                         Tap(
                           onTap: () => push(context, ReviewsPage(it: it)),

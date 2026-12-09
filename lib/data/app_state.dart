@@ -248,6 +248,18 @@ class AppState extends ChangeNotifier {
   /// Diisi DataService: bio dan angka pengikut/mengikuti satu akun.
   Future<({String bio, int followers, int following})> Function(String uid)? onLoadProfile;
 
+  /// Diisi DataService: unggah foto/video baru lalu simpan isi itinerary yang diubah pembuatnya.
+  /// Melempar kalau gagal.
+  Future<void> Function(Itinerary copy)? onUpdateItinerary;
+
+  /// Salinan itinerary yang sedang diubah (mode ubah). Bukan draft dan bukan objek di feed; ikut diproses
+  /// unggahan foto/video supaya alamatnya terisi sebelum disimpan. Dikosongkan saat alur ubah selesai.
+  Itinerary? editing;
+
+  /// Waktu isi itinerary terakhir diubah di HP ini (per id). Hasil [refreshItinerary] yang mulai sebelum
+  /// waktu ini dibuang, supaya hasil edit tidak tertimpa versi lama.
+  final Map<String, DateTime> _editedAt = {};
+
   /// Tambahkan itinerary dari server yang belum ada di memori.
   void addPublished(String uid, List<Itinerary> list) {
     if (uid != (_uid ?? '')) return;
@@ -498,6 +510,7 @@ class AppState extends ChangeNotifier {
     if (it.id.startsWith('draft-') || (fetch == null && r == null)) return true;
     // Itinerary contoh tidak ada di koleksi 'itineraries', jadi jangan dianggap sudah dihapus.
     if (fetch != null && !isRemote(it)) return true;
+    final started = DateTime.now();
     try {
       final fresh = await (fetch != null ? fetch(it.id) : r!.fetchOne(it.id, _creatorFor)).timeout(const Duration(seconds: 8));
       if (fresh == null) {
@@ -505,13 +518,23 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         return false;
       }
+      // Itinerary ini baru diubah di HP ini setelah pembaruan dimulai: hasilnya versi lama, buang.
+      final edited = _editedAt[it.id];
+      if (edited != null && !edited.isBefore(started)) return true;
       // Rating dan jumlah ulasan tidak ditimpa: angkanya dihitung SocialService dari ratingSum/ratingCount.
       it
         ..title = fresh.title
         ..desc = fresh.desc
         ..days = fresh.days
         ..plan = fresh.plan
-        ..dayTitles = fresh.dayTitles;
+        ..dayTitles = fresh.dayTitles
+        ..city = fresh.city
+        ..region = fresh.region
+        ..tags = fresh.tags
+        ..lodging = fresh.lodging
+        ..updatedAt = fresh.updatedAt;
+      // Sampul milik sendiri yang masih diunggah (`mem:`) jangan ditimpa versi server.
+      if (!(it.cover?.startsWith('mem:') ?? false)) it.cover = fresh.cover;
       // Video milik sendiri yang masih diunggah (`vid:`) jangan ditimpa versi server yang belum punya video.
       if (!(it.video?.startsWith('vid:') ?? false)) it.video = fresh.video;
       it.music = fresh.music;
@@ -1412,6 +1435,24 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Itinerary milik sendiri yang ada di server bisa diubah (bukan draft, bukan data contoh).
+  bool canEditItinerary(Itinerary it) => onUpdateItinerary != null && !it.isDraft && it.creator.id == me.id && isRemote(it);
+
+  /// Simpan hasil mode ubah ke server, lalu terapkan ke [original] di feed. Gagal (termasuk offline) =
+  /// melempar, [original] tidak berubah dan salinan tetap utuh di editor.
+  Future<void> saveItineraryEdit(Itinerary original, Itinerary copy) async {
+    final save = onUpdateItinerary;
+    if (save == null) throw StateError('Belum terhubung ke server');
+    if (!online) throw const OfflineException();
+    await save(copy);
+    original
+      ..applyEditFrom(copy)
+      ..updatedAt = DateTime.now();
+    _editedAt[original.id] = DateTime.now();
+    if (identical(editing, copy)) editing = null;
+    notifyListeners();
+  }
+
   void publish(Itinerary d) {
     drafts.remove(d);
     d
@@ -1668,7 +1709,7 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    for (final it in only != null ? [only] : [...drafts, ...mine]) {
+    for (final it in only != null ? [only] : [...drafts, ...mine, ?editing]) {
       add(it.cover);
       final v = it.video;
       if (v != null && v.startsWith('vid:')) out.add(v);
@@ -1710,14 +1751,15 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    for (final it in [...drafts, ...itineraries]) {
+    for (final it in [...drafts, ...itineraries, ?editing]) {
       it.cover = swap(it.cover);
       if (it.video == old) {
         it.video = url;
         changed = true;
         // Tanpa foto sampul: bingkai pertama video dari Cloudinary jadi sampulnya.
         if (it.cover == null || it.cover!.isEmpty) it.cover = videoThumbUrl(url);
-        if (!it.isDraft) onVideoUploaded?.call(it);
+        // Salinan mode ubah belum disimpan: alamat videonya baru dikirim saat "Simpan perubahan".
+        if (!it.isDraft && !identical(it, editing)) onVideoUploaded?.call(it);
       }
       plan(it.plan);
     }

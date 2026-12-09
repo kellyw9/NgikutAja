@@ -8,8 +8,11 @@ import 'publish_page.dart';
 
 /// Langkah 2: Editor Hari & Stop (+ state error: jam bentrok, hari tanpa stop).
 class DayEditorPage extends StatefulWidget {
-  const DayEditorPage({super.key, required this.d});
+  const DayEditorPage({super.key, required this.d, this.editOf});
   final Itinerary d;
+
+  /// Mode ubah (lihat CreateItineraryPage.editOf): [d] adalah salinan itinerary ini.
+  final Itinerary? editOf;
 
   @override
   State<DayEditorPage> createState() => _DayEditorPageState();
@@ -235,7 +238,11 @@ class _DayEditorPageState extends State<DayEditorPage> {
       },
       child: Scaffold(
         backgroundColor: AppColors.ground,
-        appBar: NgAppBar(title: d.title, sub: 'Editor hari & stop', trailingTitle: draftPill),
+        appBar: NgAppBar(
+          title: d.title,
+          sub: widget.editOf != null ? 'Ubah itinerary' : 'Editor hari & stop',
+          trailingTitle: widget.editOf != null ? null : draftPill,
+        ),
         body: ListView(
           padding: const EdgeInsets.only(top: 4, bottom: 24),
           children: [
@@ -395,7 +402,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
                   const SizedBox(height: 8),
                 ],
                 NgButton(
-                  'Lanjut ke publish',
+                  widget.editOf != null ? 'Lanjut' : 'Lanjut ke publish',
                   trailingIcon: 'arrow_forward',
                   expand: true,
                   onPressed: anyError
@@ -403,7 +410,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
                       : () {
                           _saveTitle();
                           _touch();
-                          push(context, PublishPage(d: d));
+                          push(context, PublishPage(d: d, editOf: widget.editOf));
                         },
                 ),
               ],

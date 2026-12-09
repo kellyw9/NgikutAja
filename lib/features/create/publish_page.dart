@@ -7,8 +7,11 @@ import 'create_itinerary_page.dart';
 
 /// Langkah 5: Publish Itinerary.
 class PublishPage extends StatefulWidget {
-  const PublishPage({super.key, required this.d});
+  const PublishPage({super.key, required this.d, this.editOf});
   final Itinerary d;
+
+  /// Mode ubah (lihat CreateItineraryPage.editOf): tombol akhir "Simpan perubahan", bukan Publish.
+  final Itinerary? editOf;
 
   @override
   State<PublishPage> createState() => _PublishPageState();
@@ -16,6 +19,32 @@ class PublishPage extends StatefulWidget {
 
 class _PublishPageState extends State<PublishPage> {
   late final d = widget.d;
+  bool saving = false;
+
+  /// Mode ubah: simpan ke server dulu, lalu kembali ke detail itinerary. Gagal atau offline: tetap di sini,
+  /// perubahan masih ada di salinan dan bisa dicoba lagi.
+  Future<void> _saveEdit(Itinerary original) async {
+    if (!mounted) return;
+    setState(() => saving = true);
+    try {
+      await AppScope.read(context).saveItineraryEdit(original, d);
+    } catch (e) {
+      debugPrint('Gagal menyimpan perubahan itinerary: $e');
+      if (!mounted) return;
+      setState(() => saving = false);
+      showNgSnack(
+        context,
+        e is OfflineException ? 'Tidak ada koneksi. Perubahan belum disimpan dan masih ada di layar.' : 'Gagal menyimpan. Perubahanmu masih ada di layar.',
+        kind: SnackKind.error,
+        action: 'Coba lagi',
+        onAction: () => _saveEdit(original),
+      );
+      return;
+    }
+    if (!mounted) return;
+    showNgSnack(context, 'Perubahan itinerary tersimpan.', kind: SnackKind.success);
+    Navigator.of(context).popUntil((r) => r.settings.name == 'itinerary' || r.isFirst);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +59,7 @@ class _PublishPageState extends State<PublishPage> {
 
     return Scaffold(
       backgroundColor: AppColors.ground,
-      appBar: const NgAppBar(title: 'Publish itinerary'),
+      appBar: NgAppBar(title: widget.editOf != null ? 'Simpan perubahan' : 'Publish itinerary'),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
         children: [
@@ -67,7 +96,13 @@ class _PublishPageState extends State<PublishPage> {
                   ],
                 ),
               ),
-              const NgBanner(kind: BannerKind.info, icon: 'info', text: 'Itinerary yang dipublish bisa dilihat dan diadopsi siapa saja secara gratis.'),
+              NgBanner(
+                kind: BannerKind.info,
+                icon: 'info',
+                text: widget.editOf != null
+                    ? 'Perubahan langsung terlihat oleh semua orang. Trip yang sudah diadopsi orang lain tidak ikut berubah.'
+                    : 'Itinerary yang dipublish bisa dilihat dan diadopsi siapa saja secara gratis.',
+              ),
               Text('Kesiapan itinerary', style: AppText.h2),
               BoxList(
                 inset: 14,
@@ -105,6 +140,14 @@ class _PublishPageState extends State<PublishPage> {
           child: Gap(
             12,
             children: [
+              if (widget.editOf case final original?)
+                NgButton(
+                  saving ? 'Menyimpan...' : 'Simpan perubahan',
+                  expand: true,
+                  loading: saving,
+                  onPressed: ready && !saving && contentKey(d) != contentKey(original) ? () => _saveEdit(original) : null,
+                )
+              else ...[
               NgButton(
                 'Publish sekarang',
                 trailingIcon: 'arrow_forward',
@@ -117,6 +160,7 @@ class _PublishPageState extends State<PublishPage> {
                     : null,
               ),
               NgButton('Simpan sebagai draft', kind: BtnKind.secondary, expand: true, onPressed: () => saveDraftAndClose(context, d)),
+              ],
             ],
           ),
         ),

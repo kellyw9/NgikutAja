@@ -87,6 +87,7 @@ class DataService {
     app.onFetchItinerary = (id) => fetchItinerary(app, id);
     app.onLoadPeople = (id, {required followers}) => peopleOf(id, followers: followers);
     app.onLoadProfile = profileOf;
+    app.onUpdateItinerary = (it) => _saveEdit(app, it);
     // Backend Midtrans sudah diatur: pembayaran lewat Midtrans, bukan simulasi.
     if (paymentApi.isNotEmpty) {
       app.onStartGateway = startGateway;
@@ -229,6 +230,49 @@ class DataService {
     return batch.commit();
   }
 
+  /// Simpan hasil "Ubah itinerary": update() hanya field isi, nama pembuat dari akun sekarang, dan updatedAt.
+  /// creatorId, publishedAt, dan angka gabungan tidak dikirim, supaya countersValid di rules tetap lolos
+  /// dan posisi di feed tidak berubah. Video yang belum terunggah (`vid:`) tidak dikirim: video lama tetap,
+  /// alamat yang baru menyusul lewat onVideoUploaded setelah unggahan selesai.
+  Future<void> updateItinerary(Itinerary it, Creator me) {
+    final photos = PhotoBudget();
+    final coverData = encodePhoto(it.cover, photos);
+    return _db.collection('itineraries').doc(it.id).update({
+      'creatorName': me.name,
+      'creatorHandle': me.handle,
+      'title': it.title,
+      'city': it.city,
+      'region': it.region,
+      'days': it.days,
+      'cover': it.cover,
+      'coverData': coverData,
+      if (!(it.video?.startsWith('vid:') ?? false)) 'video': _remoteVideo(it.video),
+      'music': it.music?.toMap(),
+      'tags': it.tags,
+      'desc': it.desc,
+      'dayTitles': it.dayTitles,
+      'lodging': it.lodging,
+      'plan': [
+        for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
+      ],
+      'updatedAt': fs.FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Ubah itinerary: foto dan video baru diunggah dulu (sama seperti publish), lalu disimpan.
+  /// Melempar kalau gagal, supaya layar tetap di editor dan perubahan tidak hilang.
+  Future<void> _saveEdit(AppState app, Itinerary copy) async {
+    final prepare = app.onPreparePhotos;
+    if (prepare != null) {
+      final localVideo = copy.video?.startsWith('vid:') ?? false;
+      if (localVideo) _notify('Mengunggah video. Biarkan aplikasi tetap terbuka.');
+      await prepare(copy)
+          .timeout(Duration(minutes: localVideo ? 5 : 1), onTimeout: () {})
+          .catchError((Object e) => debugPrint('Foto belum terunggah: $e'));
+    }
+    await updateItinerary(copy, app.me).timeout(const Duration(seconds: 15));
+  }
+
   /// Publish memberi kabar di layar, supaya kegagalan tidak diam-diam.
   Future<void> _publishAndReport(AppState app, Itinerary it) async {
     // Foto diunggah dulu (Cloudinary), supaya dokumen publik menyimpan alamat foto, bukan isinya.
@@ -351,6 +395,7 @@ class DataService {
       dayTitles: List<String>.from(m['dayTitles'] as List? ?? const []),
       lodging: _int(m['lodging']),
       publishedAt: _date(m['publishedAt']),
+      updatedAt: _date(m['updatedAt']),
       plan: [
         for (var d = 0; d < days; d++) [for (final s in stops.where((s) => _int(s['day']) == d)) stopFromMap(s)],
       ],
