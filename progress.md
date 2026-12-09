@@ -186,6 +186,16 @@ Diuji di emulator: geser postingan layar penuh dan saran, foto lanskap tampil ut
 
 Build untuk mencoba unggah video, push, dan pembayaran harus memakai `--dart-define=PAYMENT_API=https://ngikutaja-payment.vercel.app`; tanpa itu pengunggah mati tanpa pesan.
 
+### Maskot Tunas dan chatbot (9 Desember)
+
+- **Maskot Tunas** (`widgets/mascot.dart`): tunas teal berdaun kuning, digambar dengan kode (bukan gambar) jadi tetap tajam di semua ukuran. Punya 10 ekspresi (diam, senang, bicara, berpikir, melambai, mengedip, kaget, sedih, cinta, bersorak), berkedip dan melirik sendiri, dan melompat kegirangan saat diketuk. Gerak berjalan 5 detik setiap Tunas muncul, diketuk, atau berganti ekspresi, lalu diam (aturan aksesibilitas WCAG 2.2.2: gerak otomatis lebih dari 5 detik harus bisa dihentikan; sekaligus beranda tidak menggambar ulang terus). Gerakannya berhenti total kalau pengaturan "kurangi gerakan" di HP aktif. Animasi di tab yang sedang tidak tampil dihentikan (`TickerMode` di `home_shell.dart`) supaya tidak menghabiskan baterai.
+- **Layar pembuka**: Tunas muncul dan melambai dulu, lalu logo NgikutAja tumbuh di bawahnya.
+- **Ikon aplikasi** Android, iOS, dan web diganti wajah Tunas. Sketsa dan berkas sumbernya ada di `C:\TubesPemob\assets\maskot\sketsa` (di luar git).
+- **Chatbot Tunas** (`features/tunas/`): tombol Tunas di kepala Explore membuka "Tanya Tunas". Tunas memakai Gemini lewat Firebase AI Logic dan membaca data aplikasi lewat pemanggilan fungsi: cari itinerary (kota, kata kunci, jumlah hari, budget), jadwal lengkap satu itinerary, tempat wisata (jam buka, harga tiket), dan trip milik pengguna. Itinerary dan tempat yang disebut tampil sebagai kartu yang bisa diketuk. Ekspresi Tunas mengikuti percakapan: berpikir saat menunggu, bicara saat jawaban muncul, sedih saat gagal. Ada saran pertanyaan, "Coba lagi", dan "Mulai obrolan baru". Model bisa diganti saat build lewat `GEMINI_MODEL`.
+- **Syarat Tunas bisa menjawab** (dikerjakan pemilik project Firebase): (1) Firebase Console, AI Logic, Get started, pilih Gemini Developer API. (2) Sejak November 2026 Firebase mewajibkan App Check untuk AI Logic. Daftarkan token debug: Security, App Check, tab Apps, menu titik tiga di aplikasi Android, Manage debug tokens, Add debug token, lalu isi dengan nilai `APP_CHECK_DEBUG_TOKEN` dari `dart_defines.json`. Selama APK dibagikan langsung (bukan lewat Play Store), token ini juga dipakai build rilis; kalau bocor, cabut di halaman yang sama lalu buat token baru. App Check baru dinyalakan saat Tunas pertama kali ditanya, jadi feed dan bagian lain tidak ikut menunggu kalau token bermasalah. Di web Tunas belum bisa dipakai (App Check web butuh kunci reCAPTCHA).
+
+Diuji di emulator: maskot di layar pembuka, ikon launcher, tombol Tunas di Explore, halaman Tanya Tunas, pesan App Check saat token belum terdaftar, serta "Coba lagi" (mengganti gelembung kendala, pertanyaan tidak diulang) dan "Mulai obrolan baru". Jawaban Gemini belum bisa diuji karena AI Logic dan token debug belum diaktifkan. Tes otomatis: 379.
+
 ### Uji di HP Samsung dengan akun (8 Desember)
 
 Build debug di Samsung SM-S908E, setelah `firestore.rules` terbaru dipasang. Semua lolos, tanpa error di log:

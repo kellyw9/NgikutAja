@@ -1,4 +1,5 @@
 {
   "PAYMENT_API": "https://ngikutaja-payment.vercel.app",
-  "JAMENDO_CLIENT_ID": "isi-client-id-jamendo-di-sini"
+  "JAMENDO_CLIENT_ID": "isi-client-id-jamendo-di-sini",
+  "APP_CHECK_DEBUG_TOKEN": "isi-token-debug-app-check-di-sini"
 }

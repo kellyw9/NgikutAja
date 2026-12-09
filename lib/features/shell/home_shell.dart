@@ -77,7 +77,14 @@ class _HomeShellState extends State<HomeShell> {
             backgroundColor: AppColors.ground,
             body: SafeArea(
               bottom: false,
-              child: TabFade(index: t, child: IndexedStack(index: t, children: _pages)),
+              // Tab tersembunyi tetap tersimpan, tapi animasinya (maskot, video) berhenti.
+              child: TabFade(
+                index: t,
+                child: IndexedStack(
+                  index: t,
+                  children: [for (var i = 0; i < _pages.length; i++) TickerMode(enabled: i == t, child: _pages[i])],
+                ),
+              ),
             ),
             bottomNavigationBar: BottomNav(active: t, onTap: _select),
           ),

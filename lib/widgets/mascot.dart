@@ -40,7 +40,8 @@ enum MascotMood {
 }
 
 /// Maskot NgikutAja: tunas teal berdaun kuning. Digambar langsung (bukan gambar diam) supaya bisa
-/// bergerak terus: bernapas, berkedip, melirik, tunasnya bergoyang, dan bereaksi saat diketuk.
+/// bergerak: bernapas, berkedip, melirik, tunasnya bergoyang, dan bereaksi saat diketuk. Gerak
+/// berjalan 5 detik setiap maskot muncul, diketuk, atau berganti ekspresi, lalu diam.
 /// Dengan "kurangi gerakan", maskot diam pada pose ekspresinya.
 class Mascot extends StatefulWidget {
   const Mascot({super.key, this.mood = MascotMood.idle, this.size = 160, this.onTap, this.semanticLabel = 'Maskot Tunas'});
@@ -75,12 +76,31 @@ class _MascotState extends State<Mascot> with SingleTickerProviderStateMixin {
   // Reaksi saat diketuk.
   double _tapAt = -10;
 
+  /// Gerak otomatis berhenti setelah 5 detik (WCAG 2.2.2, dan supaya beranda tidak menggambar ulang
+  /// terus-menerus). Maskot bangun lagi saat diketuk atau saat ekspresinya berganti.
+  static const _awakeFor = 5.0;
+  double _awakeUntil = _awakeFor;
+
+  /// Waktu yang sudah berjalan sebelum ticker terakhir dimulai (ticker mulai dari nol setiap start).
+  double _base = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final still = reduceMotion(context);
     if (still && _ticker.isActive) _ticker.stop();
-    if (!still && !_ticker.isActive) _ticker.start();
+    if (!still && !_ticker.isActive && _t < _awakeUntil) _ticker.start();
+  }
+
+  @override
+  void didUpdateWidget(Mascot old) {
+    super.didUpdateWidget(old);
+    if (old.mood != widget.mood) _wake();
+  }
+
+  void _wake() {
+    _awakeUntil = _t + _awakeFor;
+    if (!_ticker.isActive && !reduceMotion(context)) _ticker.start();
   }
 
   @override
@@ -90,7 +110,7 @@ class _MascotState extends State<Mascot> with SingleTickerProviderStateMixin {
   }
 
   void _tick(Duration elapsed) {
-    final t = elapsed.inMicroseconds / 1e6;
+    final t = _base + elapsed.inMicroseconds / 1e6;
     if (t >= _nextBlink) {
       _blinkAt = t;
       // Kadang kedip dua kali.
@@ -105,11 +125,17 @@ class _MascotState extends State<Mascot> with SingleTickerProviderStateMixin {
     final g = ((t - _glanceAt) / .22).clamp(0.0, 1.0);
     _look = Offset.lerp(_lookFrom, _lookTo, Curves.easeOut.transform(g))!;
     setState(() => _t = t);
+    // Berhenti di luar kedipan dan reaksi ketuk, supaya tidak membeku dengan mata setengah tertutup.
+    if (t >= _awakeUntil && t - _blinkAt >= .16 && t - _tapAt >= 1.1) {
+      _base = t;
+      _ticker.stop();
+    }
   }
 
   void _tap() {
     HapticFeedback.lightImpact();
     _tapAt = _t;
+    _wake();
     widget.onTap?.call();
   }
 
@@ -136,9 +162,14 @@ enum _Mouth { smile, open, o, frown }
 
 /// Semua angka yang dibutuhkan untuk menggambar satu bingkai.
 class _Pose {
+  _Pose();
+
   double bob = 0, jump = 0, squash = 0, tilt = 0;
   double sprout = 0, spin = 0, flap = 0, droop = 0;
   double armL = .7, armR = -.7;
+
+  /// Tangan kanan di depan wajah (tangan ke dagu saat berpikir).
+  bool armRFront = false;
   double eyeL = 1, eyeR = 1, eyeScale = 1;
   Offset look = Offset.zero;
   _Mouth mouth = _Mouth.open;
@@ -192,12 +223,13 @@ class _Pose {
         p.brows = .6;
         p.tilt = -.06;
         p.spin = t * 7; // tunas berputar seperti baling-baling
-        p.armR = -2.35 + _s(t, .5) * .08; // tangan ke dagu
+        p.armR = 2.62 + _s(t, .5) * .06; // tangan ke dagu, di depan badan
+        p.armRFront = true;
       case MascotMood.wave:
         p.mouth = _Mouth.open;
         p.open = .8;
         p.cheeks = .8;
-        p.armR = -2.55 + _s(t, 2.2) * .38;
+        p.armR = -2.0 + _s(t, 2.2) * .32;
         p.tilt = _s(t, 1.1) * .04;
       case MascotMood.wink:
         p.mouth = _Mouth.smile;
@@ -205,7 +237,7 @@ class _Pose {
         p.eyeR = w < .25 ? 0 : 1;
         p.cheeks = .8;
         p.tilt = .05;
-        p.armR = -1.9 + _s(t, .6) * .1;
+        p.armR = -1.75 + _s(t, .6) * .1;
       case MascotMood.surprised:
         p.mouth = _Mouth.o;
         p.open = 1;
@@ -240,8 +272,8 @@ class _Pose {
         final h = _hop(t, .7);
         p.jump = h * 16;
         p.squash = h > 0 ? -h * .6 : _s(t, 1.4).abs() * .3;
-        p.armL = 2.5 + _s(t, 1.4) * .25;
-        p.armR = -2.5 - _s(t, 1.4, .5) * .25;
+        p.armL = 2.0 + _s(t, 1.4) * .22;
+        p.armR = -2.0 - _s(t, 1.4, .5) * .22;
         p.spin = t * 9;
     }
 
@@ -264,8 +296,9 @@ class _Pose {
       p.open = 1;
       p.cheeks = 1;
       p.spin = tapAge * 14;
-      p.armL = .72 + math.sin(k * math.pi) * 1.6;
-      p.armR = -.72 - math.sin(k * math.pi) * 1.6;
+      p.armL = .72 + math.sin(k * math.pi) * 1.3;
+      p.armR = -.72 - math.sin(k * math.pi) * 1.3;
+      p.armRFront = false;
     }
     return p;
   }
@@ -284,7 +317,7 @@ class _MascotPainter extends CustomPainter {
   static const _vein = Color(0xFFD9A000);
   static const _face = Color(0xFFFFFDF7);
   static const _faceEdge = Color(0xFFF3E8D2);
-  static const _eye = Color(0xFF111111);
+  static const _eyeColor = Color(0xFF111111);
   static const _mouth = Color(0xFF2A1A1A);
   static const _tongue = Color(0xFFF07C6E);
   static const _blush = Color(0xFFF29C93);
@@ -319,7 +352,7 @@ class _MascotPainter extends CustomPainter {
 
     // Tangan (kapsul yang berputar di bahu).
     _arm(canvas, const Offset(80, 186), p.armL, bodyPaint);
-    _arm(canvas, const Offset(120, 186), p.armR, bodyPaint);
+    if (!p.armRFront) _arm(canvas, const Offset(120, 186), p.armR, bodyPaint);
 
     // Badan.
     final body = Path()
@@ -358,16 +391,20 @@ class _MascotPainter extends CustomPainter {
     }
     _mouthShape(canvas);
     canvas.restore();
+    if (p.armRFront) _arm(canvas, const Offset(120, 190), p.armR, bodyPaint, length: 30);
 
     canvas.restore();
     canvas.restore();
   }
 
-  void _arm(Canvas canvas, Offset shoulder, double angle, Paint paint) {
+  /// Tangan memanjang saat diangkat, supaya ujungnya tetap terlihat di samping kepala.
+  void _arm(Canvas canvas, Offset shoulder, double angle, Paint paint, {double? length}) {
+    final raised = ((angle.abs() - 1.2) / .8).clamp(0.0, 1.0);
+    final len = length ?? 34 + raised * 8;
     canvas.save();
     canvas.translate(shoulder.dx, shoulder.dy);
     canvas.rotate(angle);
-    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-5.5, -4, 11, 34), const Radius.circular(5.5)), paint);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-5.5, -4, 11, len), const Radius.circular(5.5)), paint);
     canvas.restore();
   }
 
@@ -474,7 +511,7 @@ class _MascotPainter extends CustomPainter {
       return;
     }
     final line = Paint()
-      ..color = _eye
+      ..color = _eyeColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3.6
       ..strokeCap = StrokeCap.round;
@@ -489,7 +526,7 @@ class _MascotPainter extends CustomPainter {
     }
     final rx = 10 * p.eyeScale, ry = 12.5 * p.eyeScale * open;
     final rect = Rect.fromCenter(center: at, width: rx * 2, height: ry * 2);
-    canvas.drawOval(rect, _radial(rect, const [Color(0xFF3A3A3A), _eye]));
+    canvas.drawOval(rect, _radial(rect, const [Color(0xFF3A3A3A), _eyeColor]));
     final shine = Paint()..color = Colors.white.withValues(alpha: .9);
     canvas.drawOval(Rect.fromCenter(center: at + Offset(-3 * p.eyeScale, -5 * open * p.eyeScale), width: 6.8 * p.eyeScale, height: 8 * open * p.eyeScale), shine);
     canvas.drawCircle(at + Offset(3 * p.eyeScale, 6 * open * p.eyeScale), 1.6 * p.eyeScale, Paint()..color = Colors.white.withValues(alpha: .7));
