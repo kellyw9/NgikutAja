@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../trips/schedule_logic.dart';
-import 'add_stop_page.dart';
+import '../trips/trip_forms.dart';
 import 'create_itinerary_page.dart';
 import 'publish_page.dart';
 
@@ -28,6 +28,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
       day = k;
       dayTitle.text = _title(k);
     });
+    _touch();
   }
 
   void _saveTitle() {
@@ -37,13 +38,20 @@ class _DayEditorPageState extends State<DayEditorPage> {
     d.dayTitles[day] = dayTitle.text.trim();
   }
 
+  /// Beri tahu AppState: draft yang sudah ada di Trip Saya ikut tersimpan otomatis (TripStore menyimpan
+  /// saat AppState berubah). Draft baru belum ada di app.drafts, jadi belum ditulis ke mana pun.
+  void _touch() {
+    if (mounted) AppScope.read(context).touch();
+  }
+
   bool _dayHasError(int k) => d.plan[k].isEmpty || conflictsIn(d.plan[k]).isNotEmpty;
 
   Future<void> _editStop([int? i]) async {
     final r = await push<StopEditResult>(
       context,
-      AddStopPage(
+      EditStopPage(
         stop: i == null ? null : d.plan[day][i].copy(),
+        dayLabel: 'Hari ${day + 1}',
         city: d.city,
         dayStops: [
           for (var k = 0; k < d.plan[day].length; k++)
@@ -63,6 +71,137 @@ class _DayEditorPageState extends State<DayEditorPage> {
         d.plan[day][i] = r.stop!;
       }
     });
+    _touch();
+  }
+
+  /// Drag and drop: jam stop ikut urutan baru, sama seperti Customize (lihat [reorderWithTimes]).
+  void _reorder(int from, int to) {
+    if (from == to) return;
+    final r = reorderWithTimes(d.plan[day], from, to);
+    if (r == null) {
+      showNgSnack(context, 'Jadwal tidak muat, akan melewati pukul 23.59.', kind: SnackKind.error);
+      return;
+    }
+    setState(() => d.plan[day] = r.day);
+    _touch();
+    final s = r.stop;
+    final more = switch (r.moved.length) {
+      0 => '',
+      1 => ' ${r.moved.first}.',
+      final n => ' $n stop lain ikut mundur.',
+    };
+    showNgSnack(context, '${s.name} sekarang ${s.start}–${s.end}.$more');
+  }
+
+  /// Pindahkan stop ke urutan terakhir hari lain, mulai 15 menit setelah stop terakhirnya ([appendToDay]).
+  Future<void> _move(int i) async {
+    final st = d.plan[day][i];
+    final target = await showNgSheet<int>(
+      context,
+      title: 'Pindahkan ${st.name}',
+      sub: 'Masuk di urutan terakhir hari tujuan. Jam bisa disesuaikan kembali.',
+      scroll: true,
+      builder: (ctx) => Column(
+        children: [
+          for (var k = 0; k < d.plan.length; k++)
+            if (k != day)
+              RadioRow(
+                title: 'Hari ${k + 1}',
+                sub: d.plan[k].isEmpty ? 'Belum ada stop' : '${d.plan[k].length} stop',
+                selected: false,
+                height: 56,
+                onTap: () => Navigator.pop(ctx, k),
+              ),
+        ],
+      ),
+    );
+    if (target == null || !mounted) return;
+    final ok = await showNgDialog(
+      context,
+      icon: 'drive_file_move',
+      title: 'Pindahkan ke Hari ${target + 1}?',
+      body: '${st.name} pindah dari Hari ${day + 1} ke urutan terakhir Hari ${target + 1}.',
+      actions: const [
+        DialogAction('Pindahkan sekarang', kind: BtnKind.primary, value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    if (ok != true || !mounted) return;
+    setState(() => appendToDay(d.plan[target], d.plan[day].removeAt(i)));
+    _touch();
+    showNgSnack(context, '${st.name} dipindah ke Hari ${target + 1}, ${st.start}–${st.end}.');
+  }
+
+  Future<void> _delete(int i) async {
+    final st = d.plan[day][i];
+    final r = await showNgDialog(
+      context,
+      icon: 'delete',
+      title: 'Hapus ${st.name}?',
+      body: 'Stop ini dihapus dari Hari ${day + 1}. Jam stop lain tidak ikut bergeser.',
+      actions: const [
+        DialogAction('Hapus stop', kind: BtnKind.danger, value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    if (r != true || !mounted) return;
+    setState(() => d.plan[day].remove(st));
+    _touch();
+  }
+
+  /// Menu hari (⋮ di ujung deretan hari).
+  void _dayMenu() {
+    final k = day;
+    showNgSheet<void>(
+      context,
+      title: 'Hari ${k + 1}',
+      builder: (ctx) => ListRow(
+        icon: 'delete',
+        title: 'Hapus Hari ${k + 1}',
+        danger: true,
+        padH: 0,
+        trailing: null,
+        onTap: () {
+          Navigator.pop(ctx);
+          _deleteDay(k);
+        },
+      ),
+    );
+  }
+
+  /// Hapus hari beserta stopnya; hari sesudahnya maju satu nomor. Minimal 1 hari.
+  /// Draft tidak punya check-in atau pengeluaran, jadi tidak ada yang perlu diblokir.
+  Future<void> _deleteDay(int k) async {
+    if (d.plan.length <= 1) return;
+    final count = d.plan[k].length;
+    final ok = await showNgDialog(
+      context,
+      icon: 'delete',
+      title: 'Hapus Hari ${k + 1}?',
+      body:
+          '${count == 0 ? 'Hari ${k + 1}' : 'Hari ${k + 1} beserta $count stop'} akan dihapus.'
+          '${k == d.plan.length - 1 ? '' : ' Hari setelahnya maju satu nomor.'}',
+      actions: const [
+        DialogAction('Hapus hari', kind: BtnKind.danger, value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    if (ok != true || !mounted) return;
+    _saveTitle();
+    final defaultTitle = RegExp(r'^Hari \d+$');
+    setState(() {
+      d.plan.removeAt(k);
+      d.dayTitles.removeAt(k);
+      // Judul bawaan "Hari N" ikut dinomori ulang; judul buatan pengguna tetap.
+      for (var j = 0; j < d.dayTitles.length; j++) {
+        if (defaultTitle.hasMatch(d.dayTitles[j])) d.dayTitles[j] = 'Hari ${j + 1}';
+      }
+      d.days = d.plan.length;
+      day = k.clamp(0, d.plan.length - 1);
+      dayTitle.text = _title(day);
+    });
+    _touch();
+    showNgSnack(context, 'Hari ${k + 1} dihapus.');
   }
 
   @override
@@ -90,7 +229,10 @@ class _DayEditorPageState extends State<DayEditorPage> {
     }
 
     return PopScope(
-      onPopInvokedWithResult: (didPop, _) => _saveTitle(),
+      onPopInvokedWithResult: (didPop, _) {
+        _saveTitle();
+        _touch();
+      },
       child: Scaffold(
         backgroundColor: AppColors.ground,
         appBar: NgAppBar(title: d.title, sub: 'Editor hari & stop', trailingTitle: draftPill),
@@ -151,8 +293,11 @@ class _DayEditorPageState extends State<DayEditorPage> {
                           day = d.plan.length - 1;
                           dayTitle.text = '';
                         });
+                        _touch();
                       },
                     ),
+                  // Menu hari: "Hapus Hari N". Nonaktif kalau tinggal 1 hari.
+                  IconBtn('more_vert', label: 'Menu hari', size: 36, iconSize: 20, onTap: d.plan.length > 1 ? _dayMenu : null),
                 ],
               ),
             ),
@@ -205,10 +350,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
                           child: child,
                         ),
                       ),
-                      onReorderItem: (a, b) => setState(() {
-                        final s = stops.removeAt(a);
-                        stops.insert(b, s);
-                      }),
+                      onReorderItem: _reorder,
                       children: [
                         for (var i = 0; i < stops.length; i++)
                           Padding(
@@ -220,6 +362,8 @@ class _DayEditorPageState extends State<DayEditorPage> {
                               conflict: conflictIndexes(stops).contains(i),
                               warnings: warns[i] ?? const [],
                               onEdit: () => _editStop(i),
+                              onMove: d.plan.length > 1 ? () => _move(i) : null,
+                              onDelete: () => _delete(i),
                             ),
                           ),
                       ],
@@ -258,6 +402,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
                       ? null
                       : () {
                           _saveTitle();
+                          _touch();
                           push(context, PublishPage(d: d));
                         },
                 ),
@@ -271,12 +416,14 @@ class _DayEditorPageState extends State<DayEditorPage> {
 }
 
 class _StopCard extends StatelessWidget {
-  const _StopCard({required this.stop, required this.index, required this.conflict, this.warnings = const [], required this.onEdit});
+  const _StopCard({required this.stop, required this.index, required this.conflict, this.warnings = const [], required this.onEdit, this.onMove, required this.onDelete});
   final Stop stop;
   final int index;
   final bool conflict;
   final List<String> warnings;
   final VoidCallback onEdit;
+  final VoidCallback? onMove;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -323,6 +470,14 @@ class _StopCard extends StatelessWidget {
                 ('payments', stop.cost > 0 ? rp(stop.cost) : 'Gratis'),
               ], color: conflict ? AppColors.negative : AppColors.muted),
               for (final w in warnings) WarningNote(w),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 16,
+                children: [
+                  if (onMove != null) TextLink('Pindahkan', style: AppText.smallStrong, onTap: onMove),
+                  TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: onDelete),
+                ],
+              ),
             ],
           ),
         ),

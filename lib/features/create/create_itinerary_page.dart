@@ -59,6 +59,26 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     });
   }
 
+  /// Mengurangi durasi memotong hari terakhir beserta stopnya: minta konfirmasi kalau ada stop yang ikut terhapus.
+  Future<bool> _confirmCut(int n) async {
+    if (!mounted) return false;
+    final cut = d.plan.length > n ? d.plan.sublist(n) : const <List<Stop>>[];
+    final count = cut.fold<int>(0, (a, day) => a + day.length);
+    if (count == 0) return true;
+    final days = cut.length == 1 ? 'Hari ${n + 1}' : 'Hari ${n + 1}–${d.plan.length}';
+    final ok = await showNgDialog(
+      context,
+      icon: 'delete',
+      title: 'Kurangi jadi $n hari?',
+      body: '$days beserta $count stop akan dihapus.',
+      actions: const [
+        DialogAction('Hapus hari', kind: BtnKind.danger, value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    return ok == true && mounted;
+  }
+
   void _next() {
     setState(() => tried = true);
     if (!titleOk) return;
@@ -106,9 +126,15 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
 
   Future<bool> _confirmClose() async {
     // Sampul, video, atau musik yang sudah dipilih juga dihitung, supaya tidak hilang diam-diam.
-    final dirty = touched || title.text.trim() != d.title || desc.text.trim() != d.desc || d.cover != null || d.hasVideo || d.music != null;
+    // Jadwal dari day editor (stop di hari mana pun, atau lebih dari 1 hari) juga dihitung.
+    final dirty = touched || title.text.trim() != d.title || desc.text.trim() != d.desc || d.cover != null || d.hasVideo || d.music != null
+        || d.plan.length > 1 || d.plan.any((day) => day.isNotEmpty);
     if (!dirty || widget.draft != null) {
-      if (widget.draft != null) _apply();
+      if (widget.draft != null) {
+        _apply();
+        // Draft lama: perubahan langkah 1 ikut tersimpan otomatis (TripStore menyimpan saat AppState berubah).
+        AppScope.read(context).touch();
+      }
       return true;
     }
     final r = await showNgDialog(
@@ -203,7 +229,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
                             ],
                           ),
                         );
-                        if (n != null) _setDays(n);
+                        if (n != null && await _confirmCut(n)) _setDays(n);
                       },
                     ),
                     const SizedBox(height: 8),

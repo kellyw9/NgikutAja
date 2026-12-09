@@ -382,6 +382,28 @@ class _CustomizePageState extends State<CustomizePage> {
     showNgSnack(context, 'Hari ${d + 1} dihapus. Jangan lupa simpan.');
   }
 
+  /// Judul hari (seperti di Create). Tersimpan bersama jadwal lewat "Simpan perubahan".
+  /// Kosong = judul bawaan "Hari N".
+  Future<void> _editTitle() async {
+    final d = day;
+    final input = TextEditingController(text: titles[d]);
+    final v = await showNgSheet<String>(
+      context,
+      title: 'Judul Hari ${d + 1}',
+      dispose: [input],
+      builder: (ctx) => Gap(
+        16,
+        children: [
+          NgField(label: 'Judul hari', controller: input, hint: 'Misal: Istana dan kota tua', onSubmitted: (v) => Navigator.pop(ctx, v.trim())),
+          NgButton('Simpan judul', expand: true, onPressed: () => Navigator.pop(ctx, input.text.trim())),
+        ],
+      ),
+    );
+    if (v == null || !mounted) return;
+    final title = v.isEmpty ? 'Hari ${d + 1}' : v;
+    if (title != titles[d]) _changed(() => titles[d] = title);
+  }
+
   void _notes() {
     showNgSheet<void>(
       context,
@@ -550,6 +572,7 @@ class _CustomizePageState extends State<CustomizePage> {
               child: Gap(
                 14,
                 children: [
+                  NgField(label: 'Judul hari', icon: 'event_note', value: titles[day], trailing: 'edit', onTap: _editTitle),
                   if (conflicts.isNotEmpty)
                     NgBanner(
                       kind: BannerKind.error,
