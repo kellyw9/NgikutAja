@@ -150,6 +150,46 @@ void main() {
     }
   });
 
+  group('usernameCandidates', () {
+    const uid = 'AbC12xYz9QrStUvWxYz0123456';
+
+    test('bagian depan email dulu, lalu dengan 4 dan 6 karakter uid', () {
+      expect(usernameCandidates('budi@gmail.com', uid), ['budi', 'budi_abc1', 'budi_abc12x']);
+    });
+
+    test('dirapikan: huruf kecil, karakter tidak sah dibuang', () {
+      expect(usernameCandidates('Budi.Santoso+trip@x.com', uid).first, 'budi.santosotrip');
+      expect(usernameCandidates('rina-h@x.com', uid).first, 'rinah');
+    });
+
+    test('maksimal 20; base dipotong 15 (dengan 4 karakter uid) atau 13 (dengan 6)', () {
+      final c = usernameCandidates('${'a' * 30}@x.com', uid);
+      expect(c, ['a' * 20, '${'a' * 15}_abc1', '${'a' * 13}_abc12x']);
+      expect(c.every((x) => x.length <= 20), isTrue);
+    });
+
+    test('base tidak sah: tanpa huruf, terlalu pendek, atau cadangan', () {
+      expect(usernameCandidates('12345@x.com', uid), ['user_abc1', 'user_abc12x']);
+      expect(usernameCandidates('...@x.com', uid), ['user_abc1', 'user_abc12x']);
+      expect(usernameCandidates('ab@x.com', uid), ['ab_abc1', 'ab_abc12x']);
+      expect(usernameCandidates('admin@x.com', uid), ['admin_abc1', 'admin_abc12x']);
+      expect(usernameCandidates('', uid), ['user_abc1', 'user_abc12x']);
+    });
+
+    test('semua usulan lolos validateUsername', () {
+      for (final e in ['budi@x', 'Ñandú@x', '李@x', '12@x', 'a.b_c@x', '😀@x']) {
+        for (final c in usernameCandidates(e, uid)) {
+          expect(validateUsername(c), isNull, reason: '$e -> $c');
+        }
+      }
+    });
+
+    test('usernameKey: tanpa @, huruf kecil', () {
+      expect(usernameKey('@Budi_01'), 'budi_01');
+      expect(usernameKey(' budi '), 'budi');
+    });
+  });
+
   group('UsernameInputFormatter', () {
     TextEditingValue type(String text) =>
         UsernameInputFormatter().formatEditUpdate(TextEditingValue.empty, TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)));

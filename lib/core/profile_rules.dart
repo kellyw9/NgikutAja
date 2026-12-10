@@ -37,6 +37,7 @@ final _spaces = RegExp(r'\s+');
 /// karakter yang tampil sebagai emoji secara bawaan (termasuk warna kulit), huruf bendera
 /// (regional indicator), ZWJ (penyambung emoji gabungan), VS16 (pemaksa tampilan emoji), keycap,
 /// dan karakter tag (bendera wilayah). Simbol bukan piktograf seperti ★ & # ' ( ) boleh dipakai.
+// ignore: valid_regexps
 final _emoji = RegExp(
   r'[\p{Emoji_Presentation}\p{Regional_Indicator}\u{200D}\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}]'
   r'|(?![©®™])\p{Extended_Pictographic}',
@@ -84,6 +85,36 @@ class UsernameInputFormatter extends TextInputFormatter {
       composing: TextRange.empty,
     );
   }
+}
+
+/// Kunci dokumen handles/{username}: '@Budi' menjadi 'budi'.
+String usernameKey(String handle) => normalizeUsername(handle).toLowerCase();
+
+/// Usulan username akun baru, urut dari yang paling disukai (murni, tanpa Firestore):
+/// 1. bagian depan [email] yang dirapikan (huruf kecil, karakter tidak sah dibuang, maksimal 20),
+///    kalau lolos [validateUsername];
+/// 2. base (maksimal 15) + "_" + 4 karakter [uid] (huruf kecil);
+/// 3. base (maksimal 13, supaya tetap 20) + "_" + 6 karakter uid.
+/// Base tanpa huruf diganti "user", supaya usulan tetap berisi huruf. Pemanggil memakai yang
+/// pertama yang belum dipakai akun lain.
+List<String> usernameCandidates(String email, String uid) {
+  var base = email.split('@').first.toLowerCase().replaceAll(RegExp(r'[^a-z0-9._]'), '');
+  if (base.length > kMaxUsername) base = base.substring(0, kMaxUsername);
+  final id = uid.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  final out = <String>[];
+  void add(String c) {
+    if (validateUsername(c) == null && !out.contains(c)) out.add(c);
+  }
+
+  add(base);
+  for (final n in const [4, 6]) {
+    final max = kMaxUsername - 1 - n;
+    var short = base.length > max ? base.substring(0, max) : base;
+    if (!_letter.hasMatch(short)) short = 'user';
+    add('${short}_${id.substring(0, n < id.length ? n : id.length)}');
+  }
+  if (out.isEmpty) add('user_${id.substring(0, 6 < id.length ? 6 : id.length)}');
+  return out;
 }
 
 /// Nama yang disimpan: tanpa spasi di awal dan akhir, spasi berurutan jadi satu.

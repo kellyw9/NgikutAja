@@ -1,9 +1,10 @@
-import 'package:cloud_firestore/cloud_firestore.dart' show DocumentReference, FieldValue, FirebaseFirestore;
+import 'package:cloud_firestore/cloud_firestore.dart' show CollectionReference, DocumentReference, FieldValue, FirebaseFirestore, SetOptions;
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, User;
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../../core/profile_rules.dart';
 import '../../data/app_state.dart';
+import '../../data/models.dart' show Creator;
 import '../../data/user_profile.dart';
 import 'data_service.dart';
 import 'friend_service.dart';
@@ -12,11 +13,27 @@ import 'push_service.dart';
 import 'social_service.dart';
 import 'trip_store.dart';
 
+/// Username yang diminta sudah diklaim akun lain (handles/{username} milik uid lain).
+class UsernameTakenException implements Exception {
+  const UsernameTakenException();
+
+  @override
+  String toString() => 'Username sudah dipakai';
+}
+
+/// Akun di users/{uid} (privat), profil publik di profiles/{uid}, dan klaim username unik di
+/// handles/{username} = {uid} (username tanpa @, huruf kecil).
+///
+/// Selama rules untuk handles/ belum dipasang di server, setiap baca/tulis ke sana ditolak
+/// (permission-denied). Semua alur di sini lalu kembali ke cara lama tanpa klaim, dan klaimnya
+/// dicoba lagi saat login berikutnya ([claimOnLogin]).
 class UserService {
   UserService({FirebaseFirestore? db}) : _db = db ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
 
   DocumentReference<Map<String, dynamic>> _doc(String uid) => _db.collection('users').doc(uid);
+  DocumentReference<Map<String, dynamic>> _profile(String uid) => _db.collection('profiles').doc(uid);
+  CollectionReference<Map<String, dynamic>> get _handles => _db.collection('handles');
 
   /// READ saja. Null kalau dokumennya belum ada.
   Future<UserProfile?> getProfile(String uid) async {
@@ -33,23 +50,119 @@ class UserService {
     // Nama dari form Daftar sudah dicek validateName; nama dari akun Google dirapikan dulu
     // (emoji dibuang, maksimal 40 karakter, cadangan dari email atau "Pengguna").
     final given = name != null ? normalizeName(name) : sanitizeGoogleName(user.displayName, email: email);
-    final profile = UserProfile(
-      uid: user.uid,
-      name: given.isEmpty ? sanitizeGoogleName(null, email: email) : given,
-      email: email,
-      handle: _defaultHandle(email, user.uid),
-      bio: '',
-      interests: interests,
-    );
-    await _doc(user.uid).set({
-      'name': profile.name,
-      'email': profile.email,
-      'handle': profile.handle,
-      'bio': profile.bio,
+    final candidates = usernameCandidates(email, user.uid);
+    final data = <String, dynamic>{
+      'name': given.isEmpty ? sanitizeGoogleName(null, email: email) : given,
+      'email': email,
+      'bio': '',
       if (interests != null) 'interests': interests.toList(),
       'createdAt': FieldValue.serverTimestamp(), // jam dari server, bukan jam HP
+    };
+    String handle;
+    try {
+      handle = await _createWithClaim(user.uid, data, candidates);
+    } catch (e) {
+      // handles/ belum boleh diakses (rules belum dipasang), offline, atau gagal lainnya: cara lama
+      // tanpa klaim, supaya pendaftaran tidak rusak. Klaimnya dicoba lagi saat login berikutnya.
+      debugPrint('Klaim username dilewati: $e');
+      handle = '@${candidates.first}';
+      await _doc(user.uid).set({...data, 'handle': handle});
+    }
+    return UserProfile(uid: user.uid, name: data['name'] as String, email: email, handle: handle, bio: '', interests: interests);
+  }
+
+  /// Akun baru dalam satu transaksi: users/{uid}, profiles/{uid}, dan handles/{username} untuk usulan
+  /// pertama yang belum dipakai. Kalau semua usulan sudah dipakai, akun dibuat dengan usulan terakhir
+  /// tanpa klaim; [claimOnLogin] lalu menandai akun ini harus memilih username.
+  Future<String> _createWithClaim(String uid, Map<String, dynamic> data, List<String> candidates) {
+    return _db.runTransaction((tx) async {
+      // Transaksi: semua baca sebelum tulis.
+      String? free;
+      for (final c in candidates) {
+        final h = await tx.get(_handles.doc(c));
+        if (!h.exists || h.data()?['uid'] == uid) {
+          free = c;
+          break;
+        }
+      }
+      final handle = '@${free ?? candidates.last}';
+      tx.set(_doc(uid), {...data, 'handle': handle});
+      tx.set(_profile(uid), {'name': data['name'], 'handle': handle, 'handleLower': handle.toLowerCase(), 'bio': data['bio']});
+      if (free != null) tx.set(_handles.doc(free), {'uid': uid});
+      return handle;
     });
-    return profile;
+  }
+
+  /// Saat login: terbitkan profil publik dari users/{uid} di server, lalu klaim username akun lama.
+  /// - handles/{username} belum ada, username sah dan bukan cadangan: buat klaimnya (users tidak ditulis ulang).
+  /// - sudah milik uid lain, tidak sah, atau cadangan: [AppState.needsHandle] = true.
+  /// Gagal (handles/ belum boleh diakses karena rules belum dipasang, atau offline): dilewati diam-diam.
+  ///
+  /// Profil publik diambil dari server, bukan dari isi HP, supaya nama dan username sementara di HP
+  /// (misalnya saat profil belum termuat) tidak menimpa profil publik.
+  Future<void> claimOnLogin(AppState app, String uid, FriendService friends) async {
+    Map<String, dynamic>? d;
+    try {
+      d = (await _doc(uid).get()).data();
+    } catch (e) {
+      debugPrint('Profil belum bisa dibaca: $e');
+      return;
+    }
+    final handle = d?['handle'];
+    if (d == null || handle is! String) return;
+    friends
+        .publishProfile(
+          Creator(id: uid, name: d['name'] as String? ?? app.me.name, handle: handle, tint: 0, bio: d['bio'] as String? ?? '', followers: 0, following: 0),
+        )
+        .catchError((Object e) => debugPrint('Gagal menyimpan profil publik: $e'));
+
+    try {
+      final key = normalizeUsername(handle);
+      if (validateUsername(key) != null) {
+        // Belum tahu apakah handles/ sudah aktif: baca satu dokumen dulu (ditolak = belum aktif, dilewati).
+        await _handles.doc('_').get();
+        app.setNeedsHandle(uid, true);
+        return;
+      }
+      final ref = _handles.doc(key);
+      final snap = await ref.get();
+      if (snap.exists) {
+        app.setNeedsHandle(uid, snap.data()?['uid'] != uid);
+        return;
+      }
+      final taken = await _db.runTransaction((tx) async {
+        final h = await tx.get(ref);
+        if (h.exists) return h.data()?['uid'] != uid;
+        tx.set(ref, {'uid': uid});
+        return false;
+      });
+      app.setNeedsHandle(uid, taken);
+    } catch (e) {
+      debugPrint('Klaim username dilewati: $e');
+    }
+  }
+
+  /// Ganti username dalam satu transaksi: handles/{baru} harus belum ada atau milik sendiri, klaim baru
+  /// dibuat, handles/{lama} dihapus kalau milik sendiri, lalu users dan profiles diperbarui.
+  /// [to] harus sudah lolos [validateUsername]. Melempar [UsernameTakenException] kalau sudah dipakai
+  /// akun lain; error Firestore (misalnya permission-denied sebelum rules dipasang) dilempar apa adanya.
+  /// Hasil: username baru dengan @.
+  Future<String> changeHandle(String uid, {required String from, required String to}) {
+    final next = usernameKey(to);
+    final prev = usernameKey(from);
+    if (validateUsername(next) != null) throw ArgumentError.value(to, 'to', 'username tidak sah');
+    return _db.runTransaction((tx) async {
+      final n = await tx.get(_handles.doc(next));
+      // Klaim lama hanya ada untuk username yang sah.
+      final o = prev == next || validateUsername(prev) != null ? null : await tx.get(_handles.doc(prev));
+      if (n.exists && n.data()?['uid'] != uid) throw const UsernameTakenException();
+      final handle = '@$next';
+      if (!n.exists) tx.set(_handles.doc(next), {'uid': uid});
+      if (o != null && o.exists && o.data()?['uid'] == uid) tx.delete(o.reference);
+      tx.update(_doc(uid), {'handle': handle});
+      tx.set(_profile(uid), {'handle': handle, 'handleLower': handle.toLowerCase()}, SetOptions(merge: true));
+      return handle;
+    });
   }
 
   /// UPDATE: hanya field yang dikirim yang berubah (update() tidak menyentuh field lain).
@@ -63,11 +176,25 @@ class UserService {
     await _doc(uid).update(data);
   }
 
-  /// DELETE dokumen profil.
-  Future<void> deleteProfile(String uid) => _doc(uid).delete();
-  String _defaultHandle(String email, String uid) {
-    final base = email.split('@').first.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_.]'), '');
-    return '@${base.isEmpty ? 'user${uid.substring(0, 5)}' : base}';
+  /// DELETE dokumen profil. Klaim username di handles/{username} ikut dilepas dalam transaksi yang sama;
+  /// kalau handles/ belum boleh diakses (rules belum dipasang), cukup users/{uid} seperti dulu.
+  /// profiles/{uid} belum ikut dihapus: rules profiles yang sekarang menolak delete, dan penolakan itu
+  /// akan menggagalkan penghapusan users juga.
+  Future<void> deleteProfile(String uid) async {
+    try {
+      await _db.runTransaction((tx) async {
+        final handle = (await tx.get(_doc(uid))).data()?['handle'];
+        final key = handle is String ? usernameKey(handle) : '';
+        if (validateUsername(key) == null) {
+          final h = await tx.get(_handles.doc(key));
+          if (h.exists && h.data()?['uid'] == uid) tx.delete(h.reference);
+        }
+        tx.delete(_doc(uid));
+      });
+    } catch (e) {
+      debugPrint('Username tidak ikut dilepas: $e');
+      await _doc(uid).delete();
+    }
   }
 }
 
@@ -116,7 +243,8 @@ void _syncData(AppState app, String uid) {
   final friends = FriendService(uid)..connect(app);
   PushService(uid).connect(app);
   PhotoUploader().connect(app);
-  friends.publishProfile(app.me).catchError((Object e) => debugPrint('Gagal menyimpan profil publik: $e'));
+  // Profil publik dan klaim username dari data users/{uid} di server (lihat claimOnLogin).
+  UserService().claimOnLogin(app, uid, friends);
   friends.watch(app);
   friends.startPresence(app);
   // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.

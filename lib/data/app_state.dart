@@ -256,6 +256,18 @@ class AppState extends ChangeNotifier {
 
   String? _uid;
   String? get uid => _uid;
+
+  /// Akun ini harus memilih username baru: username lamanya sudah diklaim akun lain, tidak sah menurut
+  /// aturan baru, atau termasuk cadangan. Diisi UserService.claimOnLogin; halaman Pilih username menyusul.
+  bool needsHandle = false;
+
+  /// Hanya untuk akun yang sedang masuk (hasil klaim akun sebelumnya diabaikan).
+  void setNeedsHandle(String uid, bool v) {
+    if (uid != _uid || needsHandle == v) return;
+    needsHandle = v;
+    notifyListeners();
+  }
+
   Future<void> Function()? onRefreshFeed;
 
   /// Ambil satu itinerary dari server. Null kalau dokumennya sudah dihapus.
@@ -334,6 +346,7 @@ class AppState extends ChangeNotifier {
   /// Ganti data contoh (Dinda Saragi) dengan akun kosong milik [uid].
   void _resetForUser(String uid) {
     _uid = uid;
+    needsHandle = false;
     me = Creator(id: uid, name: 'Pengguna', handle: '@user${uid.substring(0, 5)}', tint: 0, bio: '', followers: 0, following: 0);
     itineraries.removeWhere((x) => _remoteIds.contains(x.id) || x.creator == seed.me);
     _remoteIds.clear();
