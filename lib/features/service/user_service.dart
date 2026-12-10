@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' show DocumentReference, Fi
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, User;
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../../core/profile_rules.dart';
 import '../../data/app_state.dart';
 import '../../data/user_profile.dart';
 import 'data_service.dart';
@@ -29,10 +30,12 @@ class UserService {
     if (existing != null) return existing;
 
     final email = user.email ?? '';
-    final given = (name ?? user.displayName ?? '').trim();
+    // Nama dari form Daftar sudah dicek validateName; nama dari akun Google dirapikan dulu
+    // (emoji dibuang, maksimal 40 karakter, cadangan dari email atau "Pengguna").
+    final given = name != null ? normalizeName(name) : sanitizeGoogleName(user.displayName, email: email);
     final profile = UserProfile(
       uid: user.uid,
-      name: given.isEmpty ? email.split('@').first : given,
+      name: given.isEmpty ? sanitizeGoogleName(null, email: email) : given,
       email: email,
       handle: _defaultHandle(email, user.uid),
       bio: '',
@@ -80,7 +83,7 @@ Future<void> syncAccount(AppState app, User user, {String? name}) async {
     }
   } catch (_) {
     // Firestore gagal (offline/rules): tetap masuk memakai data akun Firebase.
-    app.signInExternal(uid: user.uid, name: name ?? user.displayName);
+    app.signInExternal(uid: user.uid, name: name ?? _googleName(user));
   }
   _syncData(app, user.uid);
 }
@@ -139,9 +142,12 @@ Future<void> loadAccount(AppState app, User user) async {
     // Sinyal jelek: jangan tertahan di layar pembuka; profil lengkap menyusul dari sinkronisasi.
     p = await UserService().getProfile(user.uid).timeout(const Duration(seconds: 6));
   } catch (_) {}
-  app.signInExternal(uid: user.uid, name: p?.name ?? user.displayName, handle: p?.handle, bio: p?.bio, interests: p?.interests);
+  app.signInExternal(uid: user.uid, name: p?.name ?? _googleName(user), handle: p?.handle, bio: p?.bio, interests: p?.interests);
   _syncData(app, user.uid);
 }
+
+/// displayName akun Firebase yang sudah dirapikan, atau null kalau tidak ada (nama di HP tidak ditimpa).
+String? _googleName(User user) => user.displayName == null ? null : sanitizeGoogleName(user.displayName, email: user.email ?? '');
 
 bool _isCurrentFirebaseUser(String uid) {
   try {

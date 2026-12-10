@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
+import '../../core/profile_rules.dart';
 import '../service/auth_service.dart';
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
@@ -41,6 +42,10 @@ class _RegisterPageState extends State<RegisterPage> {
     return null;
   }
 
+  /// Error nama (aturan di core/profile_rules.dart): emoji atau nama tanpa huruf langsung ditegur,
+  /// nama kosong setelah tombol "Buat akun" ditekan.
+  String? get nameErr => tried || name.text.isNotEmpty ? validateName(name.text) : null;
+
   /// Error password baru tampil setelah tombol "Buat akun" ditekan (aturan di password_rules.dart).
   String? get passErr => tried ? validateNewPassword(pass.text) : null;
 
@@ -51,7 +56,7 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   bool get valid =>
-      name.text.trim().isNotEmpty &&
+      validateName(name.text) == null &&
       emailFormatErr == null &&
       emailErr == null &&
       validateNewPassword(pass.text) == null &&
@@ -63,9 +68,9 @@ class _RegisterPageState extends State<RegisterPage> {
     if (!valid) return;
     setState(() => loading = true);
     try {
-      final user = await AuthService().registerWithEmail(name.text, email.text.trim(), pass.text);
+      final user = await AuthService().registerWithEmail(normalizeName(name.text), email.text.trim(), pass.text);
       if (user != null && mounted) {
-        await syncAccount(AppScope.read(context), user, name: name.text);
+        await syncAccount(AppScope.read(context), user, name: normalizeName(name.text));
       }
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
@@ -76,7 +81,7 @@ class _RegisterPageState extends State<RegisterPage> {
     if (!mounted) return;
     if (widget.popOnSuccess) {
       Navigator.pop(context);
-      showNgSnack(context, 'Akun dibuat. Selamat datang, ${name.text.trim()}.', kind: SnackKind.success);
+      showNgSnack(context, 'Akun dibuat. Selamat datang, ${normalizeName(name.text)}.', kind: SnackKind.success);
     } else {
       resetTo(context, const InterestPage());
     }
@@ -122,7 +127,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         onChanged: refresh,
                         textInputAction: TextInputAction.next,
                         autofillHints: const [AutofillHints.name],
-                        error: tried && name.text.trim().isEmpty ? 'Isi nama dulu' : null,
+                        error: nameErr,
                       ),
                       const SizedBox(height: 14),
                       NgField(

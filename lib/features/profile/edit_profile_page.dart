@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
+import '../../core/profile_rules.dart';
 import '../service/data_service.dart' show serverReason;
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
@@ -23,7 +24,14 @@ class _EditProfilePageState extends State<EditProfilePage> {
   bool get phoneChanged => phone.text.trim() != (AppScope.read(context).phone ?? '');
 
   bool get dirty =>
-      name.text.trim() != me.name || '@${user.text.trim()}' != me.handle || bio.text.trim() != me.bio || photo != me.photo || phoneChanged;
+      normalizeName(name.text) != me.name ||
+      '@${normalizeUsername(user.text)}' != me.handle ||
+      bio.text.trim() != me.bio ||
+      photo != me.photo ||
+      phoneChanged;
+
+  /// Aturan di core/profile_rules.dart. Nama yang tidak diganti tidak dinilai ulang (akun lama).
+  String? get nameErr => validateName(name.text, current: me.name);
 
   String? get phoneErr {
     final t = phone.text.trim();
@@ -33,22 +41,22 @@ class _EditProfilePageState extends State<EditProfilePage> {
   }
 
   String? get userErr {
-    final u = user.text.trim();
-    if (u.length < 3) return 'Minimal 3 karakter';
-    if (!RegExp(r'^[a-z0-9_.]+$').hasMatch(u)) return 'Pakai huruf kecil, angka, titik, atau garis bawah';
-    if (!AppScope.read(context).usernameAvailable(u)) return 'Username sudah dipakai';
+    // Format dan username cadangan: core/profile_rules.dart. Username yang tidak diganti tidak dinilai ulang.
+    final e = validateUsername(user.text, current: me.handle);
+    if (e != null) return e;
+    if (!AppScope.read(context).usernameAvailable(normalizeUsername(user.text))) return 'Username sudah dipakai';
     return null;
   }
 
    void _save() {
-    if (name.text.trim().isEmpty || userErr != null || phoneErr != null) {
+    if (nameErr != null || userErr != null || phoneErr != null) {
       setState(() {});
       return;
     }
     me.photo = photo;
     final app = AppScope.read(context);
     if (phoneChanged) app.setPhone(phone.text);
-    app.updateProfile(name: name.text, username: user.text, bio: bio.text);
+    app.updateProfile(name: normalizeName(name.text), username: normalizeUsername(user.text), bio: bio.text);
 
     // UPDATE ke Firestore. Tidak di-await: SDK menulis ke cache lokal dulu,
     // jadi layar tidak menunggu server (sama seperti centang checkbox di tutorial).
@@ -56,7 +64,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
     final host = Navigator.of(context).context; // tetap hidup walau halaman ini sudah ditutup
     if (uid != null) {
       UserService()
-          .updateProfile(uid, name: name.text, handle: '@${user.text.trim()}', bio: bio.text)
+          .updateProfile(uid, name: normalizeName(name.text), handle: '@${normalizeUsername(user.text)}', bio: bio.text)
           .catchError((Object e) {
         debugPrint('Profil belum tersimpan: $e');
         if (host.mounted) showNgSnack(host, 'Perubahan belum tersimpan ke server. ${serverReason(e)}', kind: SnackKind.error);
@@ -135,12 +143,13 @@ class _EditProfilePageState extends State<EditProfilePage> {
                   label: 'Nama lengkap',
                   controller: name,
                   onChanged: (_) => setState(() {}),
-                  error: name.text.trim().isEmpty ? 'Nama wajib diisi' : null,
+                  error: nameErr,
                 ),
                 NgField(
                   label: 'Username',
                   controller: user,
                   icon: 'alternate_email',
+                  inputFormatters: [UsernameInputFormatter()],
                   onChanged: (_) => setState(() {}),
                   trailing: uErr == null ? const AppIcon('check_circle', size: 20, color: AppColors.positive, filled: true) : null,
                   helper: uErr == null ? 'Username tersedia.' : null,
