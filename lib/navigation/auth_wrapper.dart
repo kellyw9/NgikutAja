@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../widgets/ui.dart';
 import '../features/service/user_service.dart';
 import '../features/shell/home_shell.dart';
+import '../features/auth/choose_username_page.dart';
 import '../features/auth/login_page.dart';
 import '../features/auth/onboarding_page.dart';
 import '../features/auth/splash_page.dart';
@@ -112,6 +113,8 @@ class _SignedInState extends State<_SignedIn> {
     // Beranda baru tampil setelah data akun ini terpasang. Sebelum itu AppState masih berisi
     // data contoh (akun demo), yang tidak boleh sempat terlihat.
     final ready = app.loggedIn && app.uid == widget.user.uid;
+    // Username akun ini harus diganti (sudah diklaim akun lain, tidak sah, atau cadangan): wajib dipilih dulu.
+    if (ready && app.needsHandle) return const FadeSwitch(id: 'handle', child: ChooseUsernamePage());
     return ready
         ? const FadeSwitch(id: 'home', child: HomeShell())
         : FadeSwitch(id: 'loading', child: SplashPage(onDone: () {}, waiting: true, still: true));

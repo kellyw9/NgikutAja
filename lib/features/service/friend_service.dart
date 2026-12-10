@@ -12,7 +12,8 @@ import '../../data/services.dart' show PhotoStore;
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
-import 'data_service.dart' show tintOf;
+import '../../core/profile_rules.dart' show usernameKey, validateUsername;
+import 'data_service.dart' show isPermissionDenied, tintOf;
 
 /// Nomor HP Indonesia ke bentuk 62xxxxxxxx: hanya angka, awalan 0 atau 8 diganti 62.
 /// Kosong kalau terlalu pendek untuk jadi nomor HP.
@@ -355,9 +356,22 @@ class FriendService {
 
   /// Akun dengan username persis [handle] (dengan atau tanpa @, huruf besar/kecil diabaikan). Null = tidak ada.
   /// Akun sendiri ikut dikembalikan, supaya pemanggil bisa memberi pesan "Ini akunmu sendiri".
+  /// Username unik: handles/{username} lalu profiles/{uid}. Kalau handles/ ditolak server (rules belum
+  /// dipasang) atau username itu belum diklaim, kembali ke query handleLower.
   Future<Person?> findByHandle(String handle) async {
     final t = handle.trim().toLowerCase().replaceFirst('@', '');
     if (t.isEmpty) return null;
+    if (validateUsername(usernameKey(t)) == null) {
+      try {
+        final id = (await _db.collection('handles').doc(t).get()).data()?['uid'];
+        if (id is String) {
+          final p = await _profiles.doc(id).get();
+          if (p.exists) return _person(p.id, p.data());
+        }
+      } catch (e) {
+        if (!isPermissionDenied(e)) rethrow;
+      }
+    }
     final snap = await _profiles.where('handleLower', isEqualTo: '@$t').limit(1).get();
     if (snap.docs.isEmpty) return null;
     final d = snap.docs.first;

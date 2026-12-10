@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart' show CollectionReference, DocumentReference, FieldValue, FirebaseFirestore, SetOptions;
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, User;
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
 
 import '../../core/profile_rules.dart';
 import '../../data/app_state.dart';
@@ -12,6 +14,65 @@ import 'photo_upload.dart';
 import 'push_service.dart';
 import 'social_service.dart';
 import 'trip_store.dart';
+
+/// Hasil cek ketersediaan username. unknown = belum bisa dicek (offline atau gagal).
+enum UsernameStatus { available, taken, unknown }
+
+/// Cek ketersediaan username dengan jeda 400 ms setelah berhenti mengetik (Pilih username, Edit profil).
+/// Hasil hanya berlaku untuk username yang dicek ([statusOf]); [onUpdate] dipanggil saat hasil datang.
+class UsernameChecker {
+  UsernameChecker(this.onUpdate, {this.fallback = true});
+  final VoidCallback onUpdate;
+
+  /// Boleh kembali ke query profiles kalau handles/ ditolak server (lihat [UserService.checkUsername]).
+  final bool fallback;
+
+  Timer? _timer;
+  String? _checking;
+  String? _checked;
+  UsernameStatus? _status;
+  bool _disposed = false;
+
+  /// Jadwalkan cek untuk [key]. Tidak dicek kalau [uid] null (belum login), username belum lolos
+  /// [validateUsername], atau sudah pernah dicek.
+  void schedule(String? uid, String key) {
+    _timer?.cancel();
+    if (uid == null || validateUsername(key) != null || _checked == key) {
+      _checking = null;
+      return;
+    }
+    _checking = key;
+    _timer = Timer(const Duration(milliseconds: 400), () async {
+      UsernameStatus s;
+      try {
+        s = await UserService().checkUsername(uid, key, fallback: fallback);
+      } catch (e) {
+        debugPrint('Ketersediaan username belum bisa dicek: $e');
+        s = UsernameStatus.unknown;
+      }
+      if (_disposed || _checking != key) return; // sudah diketik ulang
+      _checking = null;
+      _checked = key;
+      _status = s;
+      onUpdate();
+    });
+  }
+
+  bool isChecking(String key) => _checking == key;
+
+  UsernameStatus? statusOf(String key) => _checked == key ? _status : null;
+
+  /// Hasil simpan: username ternyata sudah diklaim akun lain.
+  void markTaken(String key) {
+    _checked = key;
+    _status = UsernameStatus.taken;
+  }
+
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+  }
+}
 
 /// Username yang diminta sudah diklaim akun lain (handles/{username} milik uid lain).
 class UsernameTakenException implements Exception {
@@ -139,6 +200,31 @@ class UserService {
       app.setNeedsHandle(uid, taken);
     } catch (e) {
       debugPrint('Klaim username dilewati: $e');
+    }
+  }
+
+  /// Ketersediaan username [to] untuk akun [uid]: handles/{username} (milik sendiri dihitung tersedia).
+  /// Kalau handles/ ditolak server (rules belum dipasang) dan [fallback], kembali ke query profiles
+  /// where handleLower == '@username' selain milik sendiri. Gagal lainnya (offline): unknown.
+  Future<UsernameStatus> checkUsername(String uid, String to, {bool fallback = true}) async {
+    final key = usernameKey(to);
+    if (validateUsername(key) != null) return UsernameStatus.unknown;
+    try {
+      final h = await _handles.doc(key).get();
+      if (!h.exists) return UsernameStatus.available;
+      return h.data()?['uid'] == uid ? UsernameStatus.available : UsernameStatus.taken;
+    } catch (e) {
+      if (!fallback || !isPermissionDenied(e)) {
+        debugPrint('Ketersediaan username belum bisa dicek: $e');
+        return UsernameStatus.unknown;
+      }
+    }
+    try {
+      final snap = await _db.collection('profiles').where('handleLower', isEqualTo: '@$key').limit(2).get();
+      return snap.docs.any((d) => d.id != uid) ? UsernameStatus.taken : UsernameStatus.available;
+    } catch (e) {
+      debugPrint('Ketersediaan username belum bisa dicek: $e');
+      return UsernameStatus.unknown;
     }
   }
 
