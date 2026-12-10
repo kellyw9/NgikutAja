@@ -2,22 +2,28 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../explore/itinerary_detail_page.dart';
+import '../service/data_service.dart' show itineraryFits;
 import '../trips/schedule_logic.dart';
 import 'create_itinerary_page.dart';
 
 /// Syarat terbit / simpan perubahan: (label, terpenuhi). Dipakai halaman Publish dan
 /// "Simpan dan keluar" di langkah 1 mode ubah, supaya syaratnya tidak ditulis dua kali.
 /// [editOf] null = terbit pertama; syarat "ada kegiatan yang diubah" hanya untuk draft dari trip hasil adopt.
-List<(String, bool)> publishChecks(Itinerary d, {Itinerary? editOf}) {
+/// Syarat ukuran ([kSizeCheckLabel]) menghitung map yang sama dengan yang dikirim publish / updateItinerary
+/// (itineraryDoc, termasuk foto base64 sesuai PhotoBudget).
+List<(String, bool)> publishChecks(Itinerary d, {required AppState app, Itinerary? editOf}) {
   final adapted = editOf == null ? d.basedOn : null;
   return [
     ('Judul terisi', d.title.trim().isNotEmpty),
     ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
     ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
-    ('Maksimal 7 hari', d.plan.length <= 7),
     if (adapted != null) ('Ada kegiatan yang diubah dari itinerary asal', d.baseline != null && stopsChanged(d.baseline!, d.plan)),
+    (kSizeCheckLabel, itineraryFits(d, creatorId: app.uid ?? '', creator: editOf != null ? app.me : d.creator)),
   ];
 }
+
+/// Label syarat ukuran di [publishChecks]; gagal = tampilkan [DocumentTooLargeException.message].
+const kSizeCheckLabel = 'Ukuran itinerary muat (maks ±1 MB)';
 
 /// Langkah 5: Publish Itinerary.
 class PublishPage extends StatefulWidget {
@@ -48,10 +54,15 @@ class _PublishPageState extends State<PublishPage> {
       setState(() => saving = false);
       showNgSnack(
         context,
-        e is OfflineException ? 'Tidak ada koneksi. Perubahan belum disimpan dan masih ada di layar.' : 'Gagal menyimpan. Perubahanmu masih ada di layar.',
+        e is OfflineException
+            ? 'Tidak ada koneksi. Perubahan belum disimpan dan masih ada di layar.'
+            : e is DocumentTooLargeException
+                ? 'Perubahan belum tersimpan. ${DocumentTooLargeException.message}'
+                : 'Gagal menyimpan. Perubahanmu masih ada di layar.',
         kind: SnackKind.error,
-        action: 'Coba lagi',
-        onAction: () => _saveEdit(original),
+        // Terlalu besar: mencoba lagi tanpa mengurangi isi tetap gagal.
+        action: e is DocumentTooLargeException ? null : 'Coba lagi',
+        onAction: e is DocumentTooLargeException ? null : () => _saveEdit(original),
       );
       return;
     }
@@ -65,8 +76,9 @@ class _PublishPageState extends State<PublishPage> {
     final app = AppScope.of(context);
     final adapted = widget.editOf == null ? d.basedOn : null;
     final changed = d.baseline != null && stopsChanged(d.baseline!, d.plan);
-    final checks = publishChecks(d, editOf: widget.editOf);
+    final checks = publishChecks(d, app: app, editOf: widget.editOf);
     final ready = checks.every((c) => c.$2);
+    final tooLarge = checks.any((c) => c.$1 == kSizeCheckLabel && !c.$2);
     final total = d.plan.fold<int>(0, (a, x) => a + x.fold(0, (b, s) => b + s.cost));
 
     return Scaffold(
@@ -148,6 +160,7 @@ class _PublishPageState extends State<PublishPage> {
                     ),
                 ],
               ),
+              if (tooLarge) Text(DocumentTooLargeException.message, style: AppText.small.c(AppColors.negative)),
               if (adapted != null && !changed)
                 Text(
                   d.baseline == null
@@ -155,7 +168,6 @@ class _PublishPageState extends State<PublishPage> {
                       : 'Tambah, hapus, atau ganti minimal 1 kegiatan dibanding itinerary "${adapted.title}". Mengubah jam, biaya, catatan, atau urutan saja belum dihitung.',
                   style: AppText.small.muted,
                 ),
-              if (d.plan.length > 7) Text('Itinerary paling banyak 7 hari. Hapus hari yang tidak perlu di editor hari.', style: AppText.small.muted),
             ],
           ),
         ],

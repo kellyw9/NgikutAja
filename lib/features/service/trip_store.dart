@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/app_state.dart';
 import '../../data/models.dart';
 import 'data_service.dart';
+import 'doc_size.dart';
 import 'offline_trips.dart';
 import 'photo_codec.dart';
 
@@ -87,7 +88,8 @@ class TripStore {
     if (!store._current) return; // sudah logout atau ganti akun saat masih memuat
     app
       ..onSaveTripNow = store.saveNow
-      ..onReloadTrip = store.reload;
+      ..onReloadTrip = store.reload
+      ..onTripTooLarge = store.tooLarge;
     app.applyStored(uid, drafts: drafts, trips: trips);
     app.resolveTripSources(); // latar belakang: itinerary asal di luar feed
     app.addListener(_listener = store._save);
@@ -238,7 +240,14 @@ class TripStore {
       final text = jsonEncode(_sorted(e.value));
       if (_saved[e.key] == text) continue;
       _saved[e.key] = text;
-      _run(e.key, _userCol('drafts').doc(e.key.split('/').last).set(e.value));
+      final what = _draftName(e.key);
+      // Terlalu besar: tidak dikirim (server pasti menolak). Dicoba lagi setelah isinya berubah.
+      if (!fitsInDoc(text)) {
+        _reportTooLarge(e.key, what);
+        continue;
+      }
+      _tooLargeShown.remove(e.key);
+      _run(e.key, _userCol('drafts').doc(e.key.split('/').last).set(e.value), what: what);
     }
 
     // Trip: hanya yang boleh ditulis akun ini. Viewer tidak pernah menulis, jadi trip bersama
@@ -255,9 +264,16 @@ class TripStore {
       final text = _text(t, role);
       if (text == null || _saved[key] == text) continue;
       _saved[key] = text;
+      // Terlalu besar: tidak dikirim (server pasti menolak). Dicoba lagi setelah isinya berubah.
+      if (!fitsInDoc(text)) {
+        _reportTooLarge(key, 'Trip "${t.title}"');
+        continue;
+      }
+      _tooLargeShown.remove(key);
       _queue(t, role).catchError((Object e) {
         if (e is TripConflictException) return _onConflict(t);
         if (_saved[key] == text) _saved.remove(key); // coba lagi pada perubahan berikutnya
+        if (isTooLarge(e)) _reportTooLarge(key, 'Trip "${t.title}"');
         debugPrint('Gagal menyimpan $key: $e');
       });
     }
@@ -326,6 +342,7 @@ class TripStore {
   Future<void> _write(Trip t, MemberRole role) async {
     final ref = _trips.doc(t.id);
     final data = role == MemberRole.owner ? {..._tripContent(t), ..._membership(t)} : _tripContent(t);
+    if (!fitsInDoc(data)) throw const DocumentTooLargeException();
 
     if (role == MemberRole.owner && !app.isShared(t)) {
       // Trip pribadi: set biasa (tetap antre di SDK saat offline). Version tetap naik +1.
@@ -368,11 +385,33 @@ class TripStore {
     }
   }
 
-  void _run(String key, Future<void> job) {
+  void _run(String key, Future<void> job, {String? what}) {
     job.catchError((Object e) {
       _saved.remove(key); // coba lagi pada perubahan berikutnya
+      if (what != null && isTooLarge(e)) _reportTooLarge(key, what);
       debugPrint('Gagal menyimpan $key: $e');
     });
+  }
+
+  /// Dokumen yang sudah diberi tahu terlalu besar (sekali saja, sampai ukurannya muat lagi).
+  final Set<String> _tooLargeShown = {};
+
+  /// Beri tahu pengguna bahwa [what] tidak tersimpan karena terlalu besar. Dulu kegagalan ini diam-diam.
+  void _reportTooLarge(String key, String what) {
+    if (!_tooLargeShown.add(key)) return;
+    showSyncMessage('$what belum tersimpan ke server. ${DocumentTooLargeException.message}', duration: const Duration(seconds: 10));
+  }
+
+  String _draftName(String key) {
+    final id = key.split('/').last;
+    final title = app.drafts.where((d) => d.id == id).firstOrNull?.title.trim() ?? '';
+    return title.isEmpty ? 'Draft' : 'Draft "$title"';
+  }
+
+  /// True kalau isi [t] yang akan ditulis akun ini melebihi batas ukuran satu dokumen (dipakai Customize).
+  bool tooLarge(Trip t) {
+    final text = _text(t, app.roleOf(t));
+    return text != null && !fitsInDoc(text);
   }
 
   // ---------------------------------------------------------------- ANGGOTA

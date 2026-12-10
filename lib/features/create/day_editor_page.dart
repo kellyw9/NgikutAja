@@ -283,26 +283,26 @@ class _DayEditorPageState extends State<DayEditorPage> {
                     ),
                   ],
                   const SizedBox(width: 8),
-                  if (d.plan.length < 7)
-                    IconBtn(
-                      'add',
-                      label: 'Tambah hari',
-                      size: 36,
-                      iconSize: 20,
-                      stroke: AppColors.control,
-                      bg: AppColors.surface,
-                      onTap: () {
-                        _saveTitle();
-                        setState(() {
-                          d.plan.add([]);
-                          d.dayTitles.add('');
-                          d.days = d.plan.length;
-                          day = d.plan.length - 1;
-                          dayTitle.text = '';
-                        });
-                        _touch();
-                      },
-                    ),
+                  // Tambah hari: tanpa batas atas.
+                  IconBtn(
+                    'add',
+                    label: 'Tambah hari',
+                    size: 36,
+                    iconSize: 20,
+                    stroke: AppColors.control,
+                    bg: AppColors.surface,
+                    onTap: () {
+                      _saveTitle();
+                      setState(() {
+                        d.plan.add([]);
+                        d.dayTitles.add('');
+                        d.days = d.plan.length;
+                        day = d.plan.length - 1;
+                        dayTitle.text = '';
+                      });
+                      _touch();
+                    },
+                  ),
                   // Menu hari: "Hapus Hari N". Nonaktif kalau tinggal 1 hari.
                   IconBtn('more_vert', label: 'Menu hari', size: 36, iconSize: 20, onTap: d.plan.length > 1 ? _dayMenu : null),
                 ],

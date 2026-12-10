@@ -60,6 +60,12 @@ class _CustomizePageState extends State<CustomizePage> {
         onAction: _reload,
       );
       return false;
+    } on DocumentTooLargeException {
+      // Data trip melebihi batas satu dokumen: "Coba lagi" tidak akan menolong.
+      if (!mounted) return false;
+      setState(() => saving = false);
+      showNgSnack(context, 'Perubahan belum tersimpan. ${DocumentTooLargeException.message}', kind: SnackKind.error);
+      return false;
     } catch (_) {
       if (!mounted) return false;
       setState(() => saving = false);

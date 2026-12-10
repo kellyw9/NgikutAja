@@ -18,6 +18,19 @@ class OfflineException implements Exception {
   const OfflineException();
 }
 
+/// Data terlalu besar untuk satu dokumen Firestore (batas 1 MiB per itinerary, draft, atau trip).
+/// Jumlah hari tidak dibatasi; yang membuat dokumen kebesaran biasanya foto dan tulisan panjang.
+class DocumentTooLargeException implements Exception {
+  const DocumentTooLargeException();
+
+  /// Pesan untuk pengguna.
+  static const message =
+      'Ukurannya terlalu besar untuk disimpan (batas sekitar 1 MB per itinerary atau trip). Kurangi foto atau tulisan yang panjang, lalu coba lagi.';
+
+  @override
+  String toString() => message;
+}
+
 /// Trip bersama sudah diubah anggota lain sejak dimuat. Perubahan tidak disimpan
 /// supaya tidak menimpa perubahan orang lain.
 class TripConflictException implements Exception {
@@ -1356,6 +1369,12 @@ class AppState extends ChangeNotifier {
     final oldPlan = t.plan, oldTitles = t.dayTitles;
     t.plan = plan;
     t.dayTitles = titles;
+    // Terlalu besar untuk satu dokumen: jangan dianggap tersimpan (simpan otomatis juga akan gagal).
+    if (onTripTooLarge?.call(t) ?? false) {
+      t.plan = oldPlan;
+      t.dayTitles = oldTitles;
+      throw const DocumentTooLargeException();
+    }
     final now = onSaveTripNow;
     if (now != null && isShared(t)) {
       try {
@@ -1376,6 +1395,9 @@ class AppState extends ChangeNotifier {
 
   /// Diisi TripStore: muat ulang satu trip dari server (isi [Trip] diganti di tempat).
   Future<void> Function(Trip t)? onReloadTrip;
+
+  /// Diisi TripStore: true kalau isi [Trip] sudah melebihi batas ukuran satu dokumen Firestore.
+  bool Function(Trip t)? onTripTooLarge;
 
   /// Muat ulang trip ke versi terbaru di server. Tanpa Firebase tidak melakukan apa-apa.
   Future<void> reloadTrip(Trip t) async {

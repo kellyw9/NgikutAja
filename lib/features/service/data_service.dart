@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' show GlobalKey, ScaffoldMessengerState, S
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
+import 'doc_size.dart';
 import 'payment_api.dart';
 import 'photo_codec.dart';
 
@@ -17,6 +18,7 @@ typedef _Doc = fs.DocumentSnapshot<Map<String, dynamic>>;
 
 /// Alasan gagal untuk pengguna. Detail teknis (kode error, stack) hanya masuk log.
 String serverReason(Object e) {
+  if (isTooLarge(e)) return DocumentTooLargeException.message;
   if (e is TimeoutException) return 'Koneksi ke server terlalu lama.';
   if (e is fs.FirebaseException) {
     switch (e.code) {
@@ -195,38 +197,12 @@ class DataService {
 
   // ---------------- itinerary ----------------
   /// Jadwal disimpan di dalam dokumen itinerary: satu kali tulis, jadi tidak ada yang tersimpan setengah.
+  /// Terlalu besar untuk satu dokumen ([itineraryFits]): tidak dikirim, gagal dengan [DocumentTooLargeException].
   Future<void> publish(Itinerary it) {
+    final doc = itineraryDoc(it, creatorId: uid, creator: it.creator);
+    if (!fitsInDoc(doc)) return Future.error(const DocumentTooLargeException());
     final batch = _db.batch();
-    // Satu jatah foto untuk seluruh dokumen (batas Firestore 1 MiB): sampul dulu, lalu foto stop.
-    final photos = PhotoBudget();
-    final coverData = encodePhoto(it.cover, photos);
-    batch.set(_db.collection('itineraries').doc(it.id), {
-      'creatorId': uid,
-      'creatorName': it.creator.name,
-      'creatorHandle': it.creator.handle,
-      'title': it.title,
-      'city': it.city,
-      'region': it.region,
-      'days': it.days,
-      'cover': it.cover,
-      'coverData': coverData,
-      // Hanya video yang sudah di Cloudinary; berkas di HP tidak bisa diputar akun lain.
-      'video': _remoteVideo(it.video),
-      'music': it.music?.toMap(),
-      'adopted': it.adopted,
-      'likes': it.likes,
-      'tags': it.tags,
-      'desc': it.desc,
-      'dayTitles': it.dayTitles,
-      'lodging': it.lodging,
-      'publishedAt': fs.Timestamp.fromDate(it.publishedAt),
-      // Kredit itinerary asal (diterbitkan dari trip hasil adopt). Patokan pembanding tidak ikut terbit.
-      if (it.basedOn != null) 'basedOn': it.basedOn!.toMap(),
-      // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
-      'plan': [
-        for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
-      ],
-    });
+    batch.set(_db.collection('itineraries').doc(it.id), doc);
     // Draftnya dihapus dalam batch yang sama: kalau publish gagal, draft tetap ada.
     batch.delete(_sub(uid, 'drafts').doc(it.id));
     return batch.commit();
@@ -236,30 +212,25 @@ class DataService {
   /// creatorId, publishedAt, dan angka gabungan tidak dikirim, supaya countersValid di rules tetap lolos
   /// dan posisi di feed tidak berubah. Video yang belum terunggah (`vid:`) tidak dikirim: video lama tetap,
   /// alamat yang baru menyusul lewat onVideoUploaded setelah unggahan selesai.
+  /// Isi diambil dari [itineraryDoc] (sama dengan publish). Terlalu besar: tidak dikirim, gagal dengan
+  /// [DocumentTooLargeException] (layar tetap di editor).
   Future<void> updateItinerary(Itinerary it, Creator me) {
-    final photos = PhotoBudget();
-    final coverData = encodePhoto(it.cover, photos);
+    final doc = itineraryDoc(it, creatorId: uid, creator: me);
+    if (!fitsInDoc(doc)) return Future.error(const DocumentTooLargeException());
+    // Video yang belum terunggah (`vid:`) tidak dikirim: video lama tetap sampai unggahan selesai.
+    final localVideo = it.video?.startsWith('vid:') ?? false;
     return _db.collection('itineraries').doc(it.id).update({
-      'creatorName': me.name,
-      'creatorHandle': me.handle,
-      'title': it.title,
-      'city': it.city,
-      'region': it.region,
-      'days': it.days,
-      'cover': it.cover,
-      'coverData': coverData,
-      if (!(it.video?.startsWith('vid:') ?? false)) 'video': _remoteVideo(it.video),
-      'music': it.music?.toMap(),
-      'tags': it.tags,
-      'desc': it.desc,
-      'dayTitles': it.dayTitles,
-      'lodging': it.lodging,
-      'plan': [
-        for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
-      ],
+      for (final k in _editableKeys)
+        if (doc.containsKey(k) && !(k == 'video' && localVideo)) k: doc[k],
       'updatedAt': fs.FieldValue.serverTimestamp(),
     });
   }
+
+  /// Field yang dikirim "Ubah itinerary" (lihat [updateItinerary]).
+  static const _editableKeys = [
+    'creatorName', 'creatorHandle', 'title', 'city', 'region', 'days', 'cover', 'coverData',
+    'video', 'music', 'tags', 'desc', 'dayTitles', 'lodging', 'plan',
+  ];
 
   /// Ubah itinerary: foto dan video baru diunggah dulu (sama seperti publish), lalu disimpan.
   /// Melempar kalau gagal, supaya layar tetap di editor dan perubahan tidak hilang.
@@ -594,3 +565,42 @@ int tintOf(String id) => id.codeUnits.fold(0, (a, c) => a + c) % 6;
 
 /// Alamat video yang bisa diputar siapa saja (https), selain itu null.
 String? _remoteVideo(Object? v) => v is String && v.startsWith('https://') ? v : null;
+
+/// Isi dokumen itineraries/{id} persis seperti yang ditulis publish. Dipakai juga updateItinerary
+/// (sebagian field) dan cek ukuran di halaman Publish ([itineraryFits]), supaya ukuran dihitung dari
+/// data yang sama. Satu jatah foto untuk seluruh dokumen (batas Firestore 1 MiB): sampul dulu, lalu foto stop.
+Map<String, dynamic> itineraryDoc(Itinerary it, {required String creatorId, required Creator creator}) {
+  final photos = PhotoBudget();
+  final coverData = encodePhoto(it.cover, photos);
+  return {
+    'creatorId': creatorId,
+    'creatorName': creator.name,
+    'creatorHandle': creator.handle,
+    'title': it.title,
+    'city': it.city,
+    'region': it.region,
+    'days': it.days,
+    'cover': it.cover,
+    'coverData': coverData,
+    // Hanya video yang sudah di Cloudinary; berkas di HP tidak bisa diputar akun lain.
+    'video': _remoteVideo(it.video),
+    'music': it.music?.toMap(),
+    'adopted': it.adopted,
+    'likes': it.likes,
+    'tags': it.tags,
+    'desc': it.desc,
+    'dayTitles': it.dayTitles,
+    'lodging': it.lodging,
+    'publishedAt': fs.Timestamp.fromDate(it.publishedAt),
+    // Kredit itinerary asal (diterbitkan dari trip hasil adopt). Patokan pembanding tidak ikut terbit.
+    if (it.basedOn != null) 'basedOn': it.basedOn!.toMap(),
+    // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
+    'plan': [
+      for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
+    ],
+  };
+}
+
+/// True kalau dokumen [itineraryDoc] untuk [it] muat dalam batas ukuran satu dokumen Firestore.
+bool itineraryFits(Itinerary it, {required String creatorId, required Creator creator}) =>
+    fitsInDoc(itineraryDoc(it, creatorId: creatorId, creator: creator));

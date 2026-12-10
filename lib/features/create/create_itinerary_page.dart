@@ -5,7 +5,7 @@ import '../shell/home_shell.dart';
 import '../trips/trip_forms.dart' show LeaveChoice, confirmLeave;
 import 'day_editor_page.dart';
 import 'post_music_picker.dart';
-import 'publish_page.dart' show publishChecks;
+import 'publish_page.dart' show kSizeCheckLabel, publishChecks;
 
 const tagOptions = ['Alam', 'Kuliner', 'Budaya', 'Sejarah', 'Hemat', 'Keluarga', 'Petualangan'];
 
@@ -158,9 +158,15 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
   /// ([publishChecks]). Syarat belum terpenuhi: snack alasan pertama, tetap di halaman.
   /// Gagal atau offline: snack "Coba lagi", perubahan tetap ada di salinan.
   Future<void> _saveEditAndClose(Itinerary original) async {
-    final failed = publishChecks(d, editOf: original).where((c) => !c.$2).firstOrNull;
+    final failed = publishChecks(d, app: AppScope.read(context), editOf: original).where((c) => !c.$2).firstOrNull;
     if (failed != null) {
-      showNgSnack(context, 'Belum bisa disimpan. Syarat belum terpenuhi: ${failed.$1}.', kind: SnackKind.error);
+      showNgSnack(
+        context,
+        failed.$1 == kSizeCheckLabel
+            ? 'Perubahan belum tersimpan. ${DocumentTooLargeException.message}'
+            : 'Belum bisa disimpan. Syarat belum terpenuhi: ${failed.$1}.',
+        kind: SnackKind.error,
+      );
       return;
     }
     setState(() => saving = true);
@@ -172,10 +178,14 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
       setState(() => saving = false);
       showNgSnack(
         context,
-        e is OfflineException ? 'Tidak ada koneksi. Perubahan belum disimpan dan masih ada di layar.' : 'Gagal menyimpan. Perubahanmu masih ada di layar.',
+        e is OfflineException
+            ? 'Tidak ada koneksi. Perubahan belum disimpan dan masih ada di layar.'
+            : e is DocumentTooLargeException
+                ? 'Perubahan belum tersimpan. ${DocumentTooLargeException.message}'
+                : 'Gagal menyimpan. Perubahanmu masih ada di layar.',
         kind: SnackKind.error,
-        action: 'Coba lagi',
-        onAction: () => _saveEditAndClose(original),
+        action: e is DocumentTooLargeException ? null : 'Coba lagi',
+        onAction: e is DocumentTooLargeException ? null : () => _saveEditAndClose(original),
       );
       return;
     }
@@ -288,14 +298,19 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
                       value: '${d.days} hari',
                       trailing: 'expand_more',
                       onTap: () async {
+                        // Tanpa batas atas; minimal 1 hari.
+                        var pick = d.days;
                         final n = await showNgSheet<int>(
                           context,
                           title: 'Durasi itinerary',
-                          scroll: true,
-                          builder: (ctx) => Column(
-                            children: [
-                              for (var k = 1; k <= 7; k++) RadioRow(title: '$k hari', selected: k == d.days, onTap: () => Navigator.pop(ctx, k)),
-                            ],
+                          builder: (ctx) => StatefulBuilder(
+                            builder: (ctx, set) => Gap(
+                              16,
+                              children: [
+                                Center(child: NgStepper(value: pick, unit: ' hari', max: null, onChanged: (v) => set(() => pick = v))),
+                                NgButton('Pakai $pick hari', expand: true, onPressed: () => Navigator.pop(ctx, pick)),
+                              ],
+                            ),
                           ),
                         );
                         if (n != null && await _confirmCut(n)) _setDays(n);
