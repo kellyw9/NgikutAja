@@ -80,6 +80,7 @@ class FriendService {
     app.onActivityVisibility = (visible) => _run(visible ? publishPresence(online: true) : _db.collection('presence').doc(uid).delete());
     app.onWatchChat = messages;
     app.onSearchPeople = search;
+    app.onFindByHandle = findByHandle;
     app.onMatchContacts = matchContacts;
     app.onPhoneChanged = (phone) => _run(savePhone(phone));
     app.onProfileChanged = (me) => _run(publishProfile(me));
@@ -350,6 +351,17 @@ class FriendService {
       for (final d in snap.docs)
         if (d.id != uid) _person(d.id, d.data()),
     ];
+  }
+
+  /// Akun dengan username persis [handle] (dengan atau tanpa @, huruf besar/kecil diabaikan). Null = tidak ada.
+  /// Akun sendiri ikut dikembalikan, supaya pemanggil bisa memberi pesan "Ini akunmu sendiri".
+  Future<Person?> findByHandle(String handle) async {
+    final t = handle.trim().toLowerCase().replaceFirst('@', '');
+    if (t.isEmpty) return null;
+    final snap = await _profiles.where('handleLower', isEqualTo: '@$t').limit(1).get();
+    if (snap.docs.isEmpty) return null;
+    final d = snap.docs.first;
+    return _person(d.id, d.data());
   }
 
   /// Nomor dari kontak HP yang terdaftar di NgikutAja. Nomor tidak dikirim, hanya hash-nya yang dicari.

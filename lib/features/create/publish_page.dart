@@ -5,6 +5,20 @@ import '../explore/itinerary_detail_page.dart';
 import '../trips/schedule_logic.dart';
 import 'create_itinerary_page.dart';
 
+/// Syarat terbit / simpan perubahan: (label, terpenuhi). Dipakai halaman Publish dan
+/// "Simpan dan keluar" di langkah 1 mode ubah, supaya syaratnya tidak ditulis dua kali.
+/// [editOf] null = terbit pertama; syarat "ada kegiatan yang diubah" hanya untuk draft dari trip hasil adopt.
+List<(String, bool)> publishChecks(Itinerary d, {Itinerary? editOf}) {
+  final adapted = editOf == null ? d.basedOn : null;
+  return [
+    ('Judul terisi', d.title.trim().isNotEmpty),
+    ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
+    ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
+    ('Maksimal 7 hari', d.plan.length <= 7),
+    if (adapted != null) ('Ada kegiatan yang diubah dari itinerary asal', d.baseline != null && stopsChanged(d.baseline!, d.plan)),
+  ];
+}
+
 /// Langkah 5: Publish Itinerary.
 class PublishPage extends StatefulWidget {
   const PublishPage({super.key, required this.d, this.editOf});
@@ -51,14 +65,7 @@ class _PublishPageState extends State<PublishPage> {
     final app = AppScope.of(context);
     final adapted = widget.editOf == null ? d.basedOn : null;
     final changed = d.baseline != null && stopsChanged(d.baseline!, d.plan);
-    final checks = [
-      ('Judul terisi', d.title.trim().isNotEmpty),
-      ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
-      ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
-      ('Maksimal 7 hari', d.plan.length <= 7),
-      // Draft dari trip hasil adopt: hanya saat terbit pertama, bukan di mode ubah.
-      if (adapted != null) ('Ada kegiatan yang diubah dari itinerary asal', changed),
-    ];
+    final checks = publishChecks(d, editOf: widget.editOf);
     final ready = checks.every((c) => c.$2);
     final total = d.plan.fold<int>(0, (a, x) => a + x.fold(0, (b, s) => b + s.cost));
 

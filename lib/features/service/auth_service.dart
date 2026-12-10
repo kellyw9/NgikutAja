@@ -70,7 +70,8 @@ class AuthService {
 
 String authErrorMessage(String code) => switch (code) {
   'email-already-in-use' => 'Email ini sudah terdaftar. Masuk saja.',
-  'weak-password' => 'Password terlalu lemah.',
+  'weak-password' => 'Password terlalu lemah. Pakai minimal 8 karakter.',
+  'password-does-not-meet-requirements' => 'Password belum memenuhi syarat. Pakai minimal 8 karakter.',
   'invalid-email' => 'Format email belum benar.',
   'network-request-failed' => 'Tidak ada koneksi internet.',
   'too-many-requests' => 'Terlalu banyak percobaan. Coba lagi nanti.',

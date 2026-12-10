@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../shell/home_shell.dart';
+import '../trips/trip_forms.dart' show LeaveChoice, confirmLeave;
 import 'day_editor_page.dart';
 import 'post_music_picker.dart';
+import 'publish_page.dart' show publishChecks;
 
 const tagOptions = ['Alam', 'Kuliner', 'Budaya', 'Sejarah', 'Hemat', 'Keluarga', 'Petualangan'];
 
@@ -36,6 +38,9 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
   late final city = TextEditingController(text: d.region);
   bool tried = false;
   bool touched = false;
+
+  /// Mode ubah: sedang menyimpan lewat "Simpan dan keluar". Selama itu back diabaikan.
+  bool saving = false;
 
   bool get titleOk => title.text.trim().isNotEmpty;
 
@@ -127,25 +132,56 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     if (r != null && r.isNotEmpty && !d.tags.contains(r)) setState(() => d.tags = [...d.tags, r]);
   }
 
-  /// Mode ubah: keluar tanpa simpan. Perubahan dihitung dari isi salinan dibanding aslinya.
-  /// Tidak ada "Simpan draft": salinan ini bukan draft dan tidak boleh masuk Trip Saya.
+  /// Mode ubah: keluar dari salinan itinerary terbit. Perubahan dihitung dari isi salinan dibanding aslinya.
+  /// Tiga pilihan sama dengan Customize. "Simpan dan keluar" menyimpan ke server, bukan ke draft:
+  /// salinan ini bukan draft dan tidak boleh masuk Trip Saya.
   Future<bool> _confirmDiscardEdit(Itinerary original) async {
     _apply();
     final app = AppScope.read(context);
     if (contentKey(d) != contentKey(original)) {
-      final r = await showNgDialog(
-        context,
-        title: 'Buang perubahan?',
-        body: 'Perubahan pada itinerary ini belum disimpan.',
-        actions: const [
-          DialogAction('Lanjut mengedit', kind: BtnKind.primary, value: false),
-          DialogAction('Buang perubahan', kind: BtnKind.dangerText, value: true),
-        ],
-      );
-      if (r != true) return false;
+      final choice = await confirmLeave(context, body: 'Perubahan pada itinerary ini belum disimpan.');
+      switch (choice) {
+        case LeaveChoice.keep:
+          return false;
+        case LeaveChoice.save:
+          if (mounted) await _saveEditAndClose(original);
+          return false;
+        case LeaveChoice.discard:
+          break;
+      }
     }
     if (identical(app.editing, d)) app.editing = null;
     return true;
+  }
+
+  /// "Simpan dan keluar" di mode ubah: syarat sama dengan tombol "Simpan perubahan" di Publish
+  /// ([publishChecks]). Syarat belum terpenuhi: snack alasan pertama, tetap di halaman.
+  /// Gagal atau offline: snack "Coba lagi", perubahan tetap ada di salinan.
+  Future<void> _saveEditAndClose(Itinerary original) async {
+    final failed = publishChecks(d, editOf: original).where((c) => !c.$2).firstOrNull;
+    if (failed != null) {
+      showNgSnack(context, 'Belum bisa disimpan. Syarat belum terpenuhi: ${failed.$1}.', kind: SnackKind.error);
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      await AppScope.read(context).saveItineraryEdit(original, d);
+    } catch (e) {
+      debugPrint('Gagal menyimpan perubahan itinerary: $e');
+      if (!mounted) return;
+      setState(() => saving = false);
+      showNgSnack(
+        context,
+        e is OfflineException ? 'Tidak ada koneksi. Perubahan belum disimpan dan masih ada di layar.' : 'Gagal menyimpan. Perubahanmu masih ada di layar.',
+        kind: SnackKind.error,
+        action: 'Coba lagi',
+        onAction: () => _saveEditAndClose(original),
+      );
+      return;
+    }
+    if (!mounted) return;
+    showNgSnack(context, 'Perubahan itinerary tersimpan.', kind: SnackKind.success);
+    Navigator.of(context).popUntil((r) => r.settings.name == 'itinerary' || r.isFirst);
   }
 
   Future<bool> _confirmClose() async {
@@ -157,26 +193,30 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     if (!dirty || widget.draft != null) {
       if (widget.draft != null) {
         _apply();
-        // Draft lama: perubahan langkah 1 ikut tersimpan otomatis (TripStore menyimpan saat AppState berubah).
+        // Draft lama: tanpa dialog. Draft ini sudah ada di Trip Saya dan setiap perubahan (langkah 1,
+        // day editor, form aktivitas) tersimpan otomatis lewat touch() (TripStore menyimpan saat
+        // AppState berubah), jadi tidak pernah ada perubahan yang belum tersimpan untuk ditanyakan.
         AppScope.read(context).touch();
       }
       return true;
     }
-    final r = await showNgDialog(
+    // Draft baru: tiga pilihan sama dengan Customize; "Simpan dan keluar" = simpan sebagai draft.
+    switch (await confirmLeave(
       context,
       title: 'Simpan sebagai draft?',
       body: 'Itinerary ini belum disimpan. Draft bisa dilanjutkan dari Trip Saya.',
-      actions: const [
-        DialogAction('Simpan draft', kind: BtnKind.primary, value: 'save'),
-        DialogAction('Buang', kind: BtnKind.dangerText, value: 'drop'),
-      ],
-    );
-    if (r == 'save' && mounted) {
-      _apply();
-      saveDraftAndClose(context, d);
-      return false;
+    )) {
+      case LeaveChoice.save:
+        if (mounted) {
+          _apply();
+          saveDraftAndClose(context, d);
+        }
+        return false;
+      case LeaveChoice.discard:
+        return true;
+      case LeaveChoice.keep:
+        return false;
     }
-    return r == 'drop';
   }
 
   @override
@@ -193,7 +233,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
+        if (didPop || saving) return;
         if (await _confirmClose() && context.mounted) Navigator.pop(context);
       },
       child: Scaffold(

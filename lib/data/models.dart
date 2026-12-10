@@ -357,10 +357,15 @@ enum MemberRole {
 }
 
 class Member {
-  Member({required this.name, required this.handle, required this.role, required this.tint, this.joined, this.uid});
+  Member({required this.name, required this.handle, required this.role, required this.tint, this.joined, this.uid, this.invitedUid});
 
   /// UID akun anggota. Null untuk data lama (anggota hanya teks handle, belum terhubung ke akun).
   final String? uid;
+
+  /// UID akun yang diundang tapi belum bergabung (sementara, sampai alur undangan Shared Trip Tahap 3).
+  /// Sengaja tidak diisi ke [uid]: rules trips melarang pemilik menambah memberIds langsung, jadi anggota
+  /// ini disimpan di legacyMembers dan belum bisa membuka trip.
+  final String? invitedUid;
   final String name;
   final String handle;
   MemberRole role;

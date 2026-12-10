@@ -4,7 +4,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/colors.dart';
 import 'core/text.dart';
 import 'data/app_state.dart';
-import 'features/auth/reset_password_page.dart';
 import 'features/service/data_service.dart';
 import 'navigation/auth_wrapper.dart';
 import 'widgets/connectivity_banner.dart';
@@ -27,14 +26,6 @@ class NgikutAjaApp extends StatelessWidget {
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, child) => ConnectivityBanner(child: child ?? const SizedBox.shrink()),
         home: const AuthWrapper(),
-        onGenerateRoute: (settings) {
-          // Tautan dari email reset password: /reset-password?email=...
-          final uri = Uri.parse(settings.name ?? '/');
-          if (uri.path == '/reset-password') {
-            return MaterialPageRoute(builder: (_) => NewPasswordPage(email: uri.queryParameters['email'] ?? ''));
-          }
-          return null;
-        },
       ),
     );
   }

@@ -974,6 +974,10 @@ class AppState extends ChangeNotifier {
   /// Cari akun dari username atau nama. Dipasang FriendService; tanpa login mencari di data contoh.
   Future<List<Person>> Function(String q)? onSearchPeople;
 
+  /// Cari satu akun dari username persis (profiles.handleLower). Dipasang FriendService;
+  /// tanpa login dicari di data contoh. Hasil null = username tidak terdaftar.
+  Future<Person?> Function(String handle)? onFindByHandle;
+
   /// Cocokkan nomor HP dari kontak dengan akun NgikutAja. Null = belum tersambung ke server.
   Future<List<Person>> Function(List<String> phones)? onMatchContacts;
 
@@ -1411,11 +1415,51 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void inviteMember(Trip t, String handle, MemberRole role) {
-    final h = handle.trim().startsWith('@') ? handle.trim() : '@${handle.trim()}';
-    final name = h.substring(1);
+  /// Periksa calon anggota trip sebelum diundang (sementara, sampai alur undangan Shared Trip Tahap 3).
+  /// Hasil (akun, null) kalau boleh diundang, atau (null, pesan error) kalau ditolak.
+  Future<(Person?, String?)> checkInvitee(Trip t, String input) async {
+    final v = input.trim();
+    if (v.contains('@') && !v.startsWith('@')) return (null, 'Undang pakai username, misalnya @budi.');
+    final name = v.replaceFirst('@', '').trim();
+    if (name.length < 2) return (null, 'Isi username anggota, misalnya @budi.');
+    final h = '@$name';
+    final lower = h.toLowerCase();
+    if (lower == me.handle.toLowerCase()) return (null, 'Ini akunmu sendiri.');
+    if (t.members.any((m) => m.handle.toLowerCase() == lower)) return (null, '$h sudah ada di trip ini.');
+    Person? p;
+    try {
+      final remote = onFindByHandle;
+      if (remote != null && !online) throw const OfflineException();
+      p = remote != null
+          ? await remote(h).timeout(const Duration(seconds: 15))
+          : searchLocal(name).where((x) => x.handle.toLowerCase() == lower).firstOrNull;
+    } catch (e) {
+      debugPrint('Gagal memeriksa username $h: $e');
+      return (null, 'Tidak bisa memeriksa username. Cek koneksi lalu coba lagi.');
+    }
+    if (p == null) return (null, 'Username $h belum terdaftar di NgikutAja.');
+    final id = p.id;
+    if (id.isNotEmpty && (id == _uid || id == me.id)) return (null, 'Ini akunmu sendiri.');
+    final ph = p.handle.toLowerCase();
+    if (t.members.any((m) => (id.isNotEmpty && (m.uid == id || m.invitedUid == id)) || m.handle.toLowerCase() == ph)) {
+      return (null, '${p.handle} sudah ada di trip ini.');
+    }
+    return (p, null);
+  }
+
+  /// Tambah [p] (hasil [checkInvitee]) sebagai undangan tertunda: nama asli dari profil, UID di
+  /// [Member.invitedUid]. [Member.uid] sengaja kosong; rules trips menolak pemilik menambah memberIds,
+  /// dan penolakan itu menggagalkan seluruh tulisan trip. Anggota ini tersimpan di legacyMembers.
+  void inviteMember(Trip t, Person p, MemberRole role) {
     t.members.add(
-      Member(name: name, handle: h, role: role, tint: t.members.length % 6, joined: '${today.day} ${monthsShort[today.month - 1]} ${today.year}'),
+      Member(
+        name: p.name,
+        handle: p.handle,
+        role: role,
+        tint: p.tint,
+        joined: '${today.day} ${monthsShort[today.month - 1]} ${today.year}',
+        invitedUid: p.id.isEmpty ? null : p.id,
+      ),
     );
     notifyListeners();
   }

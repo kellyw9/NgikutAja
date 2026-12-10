@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../widgets/ui.dart';
 import 'login_page.dart';
+import 'password_rules.dart';
 import '../service/auth_service.dart';
 
 String maskEmail(String e) {
@@ -82,6 +83,8 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                     Text('Atur ulang password', style: AppText.h1),
                     const SizedBox(height: 8),
                     Text('Masukkan email akunmu. Kami kirim tautan untuk membuat password baru.', style: AppText.body.muted),
+                    const SizedBox(height: 8),
+                    Text('Password baru minimal $kMinPassword karakter.', style: AppText.small.muted),
                     const SizedBox(height: 24),
                     NgField(
                       label: 'Email',
@@ -125,7 +128,9 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
   }
 }
 
-/// 1.5 Buat password baru. Dibuka dari tautan di email (rute /reset-password?email=...).
+/// 1.5 Buat password baru (tampilan saja). Reset yang berjalan memakai tautan email Firebase,
+/// dan password baru diketik di halaman web Firebase; halaman ini belum dibuka dari mana pun
+/// selain tes tampilan. Aturannya sama dengan register (password_rules.dart).
 class NewPasswordPage extends StatefulWidget {
   const NewPasswordPage({super.key, required this.email});
   final String email;
@@ -139,19 +144,13 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
   final p2 = TextEditingController();
   bool o1 = true, o2 = true, tried = false;
 
-  String? get e1 {
-    if (!tried) return null;
-    final p = p1.text;
-    if (p.length < 8) return 'Minimal 8 karakter';
-    if (!(RegExp(r'[A-Za-z]').hasMatch(p) && RegExp(r'\d').hasMatch(p))) return 'Campur huruf dan angka';
-    return null;
-  }
+  String? get e1 => tried ? validateNewPassword(p1.text) : null;
 
-  String? get e2 => p2.text.isNotEmpty && p2.text != p1.text ? 'Password belum sama' : null;
+  String? get e2 => p2.text.isEmpty && !tried ? null : validateConfirmPassword(p1.text, p2.text);
 
   void _save() {
     setState(() => tried = true);
-    if (e1 != null || e2 != null || p2.text.isEmpty) return;
+    if (validateNewPassword(p1.text) != null || validateConfirmPassword(p1.text, p2.text) != null) return;
     AppScope.read(context).resetPassword(widget.email, p1.text);
     resetTo(context, const LoginPage());
     showNgSnack(context, 'Password baru tersimpan. Silakan masuk.', kind: SnackKind.success);
@@ -190,7 +189,7 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
                       controller: p1,
                       obscure: o1,
                       onChanged: (_) => setState(() {}),
-                      helper: 'Minimal 8 karakter, campur huruf dan angka.',
+                      helper: 'Minimal $kMinPassword karakter.',
                       error: e1,
                       trailing: ObscureToggle(obscured: o1, onTap: () => setState(() => o1 = !o1)),
                     ),
@@ -201,7 +200,7 @@ class _NewPasswordPageState extends State<NewPasswordPage> {
                       controller: p2,
                       obscure: o2,
                       onChanged: (_) => setState(() {}),
-                      error: e2 ?? (tried && p2.text.isEmpty ? 'Ketik ulang password baru' : null),
+                      error: e2,
                       trailing: ObscureToggle(obscured: o2, onTap: () => setState(() => o2 = !o2)),
                     ),
                     const Spacer(),

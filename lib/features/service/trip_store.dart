@@ -387,7 +387,7 @@ class TripStore {
     for (final m in t.members) {
       final id = m.uid ?? (m.role == MemberRole.owner ? owner : null);
       if (id == null) {
-        legacy.add({...show(m), 'role': m.role.name});
+        legacy.add({...show(m), 'role': m.role.name, if (m.invitedUid != null) 'invitedUid': m.invitedUid});
         continue;
       }
       roles[id] = id == owner ? MemberRole.owner.name : m.role.name;
@@ -416,7 +416,7 @@ Trip _tripFromDoc(String id, _Json m, AppState app) {
   t.members = [
     for (final uid in _strings(m['memberIds']))
       if (roles[uid] is String) _memberFrom(uid, roles[uid] as String, info[uid] as Map?),
-    // Anggota lama tanpa UID: hanya untuk tampilan ("belum terhubung").
+    // Anggota lama tanpa UID: hanya untuk tampilan ("belum terhubung"). Dengan invitedUid: diundang, belum bergabung.
     for (final x in _maps(m['legacyMembers']))
       Member(
         name: x['name'] as String? ?? 'Anggota',
@@ -424,6 +424,7 @@ Trip _tripFromDoc(String id, _Json m, AppState app) {
         role: MemberRole.values.asNameMap()[x['role']] ?? MemberRole.viewer,
         tint: (x['tint'] as num?)?.toInt() ?? 0,
         joined: x['joined'] as String?,
+        invitedUid: x['invitedUid'] as String?,
       ),
   ];
   return t;

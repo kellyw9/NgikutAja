@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../widgets/ui.dart';
 
@@ -14,7 +13,6 @@ class MembersPage extends StatelessWidget {
     MemberRole.viewer => PillKind.neutral,
   };
 
-  String _link(Trip t) => 'ngikutaja.app/t/${t.id}';
 
   Future<void> _remove(BuildContext context, Member m) async {
     final app = AppScope.read(context);
@@ -52,7 +50,10 @@ class MembersPage extends StatelessWidget {
                     children: [
                       Text(m.name, style: AppText.h2),
                       const SizedBox(height: 2),
-                      Text('${m.handle}${m.joined != null ? ', bergabung ${m.joined}' : ''}', style: AppText.small.muted),
+                      Text(
+                        '${m.handle}${m.joined != null ? ', ${m.invitedUid != null ? 'diundang' : 'bergabung'} ${m.joined}' : ''}',
+                        style: AppText.small.muted,
+                      ),
                     ],
                   ),
                 ),
@@ -83,11 +84,15 @@ class MembersPage extends StatelessWidget {
     );
   }
 
+  /// Undang anggota (sementara, sampai alur undangan Shared Trip Tahap 3): username diperiksa ke
+  /// profil akun, lalu disimpan sebagai undangan tertunda (pill "Diundang"). Link undangan belum
+  /// ditampilkan karena belum bisa dipakai.
   void _invite(BuildContext context) {
     final app = AppScope.read(context);
     final input = TextEditingController();
     var role = MemberRole.editor;
     String? err;
+    var checking = false;
     showNgSheet<void>(
       context,
       title: 'Undang anggota',
@@ -96,7 +101,7 @@ class MembersPage extends StatelessWidget {
         builder: (ctx, set) => Gap(
           16,
           children: [
-            NgField(label: 'Username atau email', icon: 'person_add', controller: input, hint: '@username', error: err, autofocus: true),
+            NgField(label: 'Username', icon: 'person_add', controller: input, hint: '@username', error: err, autofocus: true),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -116,45 +121,32 @@ class MembersPage extends StatelessWidget {
                 ),
               ],
             ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 2, 2, 2),
-              decoration: BoxDecoration(color: AppColors.ground, borderRadius: BorderRadius.circular(AppRadius.inner)),
-              child: Row(
-                children: [
-                  const AppIcon('link', size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(_link(trip), style: AppText.body, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ),
-                  NgButton(
-                    'Salin link',
-                    kind: BtnKind.text,
-                    size: BtnSize.md,
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: 'https://${_link(trip)}'));
-                      if (ctx.mounted) showNgSnack(ctx, 'Link undangan disalin.');
-                    },
-                  ),
-                ],
-              ),
-            ),
             NgButton(
               'Kirim undangan',
               expand: true,
-              onPressed: () {
-                final v = input.text.trim();
-                if (v.length < 3) {
-                  set(() => err = 'Isi username atau email anggota');
-                  return;
-                }
-                if (trip.members.any((m) => m.handle.toLowerCase() == (v.startsWith('@') ? v : '@$v').toLowerCase())) {
-                  set(() => err = 'Orang ini sudah ada di trip');
-                  return;
-                }
-                app.inviteMember(trip, v.contains('@') && !v.startsWith('@') ? '@${v.split('@').first}' : v, role);
-                Navigator.pop(ctx);
-                showNgSnack(context, 'Undangan terkirim ke $v.', kind: SnackKind.success);
-              },
+              loading: checking,
+              onPressed: checking
+                  ? null
+                  : () async {
+                      set(() {
+                        checking = true;
+                        err = null;
+                      });
+                      final (p, e) = await app.checkInvitee(trip, input.text);
+                      if (!ctx.mounted) return;
+                      if (p == null) {
+                        set(() {
+                          checking = false;
+                          err = e;
+                        });
+                        return;
+                      }
+                      app.inviteMember(trip, p, role);
+                      Navigator.pop(ctx);
+                      if (context.mounted) {
+                        showNgSnack(context, '${p.handle} ditambahkan. Akses ke trip aktif setelah fitur undangan tersedia.', kind: SnackKind.success);
+                      }
+                    },
             ),
           ],
         ),
@@ -165,7 +157,8 @@ class MembersPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final ownerIsMe = trip.members.isNotEmpty && trip.members.first.handle == app.me.handle;
+    // Pemilik ditentukan dari UID (ownerId), bukan dari handle yang bisa diganti.
+    final ownerIsMe = app.isOwner(trip);
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(title: 'Anggota trip', sub: trip.title),
@@ -198,11 +191,18 @@ class MembersPage extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 const SizedBox(height: 2),
-                                Text(trip.members[i].handle, style: AppText.small.muted),
+                                Text(
+                                  trip.members[i].invitedUid != null ? '${trip.members[i].handle}, ${trip.members[i].role.label}' : trip.members[i].handle,
+                                  style: AppText.small.muted,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ],
                             ),
                           ),
-                          Pill(trip.members[i].role.label, kind: _kind(trip.members[i].role)),
+                          trip.members[i].invitedUid != null
+                              ? const Pill('Diundang', kind: PillKind.warning)
+                              : Pill(trip.members[i].role.label, kind: _kind(trip.members[i].role)),
                           const SizedBox(width: 8),
                           i > 0 && ownerIsMe ? const AppIcon('chevron_right', size: 20, color: AppColors.muted) : const SizedBox(width: 20),
                         ],

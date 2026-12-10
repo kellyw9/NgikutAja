@@ -6,6 +6,7 @@ import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import 'login_page.dart';
 import 'interest_page.dart';
+import 'password_rules.dart';
 import 'terms_page.dart';
 
 /// 1.4 Register.
@@ -27,13 +28,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   static const _linkBlue = Color(0xFF1558B0);
 
-  (double, String, Color) get strength {
-    final p = pass.text;
-    if (p.isEmpty) return (0, 'Minimal 8 karakter', AppColors.sunk);
-    if (p.length < 8) return (.33, 'Terlalu pendek, minimal 8 karakter', AppColors.negative);
-    final mixed = RegExp(r'[A-Za-z]').hasMatch(p) && RegExp(r'\d').hasMatch(p);
-    return mixed && p.length >= 10 ? (1, 'Kuat', AppColors.positive) : (.66, 'Cukup kuat, minimal 8 karakter', AppColors.positive);
-  }
+  (double, String, Color) get strength => passwordStrength(pass.text);
 
   /// Semua email yang formatnya benar diterima (Gmail, email kampus, dan lainnya).
   String? get emailFormatErr => validateEmail(email.text.trim());
@@ -46,10 +41,22 @@ class _RegisterPageState extends State<RegisterPage> {
     return null;
   }
 
-  String? get confirmErr => confirm.text.isNotEmpty && confirm.text != pass.text ? 'Password belum sama' : null;
+  /// Error password baru tampil setelah tombol "Buat akun" ditekan (aturan di password_rules.dart).
+  String? get passErr => tried ? validateNewPassword(pass.text) : null;
+
+  /// "Password belum sama" langsung saat mengetik; "Ketik ulang password" setelah tombol ditekan.
+  String? get confirmErr {
+    if (confirm.text.isEmpty && !tried) return null;
+    return validateConfirmPassword(pass.text, confirm.text);
+  }
 
   bool get valid =>
-      name.text.trim().isNotEmpty && emailFormatErr == null && emailErr == null && pass.text.length >= 8 && confirm.text == pass.text && agreed;
+      name.text.trim().isNotEmpty &&
+      emailFormatErr == null &&
+      emailErr == null &&
+      validateNewPassword(pass.text) == null &&
+      validateConfirmPassword(pass.text, confirm.text) == null &&
+      agreed;
 
     Future<void> _submit() async {
     setState(() => tried = true);
@@ -136,7 +143,8 @@ class _RegisterPageState extends State<RegisterPage> {
                         controller: pass,
                         obscure: ob1,
                         onChanged: refresh,
-                        hint: 'Minimal 8 karakter',
+                        hint: 'Minimal $kMinPassword karakter',
+                        error: passErr,
                         textInputAction: TextInputAction.next,
                         autofillHints: const [AutofillHints.newPassword],
                         trailing: ObscureToggle(obscured: ob1, onTap: () => setState(() => ob1 = !ob1)),
@@ -211,7 +219,8 @@ class _RegisterPageState extends State<RegisterPage> {
                       if (tried && !agreed) Text('Setujui Syarat & Ketentuan untuk melanjutkan', style: AppText.small.c(AppColors.negative)),
                       const Spacer(),
                       const SizedBox(height: 20),
-                      NgButton('Buat akun', expand: true, loading: loading, onPressed: valid ? _submit : null),
+                      // Selalu bisa ditekan: menekan saat isian belum lengkap menampilkan error di setiap kolom.
+                      NgButton('Buat akun', expand: true, loading: loading, onPressed: loading ? null : _submit),
                       const SizedBox(height: 12),
                       Center(
                         child: Wrap(
