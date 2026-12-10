@@ -1,0 +1,29 @@
+{
+  "name": "ngikutaja",
+  "version": "1.0.0",
+  "description": "Tugas Besar Pemrograman Mobile",
+  "main": "index.js",
+  "directories": {
+    "lib": "lib",
+    "test": "test"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kellyw9/NgikutAja.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/kellyw9/NgikutAja/issues"
+  },
+  "homepage": "https://github.com/kellyw9/NgikutAja#readme",
+  "dependencies": {
+    "csv-parser": "^3.2.1",
+    "firebase-admin": "^14.6.0"
+  }
+}

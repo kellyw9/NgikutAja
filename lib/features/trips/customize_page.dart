@@ -316,12 +316,6 @@ class _CustomizePageState extends State<CustomizePage> {
       },
       child: Scaffold(
         backgroundColor: AppColors.ground,
-        appBar: NgAppBar(
-          title: 'Customize trip',
-          back: 'close',
-          onBack: () => Navigator.maybePop(context),
-          // Satu tombol simpan saja: "Simpan perubahan" di bawah, yang juga menampilkan status menyimpan.
-        ),
         body: ListView(
           padding: const EdgeInsets.only(bottom: 20),
           children: [

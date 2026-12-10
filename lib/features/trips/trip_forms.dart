@@ -134,12 +134,6 @@ class _EditStopPageState extends State<EditStopPage> {
     final editing = s != null;
     return Scaffold(
       backgroundColor: AppColors.ground,
-      appBar: NgAppBar(
-        title: editing ? 'Edit aktivitas' : 'Tambah aktivitas',
-        sub: widget.dayLabel,
-        back: 'close',
-        actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: _save)],
-      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
         children: [
@@ -307,11 +301,6 @@ class _EditTripInfoPageState extends State<EditTripInfoPage> {
     final app = AppScope.of(context);
     return Scaffold(
       backgroundColor: AppColors.ground,
-      appBar: NgAppBar(
-        title: 'Edit informasi trip',
-        back: 'close',
-        actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: _save)],
-      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
         children: [

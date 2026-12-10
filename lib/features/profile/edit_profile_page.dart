@@ -103,12 +103,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
       },
       child: Scaffold(
         backgroundColor: AppColors.ground,
-        appBar: NgAppBar(
-          title: 'Edit profil',
-          back: 'close',
-          onBack: () => Navigator.maybePop(context),
-          actions: [NgButton('Simpan', kind: BtnKind.text, size: BtnSize.md, onPressed: dirty ? _save : null)],
-        ),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
           children: [

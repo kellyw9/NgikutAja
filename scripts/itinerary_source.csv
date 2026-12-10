@@ -1,0 +1,70 @@
+﻿template_id,title,region,duration_days,day,sequence,place_name,city,start_time,end_time,activity,source_url
+SUM001,Explore Medan Heritage,Medan,1,1,1,Istana Maimun,Medan,09:00,11:00,Wisata sejarah,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM001,Explore Medan Heritage,Medan,1,1,2,Masjid Raya Al-Mashun,Medan,13:00,14:00,Wisata arsitektur dan religi,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM001,Explore Medan Heritage,Medan,1,1,3,Tjong A Fie Mansion,Medan,15:00,16:30,Wisata sejarah,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM002,Medan City Break,Medan,2,1,1,Istana Maimun,Medan,09:00,11:00,Wisata sejarah,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM002,Medan City Break,Medan,2,1,2,Masjid Raya Al-Mashun,Medan,13:00,14:00,Wisata arsitektur,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM002,Medan City Break,Medan,2,2,1,Museum Negeri Sumatera Utara,Medan,09:00,11:00,Wisata museum,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM002,Medan City Break,Medan,2,2,2,Pusat Pasar,Medan,13:00,15:00,Belanja oleh-oleh,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM003,Medan Culture and Food,Medan,3,1,1,Tjong A Fie Mansion,Medan,09:00,11:00,Wisata sejarah,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM003,Medan Culture and Food,Medan,3,1,2,Kesawan,Medan,13:00,15:00,Jelajah kawasan heritage,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM003,Medan Culture and Food,Medan,3,2,1,Istana Maimun,Medan,09:00,11:00,Wisata sejarah,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM003,Medan Culture and Food,Medan,3,2,2,Pusat Pasar,Medan,13:00,15:00,Belanja oleh-oleh,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM003,Medan Culture and Food,Medan,3,3,1,Masjid Raya Al-Mashun,Medan,09:00,10:30,Wisata arsitektur,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM003,Medan Culture and Food,Medan,3,3,2,Merdeka Walk,Medan,12:00,14:00,Kuliner dan ruang publik,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM004,Deli Serdang Nature Escape,Deli Serdang,2,1,1,Air Terjun Dua Warna,"Sibolangit, Deli Serdang",08:00,12:00,Trekking dan wisata alam,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM004,Deli Serdang Nature Escape,Deli Serdang,2,2,1,Kawasan wisata Sibolangit,"Sibolangit, Deli Serdang",09:00,12:00,Wisata alam,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM005,Binjai Day Trip,Binjai,1,1,1,Taman Selfie Binjai,Binjai,09:00,11:00,Rekreasi keluarga,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM005,Binjai Day Trip,Binjai,1,1,2,Taman Merdeka Binjai,Binjai,13:00,15:00,Wisata kota,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM006,Berastagi Weekend,Karo,2,1,1,Pasar Buah Berastagi,"Berastagi, Karo",09:00,11:00,Wisata pasar dan buah lokal,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM006,Berastagi Weekend,Karo,2,1,2,Bukit Gundaling,"Berastagi, Karo",15:00,17:00,Menikmati panorama,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM006,Berastagi Weekend,Karo,2,2,1,Taman Alam Lumbini,"Dolat Rayat, Karo",09:00,11:00,Wisata taman dan budaya,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM006,Berastagi Weekend,Karo,2,2,2,Pemandian Air Panas Sidebuk-debuk,Karo,13:00,15:00,Relaksasi,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM007,Karo Highlands Explorer,Karo,3,1,1,Bukit Gundaling,"Berastagi, Karo",08:00,10:00,Menikmati panorama,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM007,Karo Highlands Explorer,Karo,3,1,2,Pasar Buah Berastagi,"Berastagi, Karo",13:00,15:00,Wisata pasar,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM007,Karo Highlands Explorer,Karo,3,2,1,Gunung Sibayak,Karo,04:00,09:00,Pendakian gunung,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM007,Karo Highlands Explorer,Karo,3,3,1,Air Terjun Sipiso-piso,"Merek, Karo",09:00,11:00,Wisata air terjun,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM008,Parapat Lake Toba Escape,Simalungun,2,1,1,Parapat,"Girsang Sipangan Bolon, Simalungun",13:00,15:00,Wisata tepi Danau Toba,https://www.indonesia.travel/id/en/travel-ideas/adventure/lake-toba-all-day-your-perfect-adventure-getaway
+SUM008,Parapat Lake Toba Escape,Simalungun,2,2,1,Batu Gantung,"Parapat, Simalungun",09:00,11:00,Wisata alam dengan perahu,https://www.indonesia.travel/id/en/travel-ideas/adventure/lake-toba-all-day-your-perfect-adventure-getaway
+SUM008,Parapat Lake Toba Escape,Simalungun,2,2,2,Pantai Bebas Parapat,"Parapat, Simalungun",13:00,15:00,Wisata tepi danau,https://www.indonesia.travel/id/en/travel-ideas/adventure/lake-toba-all-day-your-perfect-adventure-getaway
+SUM009,Samosir Culture and Nature,Samosir,3,1,1,Desa Tomok,Samosir,09:00,11:00,Wisata budaya Batak,https://www.indonesia.travel/id/en/travel-ideas/adventure/lake-toba-all-day-your-perfect-adventure-getaway
+SUM009,Samosir Culture and Nature,Samosir,3,1,2,Makam Raja Sidabutar,"Tomok, Samosir",11:00,12:00,Wisata sejarah,https://www.indonesia.travel/id/en/travel-ideas/adventure/lake-toba-all-day-your-perfect-adventure-getaway
+SUM009,Samosir Culture and Nature,Samosir,3,2,1,Desa Ambarita,Samosir,09:00,11:00,Wisata budaya dan sejarah,https://www.indonesia.travel/id/en/travel-ideas/adventure/lake-toba-all-day-your-perfect-adventure-getaway
+SUM009,Samosir Culture and Nature,Samosir,3,2,2,Batu Hoda Beach,Samosir,14:00,16:00,Wisata pantai dan danau,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM009,Samosir Culture and Nature,Samosir,3,3,1,Menara Pandang Tele,Samosir,09:00,10:30,Menikmati panorama Danau Toba,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM009,Samosir Culture and Nature,Samosir,3,3,2,Air Terjun Efrata,Samosir,11:00,13:00,Wisata air terjun,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM010,Toba Scenic Route,Toba,2,1,1,Balige,Toba,10:00,12:00,Wisata kota tepi danau,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM010,Toba Scenic Route,Toba,2,1,2,Museum Batak TB Silalahi Center,"Balige, Toba",13:00,15:00,Wisata museum dan budaya,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM010,Toba Scenic Route,Toba,2,2,1,Pantai Lumban Bulbul,"Balige, Toba",09:00,11:00,Wisata pantai dan danau,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM010,Toba Scenic Route,Toba,2,2,2,Bukit Pahoda,"Balige, Toba",15:00,17:00,Menikmati panorama,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM011,Dairi and Paropo Lakeside,Dairi,1,1,1,Paropo,"Silahisabungan, Dairi",10:00,12:00,Wisata tepi Danau Toba,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM011,Dairi and Paropo Lakeside,Dairi,1,1,2,Silalahi,"Silahisabungan, Dairi",14:00,16:00,Wisata desa dan panorama danau,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM012,North Tapanuli Viewpoints,Tapanuli Utara,1,1,1,Huta Ginjang,"Muara, Tapanuli Utara",09:00,11:00,Menikmati panorama Danau Toba,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM012,North Tapanuli Viewpoints,Tapanuli Utara,1,1,2,Muara,Tapanuli Utara,13:00,15:00,Wisata kawasan danau,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM013,Bukit Lawang Nature Trip,Langkat,3,1,1,Bukit Lawang,"Bahorok, Langkat",13:00,16:00,Wisata alam dan susur sungai,https://kualanamuairport.id/en/discover/wisata
+SUM013,Bukit Lawang Nature Trip,Langkat,3,2,1,Gunung Leuser National Park,"Bahorok, Langkat",08:00,13:00,Trekking hutan dengan pemandu resmi,https://kualanamuairport.id/en/discover/wisata
+SUM013,Bukit Lawang Nature Trip,Langkat,3,3,1,Bukit Lawang,"Bahorok, Langkat",08:00,10:00,Jelajah desa dan kawasan wisata,https://kualanamuairport.id/en/discover/wisata
+SUM014,Tangkahan Eco Adventure,Langkat,3,1,1,Tangkahan,"Batang Serangan, Langkat",13:00,16:00,Wisata alam dan sungai,https://kualanamuairport.id/en/discover/wisata
+SUM014,Tangkahan Eco Adventure,Langkat,3,2,1,Kawasan Ekowisata Tangkahan,"Batang Serangan, Langkat",08:00,12:00,Jelajah hutan dengan pemandu lokal,https://kualanamuairport.id/en/discover/wisata
+SUM014,Tangkahan Eco Adventure,Langkat,3,3,1,Tangkahan,"Batang Serangan, Langkat",08:00,10:00,Wisata desa dan alam,https://kualanamuairport.id/en/discover/wisata
+SUM015,Nias Culture and Beach,Nias Selatan,4,1,1,Desa Adat Bawomataluo,Nias Selatan,09:00,12:00,Wisata budaya dan rumah tradisional,https://kualanamuairport.id/en/discover/wisata
+SUM015,Nias Culture and Beach,Nias Selatan,4,2,1,Pantai Sorake,"Teluk Dalam, Nias Selatan",09:00,12:00,Wisata pantai dan selancar,https://kualanamuairport.id/en/discover/wisata
+SUM015,Nias Culture and Beach,Nias Selatan,4,3,1,Pantai Lagundri,"Teluk Dalam, Nias Selatan",09:00,12:00,Wisata pantai,https://kualanamuairport.id/en/discover/wisata
+SUM015,Nias Culture and Beach,Nias Selatan,4,4,1,Kota Gunungsitoli,Gunungsitoli,09:00,11:00,Wisata kota dan budaya,https://kualanamuairport.id/en/discover/wisata
+SUM016,Sibolga Coastal Escape,Tapanuli Tengah,3,1,1,Pantai Pandan,"Pandan, Tapanuli Tengah",09:00,12:00,Wisata pantai,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM016,Sibolga Coastal Escape,Tapanuli Tengah,3,2,1,Pulau Mursala,Tapanuli Tengah,08:00,14:00,Wisata bahari dengan kapal lokal,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM016,Sibolga Coastal Escape,Tapanuli Tengah,3,3,1,Kawasan Kota Sibolga,Sibolga,09:00,11:00,Wisata kota dan pesisir,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM017,Mandailing Natal Nature Route,Mandailing Natal,3,1,1,Kawasan Pantai Natal,"Natal, Mandailing Natal",09:00,12:00,Wisata pantai,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM017,Mandailing Natal Nature Route,Mandailing Natal,3,2,1,Panyabungan,Mandailing Natal,09:00,11:00,Wisata kota dan budaya lokal,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM017,Mandailing Natal Nature Route,Mandailing Natal,3,3,1,Kawasan Taman Nasional Batang Gadis,Mandailing Natal,08:00,12:00,Wisata alam dengan izin dan pemandu,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM018,South Tapanuli Nature,Tapanuli Selatan,2,1,1,Danau Siais,"Angkola Sangkunur, Tapanuli Selatan",09:00,12:00,Wisata danau,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM018,South Tapanuli Nature,Tapanuli Selatan,2,2,1,Kawasan Sipirok,Tapanuli Selatan,09:00,11:00,Wisata dataran tinggi,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM019,Padangsidimpuan City Break,Padangsidimpuan,1,1,1,Pusat Kota Padangsidimpuan,Padangsidimpuan,09:00,11:00,Wisata kota,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM019,Padangsidimpuan City Break,Padangsidimpuan,1,1,2,Kawasan perkebunan salak,Padangsidimpuan,13:00,15:00,Wisata agro dan produk lokal,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM020,North Sumatra Highlights Loop,Medan - Langkat - Karo - Samosir,7,1,1,Istana Maimun,Medan,09:00,11:00,Wisata sejarah,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM020,North Sumatra Highlights Loop,Medan - Langkat - Karo - Samosir,7,2,1,Bukit Lawang,"Bahorok, Langkat",09:00,13:00,Wisata alam dan trekking berpemandu,https://kualanamuairport.id/en/discover/wisata
+SUM020,North Sumatra Highlights Loop,Medan - Langkat - Karo - Samosir,7,3,1,Bukit Gundaling,"Berastagi, Karo",09:00,11:00,Menikmati panorama,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra
+SUM020,North Sumatra Highlights Loop,Medan - Langkat - Karo - Samosir,7,4,1,Air Terjun Sipiso-piso,"Merek, Karo",09:00,11:00,Wisata air terjun,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM020,North Sumatra Highlights Loop,Medan - Langkat - Karo - Samosir,7,5,1,Desa Tomok,Samosir,09:00,11:00,Wisata budaya Batak,https://www.indonesia.travel/id/en/travel-ideas/adventure/lake-toba-all-day-your-perfect-adventure-getaway
+SUM020,North Sumatra Highlights Loop,Medan - Langkat - Karo - Samosir,7,6,1,Menara Pandang Tele,Samosir,09:00,11:00,Menikmati panorama Danau Toba,https://www.indonesia.travel/id/id/travel-ideas/adventure/pertama-ke-danau-toba-5-wisata-danau-toba-yang-menarik-ini-wajib-kamu-kunjungi
+SUM020,North Sumatra Highlights Loop,Medan - Langkat - Karo - Samosir,7,7,1,Pusat Pasar,Medan,09:00,11:00,Belanja oleh-oleh,https://www.indonesia.travel/id/en/destination/sumatra/north-sumatra

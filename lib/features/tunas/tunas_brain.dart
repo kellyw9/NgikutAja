@@ -12,7 +12,10 @@ const geminiModel = String.fromEnvironment('GEMINI_MODEL', defaultValue: 'gemini
 /// Token debug App Check dari dart_defines.json, didaftarkan sekali di Firebase Console > App Check >
 /// Manage debug tokens. Selama APK dibagikan langsung (bukan lewat Play Store), Play Integrity tidak
 /// akan lolos, jadi token ini juga dipakai di build rilis. Kosongkan saat rilis ke Play Store.
-const _appCheckDebugToken = String.fromEnvironment('APP_CHECK_DEBUG_TOKEN');
+const _appCheckDebugToken = String.fromEnvironment(
+  'APP_CHECK_DEBUG_TOKEN',
+  defaultValue: '51e2377a-e93f-42e9-8ee0-bc037cb60999',
+);
 
 Future<void>? _appCheckReady;
 
