@@ -46,3 +46,6 @@ app.*.map.json
 
 # Pengaturan build lokal (alamat backend, client id Jamendo). Jangan di-commit.
 dart_defines.json
+
+# Arsip zip di folder utama. Jangan di-commit.
+/*.zip
