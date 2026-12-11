@@ -1,4 +1,3 @@
-
 const { initializeApp, cert } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const fs = require("fs");
@@ -6,98 +5,133 @@ const csv = require("csv-parser");
 
 const serviceAccount = require("./serviceAccountKey.json");
 
-initializeApp({
-  credential: cert(serviceAccount),
-});
+initializeApp({ credential: cert(serviceAccount) });
 
 const db = getFirestore();
+const only = process.argv.slice(2);
+
+// Katalog tempat dipakai untuk mengisi lat/lng, placeId, dan kategori stop.
+// Tanpa ini check-in GPS di Travel Mode tidak punya titik untuk dicocokkan.
+const places = {};
+for (const p of JSON.parse(fs.readFileSync("places.json", "utf-8"))) {
+  places[p.id] = p;
+}
+
+// Kategori di app: makan, budaya, alam, sosial, lainnya.
+const CATS = new Set(["makan", "budaya", "alam", "sosial", "lainnya"]);
+
+const toTime = (value) => (value || "08:00").replace(":", ".");
+
 const rows = [];
 
 fs.createReadStream("matched_itinerary.csv")
   .pipe(csv({
-    mapHeaders: ({ header }) => header.replace(/^\uFEFF/, "").trim()
-    }))
-  .on("data", row => {
-    if (!row.template_id || !row.place_name) {
-        console.error("Baris CSV tidak valid:", row);
-        process.exit(1);
-    }
-
-    rows.push(row);
-    })
+    mapHeaders: ({ header }) => header.replace(/^\uFEFF/, "").trim(),
+  }))
+  .on("data", (row) => rows.push(row))
   .on("end", async () => {
     try {
-      const trips = {};
+      const itineraries = {};
+      let withPoint = 0;
+      let withoutPoint = 0;
 
       for (const row of rows) {
-        const id = row.template_id;
+        if (!row.template_id || !row.place_name) {
+          throw new Error("Ada baris CSV yang tidak valid.");
+        }
 
-        if (!trips[id]) {
-          trips[id] = {
+        const id = row.template_id;
+        if (only.length && !only.includes(id)) continue;
+
+        if (!itineraries[id]) {
+          itineraries[id] = {
             title: row.title,
-            description: `Itinerary perjalanan ${row.title}`,
-            destination: row.region,
-            durationDays: Number(row.duration_days),
-            days: {},
+            city: row.city || row.region,
+            region: row.region,
+            days: Number(row.duration_days),
+            cover: null,
+            plan: [],
           };
         }
 
-        const dayId = `day_${row.day}`;
-
-        if (!trips[id].days[dayId]) {
-          trips[id].days[dayId] = [];
+        const dayIndex = Number(row.day) - 1;
+        while (itineraries[id].plan.length <= dayIndex) {
+          itineraries[id].plan.push({ stops: [] });
         }
 
-        trips[id].days[dayId].push({
-          tripId: id,
-          dayId,
-          placeName: row.place_name,
-          description: row.activity || "",
-          category: null,
-          startTime: row.start_time || null,
-          durationMinutes: null,
-          cost: null,
-          note: row.source_url || null,
-          location: null,
-          order: Number(row.sequence),
+        const place = row.place_id ? places[row.place_id] : null;
+        if (place) withPoint++;
+        else withoutPoint++;
+
+        const stopPhoto = row.photo_url || (place ? place.photo : null) || null;
+
+        // Pakai foto stop pertama yang valid sebagai cover itinerary
+        if (!itineraries[id].cover && stopPhoto) {
+          itineraries[id].cover = stopPhoto;
+        }
+
+        itineraries[id].plan[dayIndex].stops.push({
+          start: toTime(row.start_time),
+          end: toTime(row.end_time),
+          name: row.place_name,
+          cat: place && CATS.has(place.cat) ? place.cat : "lainnya",
+          cost: 0,
+          photo: stopPhoto,
+          note: null,
+          desc: row.activity || "",
+          address: row.city || row.region || null,
+          lat: place ? place.lat : null,
+          lng: place ? place.lng : null,
+          placeId: place ? place.id : null,
         });
       }
 
-      for (const [id, trip] of Object.entries(trips)) {
-        const tripRef = db.collection("public_trips").doc(id);
+      const ids = Object.keys(itineraries);
+      if (!ids.length) throw new Error("Tidak ada template yang cocok dengan filter.");
 
-        await tripRef.set({
-          title: trip.title,
-          description: trip.description,
-          destination: trip.destination,
-          durationDays: trip.durationDays,
-          ownerId: "public",
-          creatorId: "system",
-          tripStatus: "template",
-          memberIds: [],
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+      const batch = db.batch();
 
-        for (const [dayId, stops] of Object.entries(trip.days)) {
-          const dayRef = tripRef.collection("days").doc(dayId);
+      for (const id of ids) {
+        const item = itineraries[id];
+        const ref = db.collection("itineraries").doc(id);
+        const existing = await ref.get();
 
-          await dayRef.set({
-            tripId: id,
-            dayNumber: Number(dayId.replace("day_", "")),
+        const content = {
+          title: item.title,
+          city: item.city,
+          region: item.region,
+          days: item.days,
+          cover: item.cover || null,
+          desc: `Itinerary perjalanan ${item.title}`,
+          plan: item.plan,
+        };
+
+        if (existing.exists) {
+          // Template lama: perbarui isinya saja, jangan reset likes, adopted, atau tanggal publish.
+          batch.update(ref, content);
+        } else {
+          batch.set(ref, {
+            creatorId: "system",
+            creatorName: "NgikutAja",
+            creatorHandle: "ngikutaja",
+            cover: item.cover || null,
+            video: null,
+            music: null,
+            adopted: 0,
+            likes: 0,
+            tags: [],
+            dayTitles: [],
+            lodging: 0,
+            publishedAt: FieldValue.serverTimestamp(),
+            ...content,
           });
-
-          for (const stop of stops) {
-            await dayRef
-              .collection("stops")
-              .doc(`stop_${stop.order}`)
-              .set(stop);
-          }
         }
-
-        console.log(`Berhasil: ${id} - ${trip.title}`);
       }
 
-      console.log(`Selesai. Total ${Object.keys(trips).length} itinerary.`);
+      await batch.commit();
+
+      console.log(`Berhasil mengimpor ${ids.length} itinerary: ${ids.join(", ")}`);
+      console.log(`Stop dengan titik GPS: ${withPoint}, tanpa titik: ${withoutPoint}`);
       process.exit(0);
     } catch (error) {
       console.error("Gagal mengimpor:", error);

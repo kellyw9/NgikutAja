@@ -7,7 +7,7 @@ import '../../data/places.dart';
 import 'tunas_tools.dart';
 
 /// Model Gemini untuk Tunas. Bisa diganti saat build: `--dart-define=GEMINI_MODEL=<nama model>`.
-const geminiModel = String.fromEnvironment('GEMINI_MODEL', defaultValue: 'gemini-4-hydrogen');
+const geminiModel = String.fromEnvironment('GEMINI_MODEL', defaultValue: 'gemini-3.5-flash-lite'); 
 
 /// Token debug App Check dari dart_defines.json, didaftarkan sekali di Firebase Console > App Check >
 /// Manage debug tokens. Selama APK dibagikan langsung (bukan lewat Play Store), Play Integrity tidak
