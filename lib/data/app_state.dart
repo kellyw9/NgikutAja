@@ -33,6 +33,9 @@ class DocumentTooLargeException implements Exception {
 
 /// Trip bersama sudah diubah anggota lain sejak dimuat. Perubahan tidak disimpan
 /// supaya tidak menimpa perubahan orang lain.
+/// Batas anggota satu trip (pemilik + anggota + undangan yang menunggu). Rules memakai angka yang sama.
+const maxTripMembers = 20;
+
 class TripConflictException implements Exception {
   const TripConflictException();
 
@@ -374,6 +377,9 @@ class AppState extends ChangeNotifier {
     liked.clear();
     transactions = [];
     notifications = [];
+    incomingInvites = [];
+    tripInvites.clear();
+    _answering.clear();
     myFollowers = [];
     myFollowing = [];
     friends = [];
@@ -1399,6 +1405,9 @@ class AppState extends ChangeNotifier {
   /// Diisi TripStore: true kalau isi [Trip] sudah melebihi batas ukuran satu dokumen Firestore.
   bool Function(Trip t)? onTripTooLarge;
 
+  /// Diisi TripStore: muat satu trip dari server ke Trip Saya (mis. setelah menerima undangan).
+  Future<void> Function(String tripId)? onFetchTrip;
+
   /// Muat ulang trip ke versi terbaru di server. Tanpa Firebase tidak melakukan apa-apa.
   Future<void> reloadTrip(Trip t) async {
     await onReloadTrip?.call(t);
@@ -1479,7 +1488,136 @@ class AppState extends ChangeNotifier {
     if (t.members.any((m) => (id.isNotEmpty && (m.uid == id || m.invitedUid == id)) || m.handle.toLowerCase() == ph)) {
       return (null, '${p.handle} sudah ada di trip ini.');
     }
+    if (id.isNotEmpty && pendingInvitesOf(t).any((i) => i.toUid == id)) {
+      return (null, '${p.handle} sudah diundang dan belum menjawab.');
+    }
+    // Anggota akun + undangan yang masih menunggu (rules juga membatasi jumlah memberIds).
+    final count = t.members.where((m) => m.uid != null || m.invitedUid != null).length + pendingInvitesOf(t).length;
+    if (count >= maxTripMembers) return (null, 'Trip sudah penuh (maksimal $maxTripMembers orang).');
     return (p, null);
+  }
+
+  // ---------------- undangan trip (invites/) ----------------
+  /// Undangan masuk yang masih menunggu, dari invites/ (dipasang InviteService).
+  List<TripInvite> incomingInvites = [];
+
+  /// Undangan keluar per trip milik akun ini (semua status), dari invites/ (dipasang InviteService).
+  final Map<String, List<TripInvite>> tripInvites = {};
+
+  /// Undangan masuk yang sedang dijawab (tombol tidak bisa ditekan dua kali, notifikasinya tidak hilang).
+  final Set<String> _answering = {};
+
+  /// Undangan yang masih menunggu untuk [t] (halaman Anggota).
+  List<TripInvite> pendingInvitesOf(Trip t) => [...?tripInvites[t.id]?.where((i) => i.pending)];
+
+  /// Diisi InviteService: tulis undangan pending. False = invites/ belum aktif di server (ditolak).
+  Future<bool> Function(TripInvite i)? onSendInvite;
+
+  /// Diisi InviteService: hapus undangan (Batalkan).
+  Future<void> Function(TripInvite i)? onCancelInvite;
+
+  /// Diisi InviteService: terima/tolak di server. Null = berhasil; selain itu pesan untuk pengguna.
+  Future<String?> Function(TripInvite i, bool accept)? onAnswerTripInvite;
+
+  /// Undang [p] (hasil [checkInvitee]). True = undangan sungguhan terkirim ke invites/.
+  /// False = fitur undangan di server belum aktif (atau mode demo): disimpan dengan cara sementara
+  /// ([inviteMember], pill "Diundang"). Offline atau gagal kirim: melempar error.
+  Future<bool> sendInvite(Trip t, Person p, MemberRole role) async {
+    final send = onSendInvite;
+    if (send == null || p.id.isEmpty) {
+      inviteMember(t, p, role);
+      return false;
+    }
+    if (!online) throw const OfflineException();
+    final i = TripInvite(
+      tripId: t.id,
+      tripTitle: t.title,
+      fromUid: _uid ?? '',
+      fromName: me.name,
+      toUid: p.id,
+      role: role == MemberRole.editor ? MemberRole.editor : MemberRole.viewer,
+      toName: p.name,
+      toHandle: p.handle,
+      toTint: p.tint,
+      createdAt: DateTime.now(),
+    );
+    if (!await send(i)) {
+      inviteMember(t, p, role);
+      return false;
+    }
+    (tripInvites[t.id] ??= [])
+      ..removeWhere((x) => x.toUid == i.toUid)
+      ..add(i);
+    notifyListeners();
+    return true;
+  }
+
+  /// Batalkan undangan yang masih menunggu (dokumennya dihapus). Offline atau gagal: melempar error.
+  Future<void> cancelInvite(TripInvite i) async {
+    final cancel = onCancelInvite;
+    if (cancel == null) return;
+    if (!online) throw const OfflineException();
+    await cancel(i);
+    tripInvites[i.tripId]?.removeWhere((x) => x.id == i.id);
+    notifyListeners();
+  }
+
+  /// Hasil pantauan undangan keluar untuk satu trip (InviteService). Akun lain diabaikan.
+  void applyTripInvites(String uid, String tripId, List<TripInvite> list) {
+    if (uid != _uid) return;
+    tripInvites[tripId] = list;
+    notifyListeners();
+  }
+
+  static const _invitePrefix = 'invite_';
+
+  /// Hasil pantauan undangan masuk (InviteService): ditampilkan sebagai notifikasi undangan.
+  /// Yang sudah dijawab di HP ini tetap tampil dengan pill-nya; yang dibatalkan pemilik hilang.
+  void applyIncomingInvites(String uid, List<TripInvite> list) {
+    if (uid != _uid) return;
+    incomingInvites = list;
+    final old = {for (final n in notifications) if (n.id.startsWith(_invitePrefix)) n.id: n};
+    notifications.removeWhere((n) => n.id.startsWith(_invitePrefix) && n.inviteState == null && !_answering.contains(n.id));
+    final shown = {for (final n in notifications) n.id};
+    final now = DateTime.now();
+    notifications.insertAll(0, [
+      for (final i in list)
+        if (!shown.contains('$_invitePrefix${i.id}'))
+          AppNotification(
+            id: '$_invitePrefix${i.id}',
+            kind: NotifKind.invite,
+            icon: 'group',
+            lead: i.fromName,
+            text: ' mengundangmu ke trip "${i.tripTitle}" (${i.role.label}).',
+            time: i.createdAt == null
+                ? 'Baru saja'
+                : '${i.createdAt!.hour.toString().padLeft(2, '0')}.${i.createdAt!.minute.toString().padLeft(2, '0')}',
+            today: i.createdAt == null || (i.createdAt!.year == now.year && i.createdAt!.month == now.month && i.createdAt!.day == now.day),
+            unread: old['$_invitePrefix${i.id}']?.unread ?? true,
+          ),
+    ]);
+    notifyListeners();
+  }
+
+  /// Jawab undangan dari halaman Notifikasi. Hasil: (berhasil, pesan untuk snack; null = tanpa snack).
+  /// Undangan contoh (mode demo) dijawab di HP saja, seperti sebelumnya.
+  Future<(bool, String?)> respondInvite(AppNotification n, bool accept) async {
+    final i = incomingInvites.where((x) => '$_invitePrefix${x.id}' == n.id).firstOrNull;
+    final answer = onAnswerTripInvite;
+    if (i == null || answer == null) {
+      answerInvite(n, accept);
+      return (true, accept ? 'Undangan diterima. Trip muncul setelah pemilik menyimpan anggotanya.' : null);
+    }
+    if (!online) return (false, 'Tidak ada koneksi. Undangan belum dijawab, coba lagi setelah tersambung.');
+    if (!_answering.add(n.id)) return (false, null);
+    try {
+      final err = await answer(i, accept);
+      if (err != null) return (false, err);
+      answerInvite(n, accept);
+      return (true, accept ? 'Kamu bergabung ke trip "${i.tripTitle}". Trip ada di Trip Saya.' : null);
+    } finally {
+      _answering.remove(n.id);
+    }
   }
 
   /// Tambah [p] (hasil [checkInvitee]) sebagai undangan tertunda: nama asli dari profil, UID di

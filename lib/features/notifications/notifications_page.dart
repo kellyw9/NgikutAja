@@ -194,13 +194,21 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             NgButton(
                               'Terima',
                               size: BtnSize.md,
-                              onPressed: () {
-                                app.answerInvite(n, true);
-                                showNgSnack(context, 'Undangan diterima. Trip muncul setelah pemilik menyimpan anggotanya.', kind: SnackKind.success);
+                              onPressed: () async {
+                                final (ok, msg) = await app.respondInvite(n, true);
+                                if (msg != null && context.mounted) showNgSnack(context, msg, kind: ok ? SnackKind.success : SnackKind.error);
                               },
                             ),
                             const SizedBox(width: 8),
-                            NgButton('Tolak', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => app.answerInvite(n, false)),
+                            NgButton(
+                              'Tolak',
+                              kind: BtnKind.secondary,
+                              size: BtnSize.md,
+                              onPressed: () async {
+                                final (ok, msg) = await app.respondInvite(n, false);
+                                if (msg != null && context.mounted) showNgSnack(context, msg, kind: ok ? SnackKind.success : SnackKind.error);
+                              },
+                            ),
                           ],
                         )
                       else

@@ -10,6 +10,7 @@ import '../../data/models.dart' show Creator;
 import '../../data/user_profile.dart';
 import 'data_service.dart';
 import 'friend_service.dart';
+import 'invite_service.dart';
 import 'photo_upload.dart';
 import 'push_service.dart';
 import 'social_service.dart';
@@ -333,6 +334,11 @@ void _syncData(AppState app, String uid) {
   UserService().claimOnLogin(app, uid, friends);
   friends.watch(app);
   friends.startPresence(app);
+  // Undangan trip bersama (invites/). Rules belum terpasang = dianggap kosong, kirim memakai cara sementara.
+  InviteService(uid)
+    ..connect(app)
+    ..watchIncoming(app)
+    ..watchOwned(app);
   // Trip dimuat setelah itinerary, supaya trip bisa dihubungkan ke itinerary asalnya.
   // Angka sosial juga menunggu itinerary, supaya itinerary pengguna dan contoh bisa dibedakan.
   data.load(app).then((_) {

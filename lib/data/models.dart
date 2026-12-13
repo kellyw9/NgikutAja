@@ -852,6 +852,42 @@ class AppNotification {
   String? inviteState; // null = belum dijawab, 'Diterima', 'Ditolak'
 }
 
+/// Undangan trip bersama: dokumen invites/{tripId}_{toUid}.
+/// status: 'pending' (menunggu), 'accepted' (bergabung), 'declined' (ditolak).
+class TripInvite {
+  TripInvite({
+    required this.tripId,
+    required this.tripTitle,
+    required this.fromUid,
+    required this.fromName,
+    required this.toUid,
+    required this.role,
+    this.status = 'pending',
+    this.toName = '',
+    this.toHandle = '',
+    this.toTint = 0,
+    this.createdAt,
+  });
+  final String tripId;
+  final String tripTitle;
+  final String fromUid;
+  final String fromName;
+  final String toUid;
+  final MemberRole role;
+  final String status;
+
+  /// Untuk tampilan di halaman Anggota pemilik (nama dan username yang diundang).
+  final String toName;
+  final String toHandle;
+  final int toTint;
+  final DateTime? createdAt;
+
+  String get id => docId(tripId, toUid);
+  bool get pending => status == 'pending';
+
+  static String docId(String tripId, String toUid) => '${tripId}_$toUid';
+}
+
 class LocalTip {
   LocalTip({required this.icon, required this.title, required this.text, required this.body, this.photo, this.author, this.updated});
   final String icon;

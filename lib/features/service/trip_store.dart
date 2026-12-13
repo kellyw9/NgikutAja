@@ -9,6 +9,7 @@ import '../../data/app_state.dart';
 import '../../data/models.dart';
 import 'data_service.dart';
 import 'doc_size.dart';
+import 'invite_service.dart' show inviteDoc;
 import 'offline_trips.dart';
 import 'photo_codec.dart';
 
@@ -104,8 +105,13 @@ class TripStore {
     app
       ..onSaveTripNow = store.saveNow
       ..onReloadTrip = store.reload
+      ..onFetchTrip = store.fetch
       ..onTripTooLarge = store.tooLarge;
     app.applyStored(uid, drafts: drafts, trips: trips);
+    // Latar belakang: anggota "Diundang" cara sementara diubah jadi undangan sungguhan.
+    for (final t in [...app.trips]) {
+      store._convertInvites(t);
+    }
     app.resolveTripSources(); // latar belakang: itinerary asal di luar feed
     app.addListener(_listener = store._save);
     store._save();
@@ -236,6 +242,95 @@ class TripStore {
     if (m == null) return;
     _assign(t, _tripFromDoc(snap.id, m, app));
     _remember(t);
+    _convertInvites(t);
+  }
+
+  /// Muat satu trip dari server ke Trip Saya (mis. setelah menerima undangan). Sudah ada: diperbarui.
+  Future<void> fetch(String id) async {
+    final snap = await _retry(() => _trips.doc(id).get().timeout(const Duration(seconds: 15)));
+    final m = snap.data();
+    if (m == null || !_current) return;
+    final fresh = _tripFromDoc(id, m, app);
+    final t = app.trips.where((x) => x.id == id).firstOrNull;
+    if (t != null) {
+      _assign(t, fresh);
+      _remember(t);
+    } else {
+      _remember(fresh);
+      app.trips.insert(0, fresh);
+    }
+    app.touch();
+  }
+
+  /// Trip yang sedang dikonversi (lihat [_convertInvites]).
+  final Set<String> _converting = {};
+
+  /// Pemilik: entri legacyMembers yang punya invitedUid (cara sementara) diubah jadi undangan di invites/
+  /// (kalau belum ada) dan dihapus dari legacyMembers, dalam SATU transaksi dengan cek version (ini
+  /// perubahan data anggota). Isi yang dipakai diambil dari server di dalam transaksi.
+  /// invites/ belum aktif (ditolak), bentrok, atau offline: entri sementara dibiarkan, tanpa pesan.
+  Future<void> _convertInvites(Trip t) async {
+    if (t.ownerId != uid || app.roleOf(t) != MemberRole.owner) return;
+    if (!t.members.any((m) => m.uid == null && m.invitedUid != null)) return;
+    if (!_current || !_converting.add(t.id)) return;
+    final key = 'trips/${t.id}';
+    final ref = _trips.doc(t.id);
+    final converted = <String>{};
+    var next = t.version;
+    try {
+      await _db.runTransaction((tx) async {
+        converted.clear();
+        final snap = await tx.get(ref);
+        final m = snap.data();
+        final current = (m?['version'] as num?)?.toInt();
+        if (m == null || current == null || current != t.version) throw const TripConflictException();
+        final legacy = _maps(m['legacyMembers']);
+        final invited = [for (final x in legacy) if (x['invitedUid'] is String) x];
+        if (invited.isEmpty) return;
+        final refs = [for (final x in invited) _db.collection('invites').doc(TripInvite.docId(t.id, x['invitedUid'] as String))];
+        final existing = [for (final r in refs) await tx.get(r)];
+        for (var k = 0; k < invited.length; k++) {
+          final x = invited[k];
+          converted.add(x['invitedUid'] as String);
+          if (existing[k].exists) continue;
+          tx.set(
+            refs[k],
+            inviteDoc(
+              TripInvite(
+                tripId: t.id,
+                tripTitle: m['title'] as String? ?? t.title,
+                fromUid: uid,
+                fromName: app.me.name,
+                toUid: x['invitedUid'] as String,
+                role: x['role'] == MemberRole.editor.name ? MemberRole.editor : MemberRole.viewer,
+                toName: x['name'] as String? ?? 'Anggota',
+                toHandle: x['handle'] as String? ?? '',
+                toTint: (x['tint'] as num?)?.toInt() ?? 0,
+              ),
+            ),
+          );
+        }
+        next = current + 1;
+        tx.update(ref, {
+          'legacyMembers': [for (final x in legacy) if (!converted.contains(x['invitedUid'])) x],
+          'version': next,
+          'updatedAt': fs.FieldValue.serverTimestamp(),
+        });
+      });
+      if (converted.isEmpty || !_current) return;
+      final role = app.roleOf(t);
+      final wasSaved = _saved[key] == _text(t, role);
+      t.members = [for (final x in t.members) if (!(x.uid == null && converted.contains(x.invitedUid))) x];
+      t.version = next;
+      _serverMembers[t.id] = _membersText(t);
+      // Isi trip tidak diubah transaksi ini: catatan pembanding hanya diperbarui kalau tadinya sudah sama.
+      if (wasSaved) _saved[key] = _text(t, role)!;
+      app.touch();
+    } catch (e) {
+      debugPrint('Undangan sementara di trip ${t.id} belum diubah: $e');
+    } finally {
+      _converting.remove(t.id);
+    }
   }
 
   // ---------------------------------------------------------------- SIMPAN

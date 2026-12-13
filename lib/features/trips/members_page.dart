@@ -84,9 +84,32 @@ class MembersPage extends StatelessWidget {
     );
   }
 
-  /// Undang anggota (sementara, sampai alur undangan Shared Trip Tahap 3): username diperiksa ke
-  /// profil akun, lalu disimpan sebagai undangan tertunda (pill "Diundang"). Link undangan belum
-  /// ditampilkan karena belum bisa dipakai.
+  Future<void> _cancelInvite(BuildContext context, TripInvite i) async {
+    final app = AppScope.read(context);
+    final r = await showNgDialog(
+      context,
+      icon: 'person_remove',
+      title: 'Batalkan undangan ${i.toHandle}?',
+      body: '${i.toName} tidak bisa lagi menerima undangan ke "${trip.title}".',
+      actions: const [
+        DialogAction('Batalkan undangan', kind: BtnKind.danger, value: true),
+        DialogAction('Kembali'),
+      ],
+    );
+    if (r != true) return;
+    try {
+      await app.cancelInvite(i);
+      if (context.mounted) showNgSnack(context, 'Undangan ${i.toHandle} dibatalkan.');
+    } catch (e) {
+      if (context.mounted) {
+        showNgSnack(context, e is OfflineException ? 'Tidak ada koneksi. Undangan belum dibatalkan.' : 'Undangan belum bisa dibatalkan. Coba lagi.', kind: SnackKind.error);
+      }
+    }
+  }
+
+  /// Undang anggota: username diperiksa ke profil akun, lalu dikirim sebagai undangan (invites/).
+  /// Fitur undangan di server belum aktif: disimpan dengan cara sementara (anggota "Diundang").
+  /// Link undangan belum ditampilkan karena belum bisa dipakai.
   void _invite(BuildContext context) {
     final app = AppScope.read(context);
     final input = TextEditingController();
@@ -141,10 +164,26 @@ class MembersPage extends StatelessWidget {
                         });
                         return;
                       }
-                      app.inviteMember(trip, p, role);
-                      Navigator.pop(ctx);
+                      final bool sent;
+                      try {
+                        sent = await app.sendInvite(trip, p, role);
+                      } catch (e) {
+                        if (!ctx.mounted) return;
+                        set(() {
+                          checking = false;
+                          err = e is OfflineException ? 'Tidak ada koneksi. Coba lagi setelah tersambung.' : 'Undangan belum terkirim. Coba lagi.';
+                        });
+                        return;
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
                       if (context.mounted) {
-                        showNgSnack(context, '${p.handle} ditambahkan. Akses ke trip aktif setelah fitur undangan tersedia.', kind: SnackKind.success);
+                        showNgSnack(
+                          context,
+                          sent
+                              ? '${p.handle} diundang. Dia bergabung setelah menerima undangan.'
+                              : '${p.handle} ditambahkan. Akses ke trip aktif setelah fitur undangan tersedia.',
+                          kind: SnackKind.success,
+                        );
                       }
                     },
             ),
@@ -207,6 +246,33 @@ class MembersPage extends StatelessWidget {
                           i > 0 && ownerIsMe ? const AppIcon('chevron_right', size: 20, color: AppColors.muted) : const SizedBox(width: 20),
                         ],
                       ),
+                    ),
+                  ),
+                ),
+              // Undangan yang belum dijawab (invites/).
+              for (final inv in app.pendingInvitesOf(trip))
+                SizedBox(
+                  height: 60,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 14, right: 4),
+                    child: Row(
+                      children: [
+                        Avatar(inv.toName, size: 36, tint: inv.toTint),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(inv.toName, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              const SizedBox(height: 2),
+                              Text('${inv.toHandle}, ${inv.role.label}', style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ],
+                          ),
+                        ),
+                        const Pill('Diundang', kind: PillKind.warning),
+                        if (ownerIsMe) NgButton('Batalkan', kind: BtnKind.text, size: BtnSize.md, onPressed: () => _cancelInvite(context, inv)),
+                      ],
                     ),
                   ),
                 ),
