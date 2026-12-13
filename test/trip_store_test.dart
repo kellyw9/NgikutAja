@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
+import 'package:ngikutaja/features/service/offline_trips.dart';
 import 'package:ngikutaja/features/service/trip_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -74,6 +76,78 @@ Map<String, dynamic> sharedTrip(String title, {String memberRole = 'viewer', int
   'legacyMembers': <Object>[],
   'version': version,
 };
+
+FirebaseException firestoreError(String code) => FirebaseException(plugin: 'cloud_firestore', code: code);
+
+/// Firestore palsu yang hasil query trips/, baca satu trips/{id}, atau transaksinya bisa diatur
+/// (meniru offline, hasil dari cache, atau ditolak rules). Null = perilaku normal.
+class TripsDb extends FakeFirebaseFirestore {
+  TripsDb({this.list, this.read});
+  final Future<QuerySnapshot<Map<String, dynamic>>> Function(Query<Map<String, dynamic>> q)? list;
+  final Future<DocumentSnapshot<Map<String, dynamic>>> Function(DocumentReference<Map<String, dynamic>> d)? read;
+
+  /// Semua transaksi ditolak permission-denied.
+  bool denyTransactions = false;
+
+  @override
+  CollectionReference<Map<String, dynamic>> collection(String path) {
+    final c = super.collection(path);
+    return path == 'trips' ? _Trips(c, this) : c;
+  }
+
+  @override
+  Future<T> runTransaction<T>(TransactionHandler<T> transactionHandler, {Duration timeout = const Duration(seconds: 30), int maxAttempts = 5}) {
+    if (denyTransactions) return Future.error(firestoreError('permission-denied'));
+    return super.runTransaction(transactionHandler, timeout: timeout, maxAttempts: maxAttempts);
+  }
+}
+
+// Pembungkus tes, seperti kelas tiruan di fake_cloud_firestore.
+// ignore: subtype_of_sealed_class
+class _Trips implements CollectionReference<Map<String, dynamic>> {
+  _Trips(this._c, this._db);
+  final CollectionReference<Map<String, dynamic>> _c;
+  final TripsDb _db;
+
+  @override
+  dynamic noSuchMethod(Invocation i) {
+    final real = switch (i.memberName) {
+      #where => _c.where,
+      #doc => _c.doc,
+      #get => _c.get,
+      _ => null,
+    };
+    if (real == null) return super.noSuchMethod(i);
+    final r = Function.apply(real, i.positionalArguments, i.namedArguments);
+    // Dokumen dan query hanya dibungkus kalau memang diatur (transaksi palsu butuh dokumen aslinya).
+    if (r is Query<Map<String, dynamic>> && _db.list != null) return _Query(r, _db);
+    if (r is DocumentReference<Map<String, dynamic>> && _db.read != null) return _Doc(r, _db);
+    return r;
+  }
+}
+
+// ignore: subtype_of_sealed_class
+class _Query implements Query<Map<String, dynamic>> {
+  _Query(this._q, this._db);
+  final Query<Map<String, dynamic>> _q;
+  final TripsDb _db;
+
+  @override
+  dynamic noSuchMethod(Invocation i) => i.memberName == #get ? _db.list!(_q) : super.noSuchMethod(i);
+}
+
+// ignore: subtype_of_sealed_class
+class _Doc implements DocumentReference<Map<String, dynamic>> {
+  _Doc(this._d, this._db);
+  final DocumentReference<Map<String, dynamic>> _d;
+  final TripsDb _db;
+
+  @override
+  String get id => _d.id;
+
+  @override
+  dynamic noSuchMethod(Invocation i) => i.memberName == #get ? _db.read!(_d) : super.noSuchMethod(i);
+}
 
 void main() {
   tearDown(TripStore.stop);
@@ -299,6 +373,72 @@ void main() {
     });
   });
 
+  group('Trip yang tidak lagi bisa dibaca', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('(c) muat ulang ditolak (dikeluarkan): trip dibuang dari Trip Saya, dokumennya tetap', () async {
+      var denied = false;
+      final db = TripsDb(read: (d) => denied ? Future.error(firestoreError('permission-denied')) : d.get());
+      await db.doc('trips/t1').set(sharedTrip('Liburan bareng'));
+      final app = account(member);
+      await TripStore.start(app, member, db: db);
+      await settle();
+      final t = app.trips.single;
+
+      denied = true;
+      await app.reloadTrip(t);
+      await settle();
+
+      expect(app.trips, isEmpty);
+      expect((await db.doc('trips/t1').get()).exists, isTrue);
+    });
+
+    test('muat ulang trip yang sudah dihapus pemiliknya: trip dibuang', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set(sharedTrip('Liburan bareng'));
+      final app = account(member);
+      await TripStore.start(app, member, db: db);
+      await settle();
+
+      await db.doc('trips/t1').delete();
+      await app.reloadTrip(app.trips.single);
+      expect(app.trips, isEmpty);
+    });
+
+    test('(b) simpan otomatis ditolak karena peran turun ke viewer: muat ulang, trip TIDAK dibuang', () async {
+      final db = TripsDb();
+      await db.doc('trips/t1').set(sharedTrip('Liburan bareng', memberRole: 'editor'));
+      final app = account(member);
+      await TripStore.start(app, member, db: db);
+      await settle();
+      final t = app.trips.single;
+      expect(app.roleOf(t), MemberRole.editor);
+
+      // Pemilik menurunkan peran; tulisan editor sekarang ditolak rules.
+      await db.doc('trips/t1').update({'roles.$member': 'viewer'});
+      db.denyTransactions = true;
+      t.title = 'Diubah editor';
+      app.touch();
+      await settle();
+
+      expect(app.trips.single, same(t));
+      expect(app.roleOf(t), MemberRole.viewer);
+      expect(t.title, 'Liburan bareng', reason: 'dimuat ulang dari server');
+    });
+
+    test('trip milik sendiri tidak pernah dibuang lewat jalur ini', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set({...sharedTrip('Punyaku'), 'ownerId': owner});
+      final app = account(owner);
+      await TripStore.start(app, owner, db: db);
+      await settle();
+
+      await db.doc('trips/t1').delete();
+      await app.reloadTrip(app.trips.single);
+      expect(app.trips, hasLength(1));
+    });
+  });
+
   group('Salinan offline', () {
     setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -310,8 +450,8 @@ void main() {
       await settle();
       TripStore.stop();
 
-      // Firestore tidak bisa dihubungi dan cache-nya kosong: hanya salinan di HP yang tersisa.
-      final empty = FakeFirebaseFirestore();
+      // Firestore tidak bisa dihubungi dan cache-nya kosong (query trips gagal): hanya salinan di HP yang tersisa.
+      final empty = TripsDb(list: (_) => Future.error(firestoreError('unavailable')));
       final again = account(member);
       await TripStore.start(again, member, db: empty);
       await settle();
@@ -325,6 +465,76 @@ void main() {
       expect(t.members.map((m) => m.uid), [owner, member]);
       // Bukan dianggap owner: tidak ada yang ditulis atas nama anggota.
       expect((await empty.collection('trips').get()).docs, isEmpty);
+    });
+
+    test('(a) hasil query dari cache tidak membuang trip bersama dari salinan offline', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set({...sharedTrip('Liburan bareng'), 'offline': true});
+      final first = account(member);
+      await TripStore.start(first, member, db: db);
+      await settle();
+      TripStore.stop();
+
+      // Offline: query dijawab dari cache yang tidak berisi trip ini.
+      final cached = TripsDb(list: (q) => q.get(const GetOptions(source: Source.cache)));
+      final again = account(member);
+      await TripStore.start(again, member, db: cached);
+      await settle();
+
+      expect(again.trips.single.title, 'Liburan bareng');
+      expect(OfflineTrips.read(await SharedPreferences.getInstance(), member).keys, ['t1']);
+    });
+
+    test('(c) dikeluarkan: server tidak lagi mengembalikan trip, trip dan salinan offline dibuang saat start', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set({...sharedTrip('Liburan bareng'), 'offline': true});
+      final first = account(member);
+      await TripStore.start(first, member, db: db);
+      await settle();
+      TripStore.stop();
+
+      // Pemilik mengeluarkan anggota ini.
+      await db.doc('trips/t1').update({'memberIds': [owner], 'roles': {owner: 'owner'}});
+      final again = account(member);
+      await TripStore.start(again, member, db: db);
+      await settle();
+
+      expect(again.trips, isEmpty);
+      expect(OfflineTrips.read(await SharedPreferences.getInstance(), member), isEmpty);
+      expect((await db.doc('trips/t1').get()).exists, isTrue, reason: 'dokumen trip tidak disentuh');
+    });
+
+    test('trip pemilik yang dokumennya hilang dibuat ulang dengan version 1 dan anggota hanya pemilik', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set({...sharedTrip('Punyaku', version: 7), 'ownerId': owner, 'offline': true});
+      final first = account(owner);
+      await TripStore.start(first, owner, db: db);
+      await settle();
+      TripStore.stop();
+
+      await db.doc('trips/t1').delete();
+      final again = account(owner);
+      await TripStore.start(again, owner, db: db);
+      await settle();
+
+      // Salinan offline langsung disimpan saat start: dokumen dibuat ulang.
+      final doc = (await db.doc('trips/t1').get()).data()!;
+      expect(doc['version'], 1);
+      expect(doc['memberIds'], [owner]);
+      expect(doc['roles'], {owner: 'owner'});
+      expect((doc['memberInfo'] as Map).keys, [owner]);
+      final t = again.trips.single;
+      expect(t.version, 1);
+      expect(t.members.map((m) => m.uid), [owner]);
+
+      // Perubahan berikutnya: update biasa, anggota tetap hanya pemilik.
+      t.title = 'Punyaku lagi';
+      again.touch();
+      await settle();
+      final after = (await db.doc('trips/t1').get()).data()!;
+      expect(after['title'], 'Punyaku lagi');
+      expect(after['version'], 2);
+      expect(after['memberIds'], [owner]);
     });
 
     test('salinan offline format lama (members tanpa UID) tetap bisa dibaca', () async {

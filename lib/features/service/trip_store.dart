@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as fs;
 import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
-import 'package:flutter/material.dart' show SnackBar, Text;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/app_state.dart';
@@ -82,7 +81,7 @@ class TripStore {
     if (!store._current) return;
     if (failed.isNotEmpty) {
       // Jangan anggap daftar kosong: trip lama di server tetap utuh, dan bisa dimuat ulang.
-      showSyncMessage('Trip dan draft belum bisa dimuat. ${serverReason(failed.first)}', error: failed.first, retry: () => start(app, uid, db: db));
+      store._notice('Trip dan draft belum bisa dimuat. ${serverReason(failed.first)}', error: failed.first, retry: () => start(app, uid, db: db));
     }
     // Trip yang disimpan offline tetap muncul walau Firestore tidak bisa dihubungi dan cache-nya kosong.
     // Kalau server (atau cache Firestore) punya versinya, versi itu yang dipakai.
@@ -92,6 +91,14 @@ class TripStore {
         // Format sekarang sama dengan dokumen trips/{id} (ada memberIds), jadi peran ikut pulih.
         // Salinan format lama (field 'members' tanpa UID) hanya berisi trip milik akun ini.
         final m = e.value;
+        // Server (bukan cache) tidak lagi mengembalikan trip milik orang lain ini: akun ini sudah dikeluarkan
+        // atau tripnya dihapus. Tidak dipulihkan; salinan offline ikut hilang saat salinan ditulis ulang.
+        // Hasil dari cache atau query gagal: salinan tetap dipakai. Trip milik sendiri tidak pernah dibuang.
+        final ownerId = m['ownerId'];
+        if (store._listFromServer && m.containsKey('memberIds') && ownerId is String && ownerId != uid) {
+          store._gone(e.key, m['title'] as String? ?? '', deleted: false);
+          continue;
+        }
         final t = m.containsKey('memberIds') ? _tripFromDoc(e.key, m, app) : _tripFrom(e.key, m, app);
         trips.add(t);
         // Bisa jadi sudah ada di server: tetap lewat cek version, dan anggotanya tidak dikirim ulang.
@@ -208,6 +215,7 @@ class TripStore {
     final result = <Trip>[];
     try {
       final snap = await _retry(() => _trips.where('memberIds', arrayContains: uid).get().timeout(const Duration(seconds: 15)));
+      _listFromServer = !snap.metadata.isFromCache;
       // Id memuat waktu pembuatan, jadi urutan menurun = terbaru di atas.
       final docs = [...snap.docs]..sort((a, b) => b.id.compareTo(a.id));
       for (final d in docs) {
@@ -237,10 +245,21 @@ class TripStore {
   }
 
   /// Muat ulang satu trip dari server; isi [t] diganti di tempat (referensi di layar tetap berlaku).
+  /// Trip milik orang lain yang tidak lagi bisa dibaca (permission-denied) atau sudah tidak ada (not-found,
+  /// bukan dari cache) dibuang dari Trip Saya lewat [_drop]. Trip milik sendiri tidak pernah dibuang.
   Future<void> reload(Trip t) async {
-    final snap = await _trips.doc(t.id).get();
+    final fs.DocumentSnapshot<_Json> snap;
+    try {
+      snap = await _trips.doc(t.id).get();
+    } catch (e) {
+      if (isPermissionDenied(e) && _drop(t, deleted: false)) return;
+      rethrow;
+    }
     final m = snap.data();
-    if (m == null) return;
+    if (m == null) {
+      if (!snap.metadata.isFromCache) _drop(t, deleted: true);
+      return;
+    }
     _assign(t, _tripFromDoc(snap.id, m, app));
     _remember(t);
     _convertInvites(t);
@@ -291,6 +310,39 @@ class TripStore {
         .doc(TripInvite.docId(t.id, uid))
         .delete()
         .catchError((Object e) => debugPrint('Undangan trip ${t.id} tidak dihapus: $e'));
+  }
+
+  /// Hasil query trip terakhir dari server, bukan dari cache (lihat start).
+  bool _listFromServer = false;
+
+  /// Trip yang sudah diberi tahu hilang (sekali saja per trip).
+  final Set<String> _goneShown = {};
+
+  /// Buang trip milik orang lain dari Trip Saya (akun ini dikeluarkan atau tripnya dihapus). Salinan offline
+  /// dan pengingatnya ikut hilang karena keduanya dibuat dari daftar trip. Dokumen di server tidak disentuh.
+  /// False (tidak dibuang) untuk trip milik sendiri.
+  bool _drop(Trip t, {required bool deleted}) {
+    if (t.ownerId == null || t.ownerId == uid) return false;
+    _forget(t.id);
+    app.trips.remove(t);
+    app.tripInvites.remove(t.id);
+    _gone(t.id, t.title, deleted: deleted);
+    app.touch();
+    return true;
+  }
+
+  void _gone(String id, String title, {required bool deleted}) {
+    if (!_goneShown.add(id)) return;
+    _notice(deleted ? 'Trip "$title" sudah dihapus pemiliknya.' : 'Kamu tidak lagi menjadi anggota trip "$title".');
+  }
+
+  /// Pesan di layar. Tanpa layar (tes tanpa binding) cukup dicatat.
+  void _notice(String text, {Object? error, VoidCallback? retry, Duration duration = const Duration(seconds: 6)}) {
+    try {
+      showSyncMessage(text, error: error, retry: retry, duration: duration);
+    } catch (e) {
+      debugPrint('$text ($e)');
+    }
   }
 
   /// Lupakan semua catatan trip [id] di store ini (trip sudah bukan milik/anggota akun ini).
@@ -534,14 +586,17 @@ class TripStore {
 
     // Trip bersama, atau anggota diubah: tolak kalau server sudah di versi lain.
     var next = t.version;
+    var recreated = false;
     try {
       await _db.runTransaction((tx) async {
         final snap = await tx.get(ref);
         if (!snap.exists && members != null) {
-          // Pemilik, dokumen tidak ada di server (mis. trip dari salinan offline): dibuat lengkap.
+          // Pemilik, dokumen tidak ada di server (mis. trip dari salinan offline): dibuat ulang seperti trip baru
+          // (sesuai rules create): version 1, anggota hanya pemilik. Anggota lama harus diundang lagi.
           // Transaksi memastikan dokumennya memang belum ada, jadi tidak ada yang tertimpa.
-          next = t.version + 1;
-          tx.set(ref, {...content, ...members, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
+          next = 1;
+          recreated = true;
+          tx.set(ref, {...content, ..._ownerOnly(members), 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
           return;
         }
         final current = (snap.data()?['version'] as num?)?.toInt();
@@ -554,23 +609,45 @@ class TripStore {
       rethrow;
     }
     t.version = next;
+    if (recreated) {
+      // Di HP juga tinggal pemilik (dan anggota lama tanpa UID), sama dengan dokumen yang baru dibuat.
+      final key = 'trips/${t.id}';
+      final wasSaved = _saved[key] == _text(t, role);
+      t.members = [for (final m in t.members) if (m.uid == null || m.uid == uid) m];
+      _serverMembers[t.id] = _membersText(t);
+      if (wasSaved) _saved[key] = _text(t, role)!;
+      return;
+    }
     if (membersText != null) _serverMembers[t.id] = membersText;
   }
 
+  /// Data anggota [m] (hasil [_membership]) dengan pemilik saja; legacyMembers tetap.
+  _Json _ownerOnly(_Json m) {
+    final owner = m['ownerId'] as String;
+    final info = (m['memberInfo'] as Map)[owner] ?? {'name': app.me.name, 'handle': app.me.handle, 'tint': app.me.tint, 'joined': null};
+    return {
+      ...m,
+      'memberIds': [owner],
+      'roles': {owner: MemberRole.owner.name},
+      'memberInfo': {owner: info},
+    };
+  }
+
   /// Simpan otomatis (di luar Customize) ditolak karena bentrok: beri tahu, lalu muat versi terbaru.
+  /// Termasuk ditolak permission-denied (lihat _write): muat ulang dulu, bisa jadi hanya peran yang turun.
+  /// Trip dibuang hanya kalau muat ulang itu sendiri ditolak atau tripnya tidak ada ([reload]).
   Future<void> _onConflict(Trip t) async {
-    syncMessengerKey.currentState?.showSnackBar(
-      SnackBar(
-        content: Text('Perubahan di trip "${t.title}" belum tersimpan karena trip baru saja diubah anggota lain atau aksesmu berubah. Trip dimuat ulang ke versi terbaru, silakan ulangi perubahanmu.'),
-        duration: const Duration(seconds: 8),
-      ),
-    );
     try {
       await reload(t);
       app.touch();
     } catch (e) {
       debugPrint('Gagal memuat ulang trip ${t.id}: $e');
     }
+    if (!app.trips.contains(t)) return; // dibuang: pesannya sudah tampil
+    _notice(
+      'Perubahan di trip "${t.title}" belum tersimpan karena trip baru saja diubah anggota lain atau aksesmu berubah. Trip dimuat ulang ke versi terbaru, silakan ulangi perubahanmu.',
+      duration: const Duration(seconds: 8),
+    );
   }
 
   void _run(String key, Future<void> job, {String? what}) {
