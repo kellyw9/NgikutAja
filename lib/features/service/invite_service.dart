@@ -32,7 +32,11 @@ class InviteService {
     app
       ..onSendInvite = send
       ..onCancelInvite = ((i) => _invites.doc(i.id).delete().timeout(const Duration(seconds: 15)))
-      ..onAnswerTripInvite = ((i, accept) => accept ? acceptInvite(app, i) : declineInvite(i));
+      ..onAnswerTripInvite = ((i, accept) => accept ? acceptInvite(app, i) : declineInvite(i))
+      ..onMemberRemoved = ((t, m) => _invites
+          .doc(TripInvite.docId(t.id, m.uid!))
+          .delete()
+          .catchError((Object e) => debugPrint('Undangan anggota yang dikeluarkan tidak dihapus: $e')));
   }
 
   /// Tulis undangan pending. Mengundang ulang orang yang pernah menolak menimpa dokumen yang sama.
@@ -64,7 +68,9 @@ class InviteService {
   }
 
   /// Pemilik: pantau undangan tiap trip milik akun ini (tripId == X, fromUid == uid), mengikuti
-  /// daftar trip di AppState. Ada yang menerima: trip dimuat ulang supaya anggota baru dan version terbaru.
+  /// daftar trip di AppState. Undangan yang BERUBAH jadi 'accepted' sejak pemantauan dimulai: trip dimuat
+  /// ulang sekali per undangan supaya anggota baru dan version terbaru. Yang sudah accepted di snapshot
+  /// pertama tidak memicu muat ulang (TripStore sudah memuat trip dari server).
   void watchOwned(AppState app) {
     _stopOwned();
     void sync() {
@@ -83,14 +89,20 @@ class InviteService {
     sync();
   }
 
-  StreamSubscription<Object?> _watchTrip(AppState app, String tripId) =>
-      _invites.where('tripId', isEqualTo: tripId).where('fromUid', isEqualTo: uid).snapshots().listen(
+  StreamSubscription<Object?> _watchTrip(AppState app, String tripId) {
+    // Id undangan accepted yang sudah diproses (accepted di snapshot sebelumnya). Null = snapshot pertama
+    // belum datang. Diundang ulang lalu menerima lagi (accepted -> pending -> accepted) diproses lagi.
+    Set<String>? handled;
+    return _invites.where('tripId', isEqualTo: tripId).where('fromUid', isEqualTo: uid).snapshots().listen(
         (snap) {
           final list = [for (final d in snap.docs) inviteFrom(d.data())];
           app.applyTripInvites(uid, tripId, list);
+          final accepted = {for (final i in list) if (i.status == 'accepted') i.id};
+          final seen = handled;
+          handled = accepted;
+          if (seen == null || accepted.difference(seen).isEmpty) return;
           final t = app.trips.where((x) => x.id == tripId).firstOrNull;
-          final joined = t != null && list.any((i) => i.status == 'accepted' && !t.members.any((m) => m.uid == i.toUid));
-          if (joined && _reloading.add(tripId)) {
+          if (t != null && _reloading.add(tripId)) {
             app.reloadTrip(t).catchError((Object e) => debugPrint('Gagal memuat ulang trip $tripId: $e')).whenComplete(() => _reloading.remove(tripId));
           }
         },
@@ -99,6 +111,7 @@ class InviteService {
           app.applyTripInvites(uid, tripId, const []);
         },
       );
+  }
 
   static void _cancelOutgoing() {
     for (final s in _outgoing.values) {

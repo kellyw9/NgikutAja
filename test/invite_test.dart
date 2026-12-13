@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/service/invite_service.dart';
+import 'package:ngikutaja/features/service/offline_trips.dart';
 import 'package:ngikutaja/features/service/trip_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -110,6 +111,78 @@ void main() {
       final err = await InviteService(member, db: db).acceptInvite(app, invite());
       expect(err, contains('dibatalkan'));
       expect((await db.doc('trips/t1').get()).data()!['memberIds'], [owner]);
+    });
+  });
+
+  group('Keluar dari trip', () {
+    /// Trip [owner] dengan [member] sebagai viewer, ditandai simpan offline.
+    Map<String, dynamic> sharedWithMember() => {
+      ...ownerTrip('Medan'),
+      'offline': true,
+      'memberIds': [owner, member],
+      'roles': {owner: 'owner', member: 'viewer'},
+      'memberInfo': {
+        owner: {'name': 'Pemilik Uji', 'handle': '@pemilik', 'tint': 0, 'joined': null},
+        member: {'name': 'Anggota Uji', 'handle': '@anggota', 'tint': 1, 'joined': '4 Des 2026'},
+      },
+    };
+
+    test('satu batch menghapus diri dari anggota, version +1, undangan dihapus, trip dan salinan offline hilang dari HP', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set(sharedWithMember());
+      await db.doc('invites/t1_$member').set({...inviteDoc(invite(role: MemberRole.viewer)), 'status': 'accepted'});
+      final app = account(member);
+      await TripStore.start(app, member, db: db);
+      await settle();
+      final prefs = await SharedPreferences.getInstance();
+      expect(OfflineTrips.read(prefs, member).keys, ['t1']);
+
+      await app.leaveTrip(app.trips.single);
+      await settle();
+
+      final trip = (await db.doc('trips/t1').get()).data();
+      expect(trip, isNotNull, reason: 'dokumen trip milik orang lain tidak boleh dihapus');
+      expect(trip!['memberIds'], [owner]);
+      expect((trip['roles'] as Map).keys, [owner]);
+      expect((trip['memberInfo'] as Map).keys, [owner]);
+      expect(trip['version'], 3);
+      expect((await db.doc('invites/t1_$member').get()).exists, isFalse);
+      expect(app.trips, isEmpty);
+      expect(OfflineTrips.read(prefs, member), isEmpty);
+    });
+
+    test('pemilik tidak bisa keluar dari tripnya sendiri', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('trips/t1').set(ownerTrip('Medan'));
+      final app = account(owner);
+      await TripStore.start(app, owner, db: db);
+      await expectLater(app.leaveTrip(app.trips.single), throwsStateError);
+      expect(app.trips, hasLength(1));
+    });
+  });
+
+  group('Pemantau undangan pemilik', () {
+    test('muat ulang hanya saat undangan BERUBAH jadi accepted, sekali per perubahan', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('invites/t1_lama').set({...inviteDoc(invite()), 'toUid': 'lama', 'status': 'accepted'});
+      await db.doc('invites/t1_$member').set(inviteDoc(invite()));
+      final app = account(owner);
+      app.trips.add(Trip(id: 't1', title: 'Medan', city: 'Medan', region: 'Medan', start: null, cover: null, plan: [[]], ownerId: owner));
+      var reloads = 0;
+      app.onReloadTrip = (_) async => reloads++;
+      InviteService(owner, db: db).watchOwned(app);
+      await settle();
+      expect(reloads, 0, reason: 'yang sudah accepted di snapshot pertama tidak memicu muat ulang');
+      expect(app.pendingInvitesOf(app.trips.single).map((i) => i.toUid), [member]);
+
+      await db.doc('invites/t1_$member').update({'status': 'accepted'});
+      await settle();
+      expect(reloads, 1);
+
+      // Snapshot lain yang masih berisi undangan accepted tidak memicu muat ulang lagi.
+      await db.doc('invites/t1_lama').update({'toName': 'Lama'});
+      await settle();
+      expect(reloads, 1);
     });
   });
 

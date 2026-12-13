@@ -36,6 +36,14 @@ class DocumentTooLargeException implements Exception {
 /// Batas anggota satu trip (pemilik + anggota + undangan yang menunggu). Rules memakai angka yang sama.
 const maxTripMembers = 20;
 
+/// Server menolak karena fiturnya belum aktif (rules belum terpasang).
+class FeatureNotActiveException implements Exception {
+  const FeatureNotActiveException();
+  static const message = 'Fitur ini belum aktif.';
+  @override
+  String toString() => message;
+}
+
 class TripConflictException implements Exception {
   const TripConflictException();
 
@@ -1408,6 +1416,27 @@ class AppState extends ChangeNotifier {
   /// Diisi TripStore: muat satu trip dari server ke Trip Saya (mis. setelah menerima undangan).
   Future<void> Function(String tripId)? onFetchTrip;
 
+  /// Diisi TripStore: keluar dari trip di server. Ditolak rules: [FeatureNotActiveException].
+  Future<void> Function(Trip t)? onLeaveTrip;
+
+  /// Keluar dari trip milik orang lain (editor atau viewer). Berhasil: trip hilang dari Trip Saya;
+  /// salinan offline dan pengingatnya ikut hilang karena keduanya dibuat dari daftar trip.
+  /// Pemilik tidak bisa keluar. Offline atau ditolak: melempar error, trip tetap ada.
+  Future<void> leaveTrip(Trip t) async {
+    if (isOwner(t)) throw StateError('Pemilik tidak bisa keluar dari tripnya sendiri.');
+    final leave = onLeaveTrip;
+    if (leave != null) {
+      if (!online) throw const OfflineException();
+      await leave(t);
+    }
+    trips.remove(t);
+    tripInvites.remove(t.id);
+    notifyListeners();
+  }
+
+  /// Diisi InviteService: anggota (punya UID) dikeluarkan pemilik; undangannya ikut dihapus.
+  void Function(Trip t, Member m)? onMemberRemoved;
+
   /// Muat ulang trip ke versi terbaru di server. Tanpa Firebase tidak melakukan apa-apa.
   Future<void> reloadTrip(Trip t) async {
     await onReloadTrip?.call(t);
@@ -1639,6 +1668,7 @@ class AppState extends ChangeNotifier {
 
   void removeMember(Trip t, Member m) {
     t.members.remove(m);
+    if (m.uid != null) onMemberRemoved?.call(t, m);
     notifyListeners();
   }
 

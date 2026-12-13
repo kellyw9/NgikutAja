@@ -106,6 +106,7 @@ class TripStore {
       ..onSaveTripNow = store.saveNow
       ..onReloadTrip = store.reload
       ..onFetchTrip = store.fetch
+      ..onLeaveTrip = store.leave
       ..onTripTooLarge = store.tooLarge;
     app.applyStored(uid, drafts: drafts, trips: trips);
     // Latar belakang: anggota "Diundang" cara sementara diubah jadi undangan sungguhan.
@@ -260,6 +261,46 @@ class TripStore {
       app.trips.insert(0, fresh);
     }
     app.touch();
+  }
+
+  /// Keluar dari trip milik orang lain: SATU batch tanpa membaca trip (memberIds arrayRemove,
+  /// `roles.<uid>` dan `memberInfo.<uid>` dihapus, version +1), lalu undangan akun ini di trip itu dihapus
+  /// kalau ada (diam-diam kalau gagal). Dokumen trip TIDAK dihapus: bukan milik akun ini.
+  /// Ditolak server (rules belum aktif): [FeatureNotActiveException]. Trip sudah tidak ada: dianggap berhasil.
+  Future<void> leave(Trip t) async {
+    if (t.ownerId == null || t.ownerId == uid) throw StateError('Pemilik tidak bisa keluar dari tripnya sendiri.');
+    // Tulisan yang masih antre untuk trip ini diselesaikan dulu (hasilnya tidak penting lagi).
+    await (_writing[t.id] ?? Future<void>.value()).catchError((_) {});
+    try {
+      final batch = _db.batch()
+        ..update(_trips.doc(t.id), {
+          'memberIds': fs.FieldValue.arrayRemove([uid]),
+          'roles.$uid': fs.FieldValue.delete(),
+          'memberInfo.$uid': fs.FieldValue.delete(),
+          'version': fs.FieldValue.increment(1),
+          'updatedAt': fs.FieldValue.serverTimestamp(),
+        });
+      await batch.commit().timeout(const Duration(seconds: 15));
+    } on fs.FirebaseException catch (e) {
+      if (isPermissionDenied(e)) throw const FeatureNotActiveException();
+      if (e.code != 'not-found') rethrow;
+    }
+    _forget(t.id);
+    _db
+        .collection('invites')
+        .doc(TripInvite.docId(t.id, uid))
+        .delete()
+        .catchError((Object e) => debugPrint('Undangan trip ${t.id} tidak dihapus: $e'));
+  }
+
+  /// Lupakan semua catatan trip [id] di store ini (trip sudah bukan milik/anggota akun ini).
+  /// Juga dikeluarkan dari [_owned], supaya hilangnya trip dari daftar tidak pernah menghapus dokumennya.
+  void _forget(String id) {
+    _saved.remove('trips/$id');
+    _owned.remove(id);
+    _existing.remove(id);
+    _serverMembers.remove(id);
+    _tooLargeShown.remove('trips/$id');
   }
 
   /// Trip yang sedang dikonversi (lihat [_convertInvites]).
