@@ -4,6 +4,7 @@ import '../../widgets/live_map.dart';
 import '../../widgets/ui.dart';
 import '../service/location_service.dart';
 import 'checkin_history_page.dart';
+import 'travel_mode_page.dart' show checkInViewerText;
 
 /// Jarak untuk ditampilkan: "40 m" atau "1,2 km".
 String meterText(double m) => m < 1000 ? '${m.round()} m' : '${decimal(m / 1000)} km';
@@ -154,7 +155,9 @@ class _CheckinPageState extends State<CheckinPage> {
     final stops = t.plan[widget.day];
     final nextAfter = app.nextIndex(t, widget.day);
     final d = _distance;
-    final canCheckIn = !st.hasPoint || (d != null && d <= checkInRadius);
+    // Viewer (Hanya lihat) tidak bisa check-in.
+    final viewer = !app.canEdit(t);
+    final canCheckIn = !viewer && (!st.hasPoint || (d != null && d <= checkInRadius));
     final history = [
       for (var k = 0; k < stops.length; k++)
         if (t.isChecked(widget.day, k)) k,
@@ -192,6 +195,7 @@ class _CheckinPageState extends State<CheckinPage> {
                   expand: true,
                   onPressed: canCheckIn ? () => _checkIn(app) : null,
                 ),
+              if (viewer && !done) Text(checkInViewerText, style: AppText.small.muted),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

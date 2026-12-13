@@ -533,14 +533,15 @@ class _EditTripInfoPageState extends State<EditTripInfoPage> {
   void _save() {
     setState(() => tried = true);
     if (title.text.trim().isEmpty) return;
-    t
-      ..title = title.text.trim()
-      ..region = region.text.trim()
-      ..city = region.text.split(',').first.trim()
-      ..desc = desc.text.trim()
-      ..start = start
-      ..cover = cover;
-    AppScope.read(context).touch();
+    AppScope.read(context).updateTrip(t, () {
+      t
+        ..title = title.text.trim()
+        ..region = region.text.trim()
+        ..city = region.text.split(',').first.trim()
+        ..desc = desc.text.trim()
+        ..start = start
+        ..cover = cover;
+    });
     Navigator.pop(context);
     showNgSnack(context, 'Informasi trip tersimpan.', kind: SnackKind.success);
   }

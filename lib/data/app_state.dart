@@ -1378,6 +1378,7 @@ class AppState extends ChangeNotifier {
   /// Trip bersama menunggu server: kalau sudah diubah anggota lain, jadwal dikembalikan
   /// dan [TripConflictException] dilempar (perubahan di layar Customize tetap ada).
   Future<void> saveTripPlan(Trip t, List<List<Stop>> plan, List<String> titles) async {
+    if (!canEdit(t)) throw StateError(viewOnlyText);
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     if (!online) throw const OfflineException();
     final oldPlan = t.plan, oldTitles = t.dayTitles;
@@ -1459,7 +1460,21 @@ class AppState extends ChangeNotifier {
 
   void touch() => notifyListeners();
 
+  /// Keterangan untuk viewer (Hanya lihat).
+  static const viewOnlyText = 'Kamu hanya bisa melihat trip ini.';
+
+  /// Ubah isi [t] lewat [change] (packing, jurnal, cerita, tandai lunas, edit pengeluaran, info trip, dll.).
+  /// Viewer: tidak melakukan apa-apa dan mengembalikan false, supaya perubahan tidak hilang diam-diam
+  /// (viewer tidak pernah menulis ke server) kalau ada tombol yang terlewat disembunyikan.
+  bool updateTrip(Trip t, void Function() change) {
+    if (!canEdit(t)) return false;
+    change();
+    notifyListeners();
+    return true;
+  }
+
   void checkIn(Trip t, int day, int i) {
+    if (!canEdit(t)) return;
     final now = DateTime.now();
     t.checkins['$day-$i'] = fromMinutes(now.hour * 60 + now.minute);
     notifyListeners();
@@ -1474,16 +1489,19 @@ class AppState extends ChangeNotifier {
   }
 
   void addExpense(Trip t, Expense e) {
+    if (!canEdit(t)) return;
     t.expenses.add(e);
     notifyListeners();
   }
 
   void removeExpense(Trip t, Expense e) {
+    if (!canEdit(t)) return;
     t.expenses.remove(e);
     notifyListeners();
   }
 
   void addPhoto(Trip t, TripPhoto p) {
+    if (!canEdit(t)) return;
     t.photos.add(p);
     notifyListeners();
   }

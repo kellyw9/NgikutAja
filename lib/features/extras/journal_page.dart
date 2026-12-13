@@ -34,8 +34,7 @@ class _JournalPageState extends State<JournalPage> {
       ),
     );
     if (r == null || !mounted) return;
-    widget.trip.story = r;
-    AppScope.read(context).touch();
+    AppScope.read(context).updateTrip(widget.trip, () => widget.trip.story = r);
   }
 
   Future<void> _write() async {
@@ -58,35 +57,40 @@ class _JournalPageState extends State<JournalPage> {
     );
     final tt = title.text.trim(), tx = text.text.trim();
     if (r != true || tx.isEmpty || !mounted) return;
-    if (e == null) {
-      widget.trip.journal[day] = JournalEntry(title: tt.isEmpty ? _dayLabel(day) : tt, text: tx, photos: []);
-    } else {
-      e.text = '${e.text}\n\n$tx';
-    }
-    AppScope.read(context).touch();
+    AppScope.read(context).updateTrip(widget.trip, () {
+      if (e == null) {
+        widget.trip.journal[day] = JournalEntry(title: tt.isEmpty ? _dayLabel(day) : tt, text: tx, photos: []);
+      } else {
+        e.text = '${e.text}\n\n$tx';
+      }
+    });
   }
 
   Future<void> _addPhoto() async {
     final p = await pickPhotoSheet(context, title: 'Tambah foto ke catatan');
     if (p == null || p.isEmpty || !mounted) return;
     final t = widget.trip;
+    final app = AppScope.read(context);
+    if (!app.canEdit(t)) return;
     final e = t.journal.putIfAbsent(day, () => JournalEntry(title: _dayLabel(day), text: '', photos: []));
     e.photos = [...e.photos, p];
     final now = DateTime.now();
-    AppScope.read(context).addPhoto(t, TripPhoto(src: p, day: day, caption: e.title, time: fromMinutes(now.hour * 60 + now.minute)));
+    app.addPhoto(t, TripPhoto(src: p, day: day, caption: e.title, time: fromMinutes(now.hour * 60 + now.minute)));
   }
 
   @override
   Widget build(BuildContext context) {
-    AppScope.of(context);
+    final app = AppScope.of(context);
     final t = widget.trip;
     final e = t.journal[day];
+    // Viewer (Hanya lihat): jurnal dan cerita hanya dibaca.
+    final canEdit = app.canEdit(t);
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
         title: 'Trip journal',
         sub: t.title,
-        actions: [IconBtn('edit', label: 'Ubah cerita perjalanan', onTap: _editStory)],
+        actions: [if (canEdit) IconBtn('edit', label: 'Ubah cerita perjalanan', onTap: _editStory)],
       ),
       body: ListView(
         padding: withNavInset(context, const EdgeInsets.only(top: 8, bottom: 24)),
@@ -146,6 +150,7 @@ class _JournalPageState extends State<JournalPage> {
                       children: [for (final p in e.photos.skip(2)) Photo(p, width: 80, height: 80, radius: AppRadius.inner)],
                     ),
                 ],
+                if (canEdit)
                 Row(
                   children: [
                     Expanded(

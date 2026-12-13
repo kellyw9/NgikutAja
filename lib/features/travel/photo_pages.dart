@@ -4,6 +4,7 @@ import '../../widgets/ui.dart';
 
 /// 6.6 Tambah foto perjalanan: sheet kamera/galeri, lalu pratinjau.
 Future<void> addTripPhoto(BuildContext context, Trip trip, int day) async {
+  if (!AppScope.read(context).canEdit(trip)) return; // viewer (Hanya lihat)
   final p = await pickPhotoSheet(context, title: 'Tambah foto perjalanan');
   if (p == null || p.isEmpty || !context.mounted) return;
   push(context, PhotoPreviewPage(trip: trip, day: day, src: p), fullscreen: true);

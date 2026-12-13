@@ -31,6 +31,8 @@ class ExpensesPage extends StatelessWidget {
             ('Dibayar oleh', e.by),
             ('Dibagi ke', '$n orang (${rp((e.amount / n).round())} per orang)'),
           ]),
+          // Viewer (Hanya lihat): tanpa Hapus dan Edit.
+          if (app.canEdit(trip))
           Row(
             children: [
               NgButton(
@@ -76,7 +78,7 @@ class ExpensesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    AppScope.of(context);
+    final app = AppScope.of(context);
     final list = trip.expenses;
     return Scaffold(
       backgroundColor: AppColors.ground,
@@ -156,17 +158,19 @@ class ExpensesPage extends StatelessWidget {
           ),
         ],
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
-          child: NgButton(
-            'Tambah pengeluaran',
-            icon: 'add',
-            expand: true,
-            onPressed: () => push(context, AddExpensePage(trip: trip), fullscreen: true),
-          ),
-        ),
-      ),
+      bottomNavigationBar: !app.canEdit(trip)
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
+                child: NgButton(
+                  'Tambah pengeluaran',
+                  icon: 'add',
+                  expand: true,
+                  onPressed: () => push(context, AddExpensePage(trip: trip), fullscreen: true),
+                ),
+              ),
+            ),
     );
   }
 }
@@ -197,13 +201,14 @@ class _AddExpensePageState extends State<AddExpensePage> {
     if (name.text.trim().isEmpty || n <= 0) return;
     final app = AppScope.read(context);
     if (e != null) {
-      e!
-        ..name = name.text.trim()
-        ..amount = n
-        ..cat = cat
-        ..day = day
-        ..by = by;
-      app.touch();
+      app.updateTrip(widget.trip, () {
+        e!
+          ..name = name.text.trim()
+          ..amount = n
+          ..cat = cat
+          ..day = day
+          ..by = by;
+      });
     } else {
       final now = DateTime.now();
       app.addExpense(

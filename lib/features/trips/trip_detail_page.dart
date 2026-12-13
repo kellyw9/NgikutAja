@@ -63,15 +63,17 @@ class _TripDetailPageState extends State<TripDetailPage> {
     title: widget.trip.title,
     builder: (ctx) => Column(
       children: [
-        ListRow(
-          icon: 'edit',
-          title: 'Edit informasi trip',
-          padH: 0,
-          onTap: () {
-            Navigator.pop(ctx);
-            push(context, EditTripInfoPage(trip: widget.trip), fullscreen: true);
-          },
-        ),
+        // Viewer (Hanya lihat) tidak bisa mengubah trip.
+        if (AppScope.read(context).canEdit(widget.trip))
+          ListRow(
+            icon: 'edit',
+            title: 'Edit informasi trip',
+            padH: 0,
+            onTap: () {
+              Navigator.pop(ctx);
+              push(context, EditTripInfoPage(trip: widget.trip), fullscreen: true);
+            },
+          ),
         // Hanya pemilik trip, dan hanya trip hasil adopt.
         if (AppScope.read(context).isOwner(widget.trip) && (widget.trip.origin ?? widget.trip.fromId ?? widget.trip.from) != null) ...[
           const NgDivider(inset: 36, color: AppColors.line),
@@ -85,7 +87,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
             },
           ),
         ],
-        const NgDivider(inset: 36, color: AppColors.line),
+        if (AppScope.read(context).canEdit(widget.trip)) const NgDivider(inset: 36, color: AppColors.line),
         ListRow(
           icon: 'download_for_offline',
           title: 'Data offline',
@@ -153,19 +155,21 @@ class _TripDetailPageState extends State<TripDetailPage> {
             ),
           Row(
             children: [
-              Expanded(
-                child: NgButton(
-                  'Edit',
-                  kind: BtnKind.secondary,
-                  icon: 'edit',
-                  expand: true,
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    push(context, CustomizePage(trip: t, initialDay: day));
-                  },
+              if (AppScope.read(context).canEdit(t)) ...[
+                Expanded(
+                  child: NgButton(
+                    'Edit',
+                    kind: BtnKind.secondary,
+                    icon: 'edit',
+                    expand: true,
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      push(context, CustomizePage(trip: t, initialDay: day));
+                    },
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: NgButton(
                   'Buka di peta',
@@ -211,6 +215,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
     final it = t.from;
     final tips = app.seed.tips[t.city] ?? const [];
     final next = status == TripStatus.berjalan ? app.nextIndex(t, day) : null;
+    final canEdit = app.canEdit(t);
 
     String toolSub(String key) => switch (key) {
       'split' => t.expenses.isEmpty ? 'Belum ada pengeluaran' : '${t.expenses.length} pengeluaran, ${rp(t.expenseTotal)}',
@@ -252,6 +257,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
                 ),
                 Text(t.title, style: AppText.h1),
                 MetaRow([('location_on', t.city), ('calendar_month', t.dates ?? 'Tanggal belum diatur'), ('schedule', '${t.days} hari')]),
+                if (!canEdit) const NgBanner(kind: BannerKind.info, icon: 'info', text: AppState.viewOnlyText),
                 if (it != null || t.origin != null)
                   Tap(
                     onTap: () => it != null ? openItinerary(context, it) : _openOrigin(t.origin!),
@@ -280,6 +286,9 @@ class _TripDetailPageState extends State<TripDetailPage> {
                     Expanded(
                       child: status == TripStatus.berjalan
                           ? NgButton('Buka Travel Mode', icon: 'near_me', expand: true, onPressed: () => push(context, TravelModePage(trip: t), fullscreen: true))
+                          : !canEdit
+                          // Viewer: tanpa Customize; Anggota jadi tombol utama (di sana ada Keluar dari trip).
+                          ? NgButton('Anggota trip', kind: BtnKind.secondary, icon: 'group', expand: true, onPressed: () => push(context, MembersPage(trip: t)))
                           : NgButton(
                               'Customize',
                               icon: 'edit',
@@ -287,12 +296,14 @@ class _TripDetailPageState extends State<TripDetailPage> {
                               onPressed: status == TripStatus.selesai ? null : () => push(context, CustomizePage(trip: t, initialDay: day)),
                             ),
                     ),
-                    if (status == TripStatus.berjalan) ...[
+                    if (status == TripStatus.berjalan && canEdit) ...[
                       const SizedBox(width: 8),
                       IconBtn('edit', label: 'Customize', bg: AppColors.sunk, size: 48, onTap: () => push(context, CustomizePage(trip: t, initialDay: day))),
                     ],
-                    const SizedBox(width: 8),
-                    IconBtn('group', label: 'Anggota', bg: AppColors.sunk, size: 48, onTap: () => push(context, MembersPage(trip: t))),
+                    if (canEdit || status == TripStatus.berjalan) ...[
+                      const SizedBox(width: 8),
+                      IconBtn('group', label: 'Anggota', bg: AppColors.sunk, size: 48, onTap: () => push(context, MembersPage(trip: t))),
+                    ],
                   ],
                 ),
                 if (status == TripStatus.diadopsi && t.start != null)
@@ -359,7 +370,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 24),
             child: stops.isEmpty
-                ? Text('Belum ada aktivitas di Hari ${day + 1}. Tambahkan lewat Customize.', style: AppText.body.muted)
+                ? Text('Belum ada aktivitas di Hari ${day + 1}.${canEdit ? ' Tambahkan lewat Customize.' : ''}', style: AppText.body.muted)
                 : Column(
                     children: [
                       for (var i = 0; i < stops.length; i++)

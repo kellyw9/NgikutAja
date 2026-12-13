@@ -176,15 +176,15 @@ class _SplitBudgetPageState extends State<SplitBudgetPage> {
                                       ),
                                     ),
                                     paid ? const Pill('Lunas', kind: PillKind.positive, icon: 'check') : const Pill('Belum', kind: PillKind.warning),
-                                    const SizedBox(width: 6),
-                                    NgToggle(
-                                      paid,
-                                      label: 'Tandai $from sudah transfer ke $to',
-                                      onChanged: (v) {
-                                        v ? t.settled.add(key) : t.settled.remove(key);
-                                        app.touch();
-                                      },
-                                    ),
+                                    // Viewer (Hanya lihat) hanya melihat status lunas.
+                                    if (app.canEdit(t)) ...[
+                                      const SizedBox(width: 6),
+                                      NgToggle(
+                                        paid,
+                                        label: 'Tandai $from sudah transfer ke $to',
+                                        onChanged: (v) => app.updateTrip(t, () => v ? t.settled.add(key) : t.settled.remove(key)),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               );

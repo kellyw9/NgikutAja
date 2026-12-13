@@ -24,14 +24,15 @@ class _PackingPageState extends State<PackingPage> {
     final v = input.text.trim();
     if (v.isEmpty) return;
     final t = widget.trip;
-    var g = t.packing.where((g) => g.name == 'Lainnya').firstOrNull;
-    if (g == null) {
-      g = PackGroup('Lainnya', []);
-      t.packing.add(g);
-    }
-    g.items.add(PackItem(v));
+    AppScope.read(context).updateTrip(t, () {
+      var g = t.packing.where((g) => g.name == 'Lainnya').firstOrNull;
+      if (g == null) {
+        g = PackGroup('Lainnya', []);
+        t.packing.add(g);
+      }
+      g.items.add(PackItem(v));
+    });
     input.clear();
-    AppScope.read(context).touch();
   }
 
   Future<void> _edit(PackGroup g, PackItem it) async {
@@ -53,23 +54,18 @@ class _PackingPageState extends State<PackingPage> {
     if (r.isEmpty) {
       _remove(g, it);
     } else {
-      it.name = r;
-      AppScope.read(context).touch();
+      AppScope.read(context).updateTrip(widget.trip, () => it.name = r);
     }
   }
 
   void _remove(PackGroup g, PackItem it) {
     final i = g.items.indexOf(it);
-    g.items.remove(it);
-    AppScope.read(context).touch();
+    if (!AppScope.read(context).updateTrip(widget.trip, () => g.items.remove(it))) return;
     showNgSnack(
       context,
       '${it.name} dihapus.',
       action: 'Urungkan',
-      onAction: () {
-        g.items.insert(i.clamp(0, g.items.length), it);
-        AppScope.read(context).touch();
-      },
+      onAction: () => AppScope.read(context).updateTrip(widget.trip, () => g.items.insert(i.clamp(0, g.items.length), it)),
     );
   }
 
@@ -79,6 +75,8 @@ class _PackingPageState extends State<PackingPage> {
     final t = widget.trip;
     final all = t.packing.expand((g) => g.items).toList();
     final done = all.where((x) => x.done).length;
+    // Viewer (Hanya lihat): daftar hanya dibaca.
+    final canEdit = app.canEdit(t);
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(title: 'Packing list', sub: t.title),
@@ -100,7 +98,7 @@ class _PackingPageState extends State<PackingPage> {
                   Progress(all.isEmpty ? 0 : done / all.length),
                 ],
               ),
-              if (all.isEmpty) Text('Belum ada barang. Tambahkan di kolom bawah.', style: AppText.body.muted),
+              if (all.isEmpty) Text(canEdit ? 'Belum ada barang. Tambahkan di kolom bawah.' : 'Belum ada barang.', style: AppText.body.muted),
               for (final g in t.packing.where((g) => g.items.isNotEmpty))
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -114,7 +112,7 @@ class _PackingPageState extends State<PackingPage> {
                         for (final it in g.items)
                           Dismissible(
                             key: ObjectKey(it),
-                            direction: DismissDirection.endToStart,
+                            direction: canEdit ? DismissDirection.endToStart : DismissDirection.none,
                             background: Container(
                               color: AppColors.negative,
                               alignment: Alignment.centerRight,
@@ -132,10 +130,7 @@ class _PackingPageState extends State<PackingPage> {
                             child: Semantics(
                               checked: it.done,
                               child: Tap(
-                                onTap: () {
-                                  it.done = !it.done;
-                                  app.touch();
-                                },
+                                onTap: canEdit ? () => app.updateTrip(t, () => it.done = !it.done) : null,
                                 child: SizedBox(
                                   height: 48,
                                   child: Padding(
@@ -145,14 +140,15 @@ class _PackingPageState extends State<PackingPage> {
                                         CheckMark(it.done),
                                         const SizedBox(width: 10),
                                         Expanded(child: Text(it.name, style: AppText.body.c(it.done ? AppColors.muted : AppColors.ink))),
-                                        IconBtn(
-                                          'edit',
-                                          label: 'Ubah ${it.name}',
-                                          size: 40,
-                                          iconSize: 18,
-                                          color: AppColors.muted,
-                                          onTap: () => _edit(g, it),
-                                        ),
+                                        if (canEdit)
+                                          IconBtn(
+                                            'edit',
+                                            label: 'Ubah ${it.name}',
+                                            size: 40,
+                                            iconSize: 18,
+                                            color: AppColors.muted,
+                                            onTap: () => _edit(g, it),
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -164,6 +160,7 @@ class _PackingPageState extends State<PackingPage> {
                     ),
                   ],
                 ),
+              if (canEdit)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
