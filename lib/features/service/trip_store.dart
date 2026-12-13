@@ -22,9 +22,13 @@ typedef _Json = Map<String, dynamic>;
 ///   memberInfo {uid: nama, handle, ...}, legacyMembers (anggota lama tanpa UID), version, updatedAt.
 /// - Dimuat dengan satu query: trips where memberIds array-contains uid (milik sendiri + dibagikan).
 /// - Owner menulis isi + data anggota. Editor hanya menulis isi. Viewer tidak pernah menulis.
-/// - Trip bersama ditulis lewat transaksi: ditolak kalau `version` di server sudah bukan versi yang dimuat
-///   (diubah orang lain), lalu naik tepat +1. updatedAt diisi jam server, tidak dipakai untuk cek bentrok.
-/// - Trip pribadi (hanya pemilik) ditulis dengan set biasa supaya tetap bisa antre saat offline.
+/// - Trip bersama, atau data anggota diubah: transaksi, ditolak kalau `version` di server sudah bukan versi
+///   yang dimuat, lalu naik tepat +1. updatedAt diisi jam server, tidak dipakai untuk cek bentrok.
+/// - Trip pribadi tanpa perubahan anggota: update biasa berisi isi saja + version increment(1), supaya tetap
+///   antre saat offline dan tidak bisa menghapus anggota. Create pertama (trip baru di sesi ini): set.
+/// - Data anggota hanya ikut dikirim kalau berbeda dari yang terakhir diketahui sama dengan server
+///   (diubah lewat kelola anggota), supaya daftar anggota yang basi tidak menghapus anggota baru.
+/// - Ditolak karena version beda atau permission-denied = bentrok: trip dimuat ulang, tidak diulang/ditimpa.
 class TripStore {
   TripStore._(this.app, this.uid, this._db);
   final AppState app;
@@ -36,6 +40,13 @@ class TripStore {
 
   /// Trip milik akun ini (hanya ini yang boleh dihapus dari server).
   final Set<String> _owned = {};
+
+  /// Trip yang (mungkin) sudah ada di server: dimuat dari server atau dari salinan offline, atau sudah
+  /// pernah ditulis. Tulisan ke trip ini wajib lewat cek version; selain itu = create pertama.
+  final Set<String> _existing = {};
+
+  /// Data anggota ([_membership]) terakhir yang diketahui sama dengan server, per id trip.
+  final Map<String, String> _serverMembers = {};
 
   /// Tulisan trip yang sedang berjalan. Tulisan berikutnya untuk trip yang sama menunggu,
   /// supaya version naik berurutan dan tidak bentrok dengan tulisan sendiri.
@@ -80,7 +91,11 @@ class TripStore {
         // Format sekarang sama dengan dokumen trips/{id} (ada memberIds), jadi peran ikut pulih.
         // Salinan format lama (field 'members' tanpa UID) hanya berisi trip milik akun ini.
         final m = e.value;
-        trips.add(m.containsKey('memberIds') ? _tripFromDoc(e.key, m, app) : _tripFrom(e.key, m, app));
+        final t = m.containsKey('memberIds') ? _tripFromDoc(e.key, m, app) : _tripFrom(e.key, m, app);
+        trips.add(t);
+        // Bisa jadi sudah ada di server: tetap lewat cek version, dan anggotanya tidak dikirim ulang.
+        store._existing.add(t.id);
+        if (m.containsKey('memberIds')) store._serverMembers[t.id] = store._membersText(t);
       } catch (err) {
         debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
       }
@@ -206,6 +221,8 @@ class TripStore {
 
   /// Catat isi trip yang sama dengan server (supaya tidak ditulis ulang tanpa perubahan).
   void _remember(Trip t) {
+    _existing.add(t.id);
+    _serverMembers[t.id] = _membersText(t);
     final role = app.roleOf(t);
     if (role == MemberRole.owner) _owned.add(t.id);
     final text = _text(t, role);
@@ -271,6 +288,7 @@ class TripStore {
       }
       _tooLargeShown.remove(key);
       _queue(t, role).catchError((Object e) {
+        // Bentrok (termasuk permission-denied, lihat _write): muat ulang, jangan diulang terus.
         if (e is TripConflictException) return _onConflict(t);
         if (_saved[key] == text) _saved.remove(key); // coba lagi pada perubahan berikutnya
         if (isTooLarge(e)) _reportTooLarge(key, 'Trip "${t.title}"');
@@ -339,41 +357,75 @@ class TripStore {
     return job;
   }
 
+  /// Tulis [t]. Melempar [TripConflictException] kalau version di server berbeda, trip sudah tidak ada,
+  /// atau server menolak (permission-denied, mis. peran berubah atau dikeluarkan dari trip).
   Future<void> _write(Trip t, MemberRole role) async {
     final ref = _trips.doc(t.id);
-    final data = role == MemberRole.owner ? {..._tripContent(t), ..._membership(t)} : _tripContent(t);
-    if (!fitsInDoc(data)) throw const DocumentTooLargeException();
+    final content = _tripContent(t);
+    final members = role == MemberRole.owner ? _membership(t) : null;
+    if (!fitsInDoc({...content, ...?members})) throw const DocumentTooLargeException();
 
-    if (role == MemberRole.owner && !app.isShared(t)) {
-      // Trip pribadi: set biasa (tetap antre di SDK saat offline). Version tetap naik +1.
+    if (members != null && !_existing.contains(t.id)) {
+      // Create pertama (trip baru di sesi ini, mis. hasil adopt): set biasa, tetap antre di SDK saat offline.
+      // Id trip baru, jadi tidak menimpa trip lain.
       final next = t.version + 1;
+      await ref.set({...content, ...members, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
       t.version = next;
-      try {
-        await ref.set({...data, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
-      } catch (_) {
-        if (t.version == next) t.version = next - 1;
-        rethrow;
-      }
+      _existing.add(t.id);
+      _serverMembers[t.id] = jsonEncode(_sorted(members));
       return;
     }
 
-    // Trip bersama (owner atau editor): tolak kalau server sudah di versi lain.
+    // Data anggota hanya dikirim kalau diubah lewat kelola anggota (berbeda dari yang terakhir diketahui
+    // sama dengan server).
+    final membersText = members == null ? null : jsonEncode(_sorted(members));
+    final sendMembers = membersText != null && membersText != _serverMembers[t.id];
+
+    if (members != null && !sendMembers && !app.isShared(t)) {
+      // Trip pribadi, anggota tidak diubah: update biasa berisi isi saja (tetap antre di SDK saat offline).
+      // Tanpa data anggota, jadi tidak bisa menghapus anggota yang baru bergabung di server; kalau ada,
+      // tulisan transaksi berikutnya bentrok lalu memuat ulang.
+      try {
+        await ref.update({...content, 'version': fs.FieldValue.increment(1), 'updatedAt': fs.FieldValue.serverTimestamp()});
+        t.version += 1;
+        return;
+      } on fs.FirebaseException catch (e) {
+        if (isPermissionDenied(e)) throw const TripConflictException();
+        if (e.code != 'not-found') rethrow;
+        // Dokumen tidak ada: dibuat lewat transaksi di bawah.
+      }
+    }
+
+    // Trip bersama, atau anggota diubah: tolak kalau server sudah di versi lain.
     var next = t.version;
-    await _db.runTransaction((tx) async {
-      final snap = await tx.get(ref);
-      final current = (snap.data()?['version'] as num?)?.toInt();
-      if (current == null || current != t.version) throw const TripConflictException();
-      next = current + 1;
-      tx.update(ref, {...data, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
-    });
+    try {
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        if (!snap.exists && members != null) {
+          // Pemilik, dokumen tidak ada di server (mis. trip dari salinan offline): dibuat lengkap.
+          // Transaksi memastikan dokumennya memang belum ada, jadi tidak ada yang tertimpa.
+          next = t.version + 1;
+          tx.set(ref, {...content, ...members, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
+          return;
+        }
+        final current = (snap.data()?['version'] as num?)?.toInt();
+        if (current == null || current != t.version) throw const TripConflictException();
+        next = current + 1;
+        tx.update(ref, {...content, if (sendMembers) ...?members, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
+      });
+    } catch (e) {
+      if (isPermissionDenied(e)) throw const TripConflictException();
+      rethrow;
+    }
     t.version = next;
+    if (membersText != null) _serverMembers[t.id] = membersText;
   }
 
   /// Simpan otomatis (di luar Customize) ditolak karena bentrok: beri tahu, lalu muat versi terbaru.
   Future<void> _onConflict(Trip t) async {
     syncMessengerKey.currentState?.showSnackBar(
       SnackBar(
-        content: Text('Perubahan di trip "${t.title}" belum tersimpan karena trip baru saja diubah anggota lain. Trip dimuat ulang ke versi terbaru, silakan ulangi perubahanmu.'),
+        content: Text('Perubahan di trip "${t.title}" belum tersimpan karena trip baru saja diubah anggota lain atau aksesmu berubah. Trip dimuat ulang ke versi terbaru, silakan ulangi perubahanmu.'),
         duration: const Duration(seconds: 8),
       ),
     );
@@ -415,6 +467,9 @@ class TripStore {
   }
 
   // ---------------------------------------------------------------- ANGGOTA
+
+  /// [_membership] sebagai teks pembanding (lihat [_serverMembers]).
+  String _membersText(Trip t) => jsonEncode(_sorted(_membership(t)));
 
   /// ownerId, memberIds, roles, memberInfo, legacyMembers. Hanya ditulis owner.
   _Json _membership(Trip t) {

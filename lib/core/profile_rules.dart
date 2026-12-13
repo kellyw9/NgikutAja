@@ -37,8 +37,9 @@ final _spaces = RegExp(r'\s+');
 /// karakter yang tampil sebagai emoji secara bawaan (termasuk warna kulit), huruf bendera
 /// (regional indicator), ZWJ (penyambung emoji gabungan), VS16 (pemaksa tampilan emoji), keycap,
 /// dan karakter tag (bendera wilayah). Simbol bukan piktograf seperti ★ & # ' ( ) boleh dipakai.
-// ignore: valid_regexps
+// Analyzer tidak membaca \p{...} dengan unicode: true; polanya sah dan diuji di profile_rules_test.
 final _emoji = RegExp(
+  // ignore: valid_regexps
   r'[\p{Emoji_Presentation}\p{Regional_Indicator}\u{200D}\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}]'
   r'|(?![©®™])\p{Extended_Pictographic}',
   unicode: true,

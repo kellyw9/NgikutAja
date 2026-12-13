@@ -143,6 +143,40 @@ void main() {
       expect((await db.doc('users/$owner/trips/trip-1').get()).data()!['title'], 'Medan', reason: 'kode baru tidak menulis ke folder lama');
     });
 
+    test('simpan otomatis trip pribadi hanya mengirim isi + version +1; anggota yang bergabung di server tetap ada', () async {
+      final db = FakeFirebaseFirestore();
+      await db.doc('users/$owner/trips/trip-1').set(legacyTrip('Medan'));
+      final app = account(owner);
+      await TripStore.start(app, owner, db: db);
+      await settle();
+      final t = app.trips.single;
+      expect(app.isShared(t), isFalse);
+
+      // Di server: anggota baru bergabung dan version naik. HP pemilik masih memegang daftar anggota lama.
+      final legacy = [
+        {'name': 'Lama', 'handle': '@lama', 'role': 'viewer', 'tint': 2, 'joined': null},
+      ];
+      await db.doc('trips/trip-1').update({
+        'memberIds': [owner, member],
+        'roles': {owner: 'owner', member: 'editor'},
+        'memberInfo.$member': {'name': 'Anggota Uji', 'handle': '@anggota', 'tint': 1, 'joined': '4 Des 2026'},
+        'legacyMembers': legacy,
+        'version': 1,
+      });
+
+      t.title = 'Medan baru';
+      app.touch();
+      await settle();
+
+      final doc = (await db.doc('trips/trip-1').get()).data()!;
+      expect(doc['title'], 'Medan baru');
+      expect(doc['version'], 2, reason: 'version naik tepat 1 dari nilai di server');
+      expect(doc['memberIds'], [owner, member], reason: 'anggota baru tidak terhapus');
+      expect(doc['roles'], {owner: 'owner', member: 'editor'});
+      expect((doc['memberInfo'] as Map).keys, contains(member));
+      expect(doc['legacyMembers'], legacy, reason: 'data anggota tidak ikut dikirim');
+    });
+
     test('adopt mengisi pemilik dan langsung tersimpan di trips/', () async {
       final db = FakeFirebaseFirestore();
       final app = account(owner);
