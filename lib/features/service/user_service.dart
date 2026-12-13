@@ -140,17 +140,20 @@ class UserService {
     return _db.runTransaction((tx) async {
       // Transaksi: semua baca sebelum tulis.
       String? free;
+      var claimed = false;
       for (final c in candidates) {
         final h = await tx.get(_handles.doc(c));
         if (!h.exists || h.data()?['uid'] == uid) {
           free = c;
+          claimed = h.exists;
           break;
         }
       }
       final handle = '@${free ?? candidates.last}';
       tx.set(_doc(uid), {...data, 'handle': handle});
       tx.set(_profile(uid), {'name': data['name'], 'handle': handle, 'handleLower': handle.toLowerCase(), 'bio': data['bio']});
-      if (free != null) tx.set(_handles.doc(free), {'uid': uid});
+      // Klaim yang sudah milik akun ini tidak ditulis ulang (rules handles/ hanya mengizinkan create dan delete).
+      if (free != null && !claimed) tx.set(_handles.doc(free), {'uid': uid});
       return handle;
     });
   }
@@ -263,10 +266,9 @@ class UserService {
     await _doc(uid).update(data);
   }
 
-  /// DELETE dokumen profil. Klaim username di handles/{username} ikut dilepas dalam transaksi yang sama;
-  /// kalau handles/ belum boleh diakses (rules belum dipasang), cukup users/{uid} seperti dulu.
-  /// profiles/{uid} belum ikut dihapus: rules profiles yang sekarang menolak delete, dan penolakan itu
-  /// akan menggagalkan penghapusan users juga.
+  /// DELETE dokumen profil. Klaim username di handles/{username} dan profil publik profiles/{uid} ikut
+  /// dihapus dalam transaksi yang sama. Kalau ditolak (rules Rilis 1 belum dipasang), cukup users/{uid}
+  /// seperti dulu, diam-diam.
   Future<void> deleteProfile(String uid) async {
     try {
       await _db.runTransaction((tx) async {
@@ -276,10 +278,11 @@ class UserService {
           final h = await tx.get(_handles.doc(key));
           if (h.exists && h.data()?['uid'] == uid) tx.delete(h.reference);
         }
+        tx.delete(_profile(uid));
         tx.delete(_doc(uid));
       });
     } catch (e) {
-      debugPrint('Username tidak ikut dilepas: $e');
+      debugPrint('Username dan profil publik tidak ikut dihapus: $e');
       await _doc(uid).delete();
     }
   }

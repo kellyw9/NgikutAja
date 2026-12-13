@@ -111,6 +111,29 @@ service cloud.firestore {
     }
 
     // ---------- Itinerary ----------
+    // Kredit itinerary asal (basedOn) pada itinerary yang diterbitkan dari trip hasil adopt.
+    function basedOnSourceOk(b) {
+      let src = /databases/$(database)/documents/itineraries/$(b.itineraryId);
+      return !exists(src) || get(src).data.creatorId == b.creatorId;
+    }
+
+    // tripId (opsional): trip milik akun ini yang memang diadopsi dari itinerary asal itu.
+    function basedOnTripOk(b) {
+      let trip = /databases/$(database)/documents/trips/$(b.tripId);
+      return exists(trip)
+        && get(trip).data.ownerId == request.auth.uid
+        && get(trip).data.get('fromId', null) == b.itineraryId;
+    }
+
+    function basedOnValid(id, b) {
+      return b is map
+        && b.keys().hasOnly(['itineraryId', 'title', 'creatorId', 'name', 'handle', 'tripId'])
+        && b.itineraryId is string
+        && b.itineraryId != id
+        && basedOnSourceOk(b)
+        && (!('tripId' in b) || (b.tripId is string && basedOnTripOk(b)));
+    }
+
     match /itineraries/{id} {
       allow read: if true;
       // Itinerary baru mulai dari angka gabungan 0.
@@ -120,11 +143,16 @@ service cloud.firestore {
         && request.resource.data.get('adopted', 0) == 0
         && request.resource.data.get('views', 0) == 0
         && request.resource.data.get('ratingSum', 0) == 0
-        && request.resource.data.get('ratingCount', 0) == 0;
-      // Creator boleh mengubah isinya; akun lain hanya angka gabungan. Angka gabungan selalu dicek.
+        && request.resource.data.get('ratingCount', 0) == 0
+        && (!('basedOn' in request.resource.data) || basedOnValid(id, request.resource.data.basedOn));
+      // Creator boleh mengubah isinya, kecuali creatorId dan kredit basedOn; akun lain hanya angka
+      // gabungan. Angka gabungan selalu dicek.
       allow update: if signedIn()
         && countersValid(id)
-        && (resource.data.creatorId == request.auth.uid || onlyCountersChanged());
+        && ((resource.data.creatorId == request.auth.uid
+            && request.resource.data.creatorId == resource.data.creatorId
+            && request.resource.data.get('basedOn', null) == resource.data.get('basedOn', null))
+          || onlyCountersChanged());
       allow delete: if signedIn() && resource.data.creatorId == request.auth.uid;
 
       // Format lama: jadwal di subkoleksi. Sekarang hanya dibaca.
@@ -219,9 +247,44 @@ service cloud.firestore {
     // Profil publik untuk pencarian akun. Tanpa email: users/{uid} tetap privat.
     match /profiles/{uid} {
       allow read: if signedIn();
-      allow write: if isUser(uid)
+      allow create, update: if isUser(uid)
         && request.resource.data.keys().hasOnly(['name', 'handle', 'handleLower', 'bio'])
         && request.resource.data.handleLower == request.resource.data.handle.lower();
+      // Ikut dihapus bersama akun (UserService.deleteProfile).
+      allow delete: if isUser(uid);
+    }
+
+    // Klaim username unik: handles/{username} = {uid}. username tanpa @, huruf kecil.
+    // Hanya bisa dibuka per dokumen. Klaim harus sama dengan handle di users/{uid} sesudah tulisan
+    // (daftar, klaim saat login, ganti username), dan dilepas saat akun dihapus atau username diganti.
+    // Daftar cadangan sama dengan reservedUsernames di lib/core/profile_rules.dart (ubah keduanya).
+    function validUsername(h) {
+      return h.matches('[a-z0-9._]{3,20}')
+        && h.matches('.*[a-z].*')
+        && !(h in ['bajoharian', 'bandungjadul', 'dindasaragi', 'dodiginting', 'jalanjalanmedan', 'jogjahemat',
+          'kevintbn', 'putrihsb', 'rinaharahap', 'rutebaliutara', 'sarilubis', 'tobaslowtravel', 'yohanapdd',
+          'admin', 'ngikutaja', 'support']);
+    }
+
+    // Handle akun ini di users/{uid} sesudah tulisan, tanpa @ dan huruf kecil ('' kalau tidak ada).
+    function handleAfter() {
+      let u = /databases/$(database)/documents/users/$(request.auth.uid);
+      return existsAfter(u) && getAfter(u).data.get('handle', null) is string
+        ? getAfter(u).data.handle.lower().replace('^@', '')
+        : '';
+    }
+
+    match /handles/{h} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && validUsername(h)
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && handleAfter() == h;
+      allow delete: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && handleAfter() != h;
     }
 
     // Nomor HP (hash) ke uid. Hanya bisa dibuka per dokumen, tidak bisa didaftar semua.
@@ -479,26 +542,127 @@ service cloud.firestore {
                     && request.resource.data.version in [0, 1]
                     && request.resource.data.updatedAt == request.time;
 
-      // Ubah oleh pemilik: semua isi. Pemilik boleh menghapus anggota dan mengubah peran,
-      // tapi TIDAK bisa menambah anggota langsung (anggota baru lewat undangan, Tahap 3).
+      // Field yang sekali terisi tidak boleh berubah lagi (asal trip: itinerary yang diadopsi).
+      function keepOnceSet(k) {
+        return resource.data.get(k, null) == null || request.resource.data.get(k, null) == resource.data[k];
+      }
+
+      // Ubah oleh pemilik: semua isi, kecuali asal trip (origin, fromId) yang sudah terisi.
+      // Pemilik boleh menghapus anggota dan mengubah peran, tapi TIDAK bisa menambah anggota langsung
+      // (anggota baru lewat undangan, lihat joinByInvite).
       allow update: if signedIn()
                     && resource.data.ownerId == request.auth.uid
                     && request.resource.data.ownerId == resource.data.ownerId
                     && validMembers(request.resource.data)
                     && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+                    && keepOnceSet('origin')
+                    && keepOnceSet('fromId')
                     && versionUp();
 
-      // Ubah oleh editor: hanya isi trip, data anggota tidak boleh disentuh.
+      // Ubah oleh editor: hanya isi trip, data anggota dan asal trip tidak boleh disentuh.
       allow update: if signedIn()
                     && resource.data.roles.get(request.auth.uid, '') == 'editor'
                     && !request.resource.data.diff(resource.data).affectedKeys()
-                        .hasAny(['ownerId', 'memberIds', 'roles', 'memberInfo', 'legacyMembers'])
+                        .hasAny(['ownerId', 'memberIds', 'roles', 'memberInfo', 'legacyMembers', 'origin', 'fromId'])
                     && versionUp();
+
+      // Bergabung lewat undangan: penerima menambahkan dirinya sendiri, tanpa membaca trip, dalam satu
+      // batch bersama invites/{tripId}_{uid} yang berubah dari 'pending' ke 'accepted' (undangan tidak
+      // bisa dipakai ulang). Peran sama dengan undangan; memberInfo hanya tampilan dirinya.
+      function joinByInvite() {
+        let me = request.auth.uid;
+        let inv = /databases/$(database)/documents/invites/$(tripId + '_' + request.auth.uid);
+        let d = request.resource.data;
+        return !(me in resource.data.memberIds)
+          && exists(inv)
+          && get(inv).data.status == 'pending'
+          && get(inv).data.toUid == me
+          && get(inv).data.tripId == tripId
+          && getAfter(inv).data.status == 'accepted'
+          && d.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'roles', 'memberInfo', 'version', 'updatedAt'])
+          && d.memberIds == resource.data.memberIds.concat([me])
+          && d.memberIds.size() <= 20
+          && d.roles.diff(resource.data.roles).affectedKeys().hasOnly([me])
+          && d.roles[me] == get(inv).data.role
+          && d.memberInfo.diff(resource.data.get('memberInfo', {})).affectedKeys().hasOnly([me])
+          && d.memberInfo[me].keys().hasOnly(['name', 'handle', 'tint', 'joined'])
+          && d.version == resource.data.get('version', 0) + 1
+          && d.updatedAt == request.time;
+      }
+      allow update: if signedIn() && joinByInvite();
+
+      // Keluar sendiri (editor atau viewer, bukan pemilik): hanya menghapus dirinya dari memberIds,
+      // roles, dan memberInfo. Dokumen trip tidak dihapus.
+      function leaveSelf() {
+        let me = request.auth.uid;
+        let d = request.resource.data;
+        return me in resource.data.memberIds
+          && resource.data.ownerId != me
+          && d.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'roles', 'memberInfo', 'version', 'updatedAt'])
+          && d.memberIds.toSet() == resource.data.memberIds.toSet().difference([me].toSet())
+          && d.memberIds.size() == resource.data.memberIds.size() - 1
+          && d.roles.diff(resource.data.roles).affectedKeys().hasOnly([me])
+          && !(me in d.roles)
+          && d.get('memberInfo', {}).diff(resource.data.get('memberInfo', {})).affectedKeys().hasOnly([me])
+          && !(me in d.get('memberInfo', {}))
+          && d.version == resource.data.get('version', 0) + 1
+          && d.updatedAt == request.time;
+      }
+      allow update: if signedIn() && leaveSelf();
 
       // Viewer: tidak ada izin tulis.
 
       allow delete: if signedIn()
                     && resource.data.ownerId == request.auth.uid;
+    }
+
+    // ---------- Undangan trip bersama ----------
+    // invites/{tripId}_{toUid}: tripId, tripTitle, fromUid, fromName, toUid, toName, toHandle, toTint,
+    // role (editor/viewer), status (pending/accepted/declined), createdAt, answeredAt (setelah dijawab).
+    match /invites/{id} {
+      // Dibuat atau ditimpa (undang ulang) oleh pemilik trip, untuk akun yang belum jadi anggota.
+      function ownerInvite() {
+        let d = request.resource.data;
+        let trip = /databases/$(database)/documents/trips/$(request.resource.data.tripId);
+        return d.keys().hasOnly(['tripId', 'tripTitle', 'fromUid', 'fromName', 'toUid', 'toName', 'toHandle', 'toTint', 'role', 'status', 'createdAt'])
+          && d.tripId is string
+          && d.toUid is string
+          && id == d.tripId + '_' + d.toUid
+          && d.fromUid == request.auth.uid
+          && d.toUid != request.auth.uid
+          && d.status == 'pending'
+          && d.role in ['editor', 'viewer']
+          && d.createdAt == request.time
+          && exists(trip)
+          && get(trip).data.ownerId == request.auth.uid
+          && !(d.toUid in get(trip).data.memberIds);
+      }
+
+      // Penerima menjawab undangan yang masih menunggu. Diterima: harus bergabung ke trip-nya dalam
+      // batch yang sama (lihat joinByInvite di trips/).
+      function answer() {
+        let d = request.resource.data;
+        return resource.data.toUid == request.auth.uid
+          && resource.data.status == 'pending'
+          && d.diff(resource.data).affectedKeys().hasOnly(['status', 'answeredAt'])
+          && d.status in ['accepted', 'declined']
+          && d.answeredAt == request.time
+          && (d.status == 'declined'
+            || request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(resource.data.tripId)).data.memberIds);
+      }
+
+      // resource == null: pemilik memeriksa apakah undangan sudah ada (konversi entri sementara).
+      allow get: if signedIn()
+        && (resource == null || resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      // Daftar: hanya lewat query toUid == uid (penerima) atau fromUid == uid (pemilik).
+      allow list: if signedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if signedIn() && ownerInvite();
+      allow update: if signedIn() && (ownerInvite() || answer());
+      // Pemilik membatalkan atau mengeluarkan anggota; penerima keluar dari trip.
+      allow delete: if signedIn()
+        && resource != null
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
     }
   }
 }

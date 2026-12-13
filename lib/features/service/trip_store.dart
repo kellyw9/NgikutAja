@@ -551,7 +551,11 @@ class TripStore {
     final ref = _trips.doc(t.id);
     final content = _tripContent(t);
     final members = role == MemberRole.owner ? _membership(t) : null;
+    // Ukuran dihitung dengan isi lengkap (origin dan fromId tetap ada di dokumen server).
     if (!fitsInDoc({...content, ...?members})) throw const DocumentTooLargeException();
+    // Update trip yang sudah ada: tanpa origin dan fromId. Keduanya hanya ditulis saat create
+    // (rules keepOnceSet: sekali terisi tidak boleh berubah, dibandingkan persis).
+    final changes = _withoutOrigin(content);
 
     if (members != null && !_existing.contains(t.id)) {
       // Create pertama (trip baru di sesi ini, mis. hasil adopt): set biasa, tetap antre di SDK saat offline.
@@ -574,7 +578,7 @@ class TripStore {
       // Tanpa data anggota, jadi tidak bisa menghapus anggota yang baru bergabung di server; kalau ada,
       // tulisan transaksi berikutnya bentrok lalu memuat ulang.
       try {
-        await ref.update({...content, 'version': fs.FieldValue.increment(1), 'updatedAt': fs.FieldValue.serverTimestamp()});
+        await ref.update({...changes, 'version': fs.FieldValue.increment(1), 'updatedAt': fs.FieldValue.serverTimestamp()});
         t.version += 1;
         return;
       } on fs.FirebaseException catch (e) {
@@ -602,7 +606,7 @@ class TripStore {
         final current = (snap.data()?['version'] as num?)?.toInt();
         if (current == null || current != t.version) throw const TripConflictException();
         next = current + 1;
-        tx.update(ref, {...content, if (sendMembers) ...?members, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
+        tx.update(ref, {...changes, if (sendMembers) ...?members, 'version': next, 'updatedAt': fs.FieldValue.serverTimestamp()});
       });
     } catch (e) {
       if (isPermissionDenied(e)) throw const TripConflictException();
@@ -898,6 +902,11 @@ _Json _tripContent(Trip t) => _withPhotos((photos) => {
   'remindEach': t.remindEach,
   'remindOffset': t.remindOffset,
 });
+
+/// [_tripContent] tanpa asal trip (origin, fromId): isi untuk update trip yang sudah ada.
+_Json _withoutOrigin(_Json content) => {...content}
+  ..remove('origin')
+  ..remove('fromId');
 
 /// Snapshot itinerary asal ([TripOrigin]). Tiap hari dibungkus map karena Firestore
 /// tidak mengizinkan array di dalam array (sama seperti 'plan').
