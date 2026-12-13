@@ -1,0 +1,616 @@
+// Tes firestore.rules di emulator. Bentuk data mengikuti kode Dart:
+// lib/features/service/user_service.dart, invite_service.dart, trip_store.dart, data_service.dart.
+// Jalankan dari folder ini: npm test (emulator port 8181, project demo-ngikutaja).
+import { readFileSync } from 'node:fs';
+import { after, before, beforeEach, describe, it } from 'node:test';
+
+import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import {
+  Timestamp,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  setLogLevel,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+
+const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8181').split(':');
+
+// Penolakan yang memang diharapkan tidak perlu dicetak SDK.
+setLogLevel('silent');
+
+let env;
+const db = (uid) => env.authenticatedContext(uid).firestore();
+const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-ngikutaja',
+    firestore: { host, port: Number(port), rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
+  });
+});
+after(() => env?.cleanup());
+beforeEach(() => env.clearFirestore());
+
+// ------------------------------------------------------------------ bentuk data
+
+const info = (uid, joined = '1 Des 2026') => ({ name: `Nama ${uid}`, handle: `@${uid}`, tint: 0, joined });
+
+const origin = {
+  itineraryId: 'src1',
+  title: 'Toba 3 Hari',
+  creatorId: 'zara',
+  creatorName: 'Zara',
+  creatorHandle: '@zara',
+  creatorTint: 2,
+  adoptedAt: 1764547200000,
+  days: [{ stops: [{ key: 's1', start: '08:00', end: '10:00' }] }],
+};
+
+// _tripContent (trip_store.dart) termasuk fromId dan origin.
+const content = (title = 'Trip Toba') => ({
+  title,
+  city: 'Toba',
+  region: 'Sumatera Utara',
+  start: 1767225600000,
+  cover: '',
+  coverData: null,
+  fromId: 'src1',
+  origin,
+  desc: '',
+  dayTitles: ['Hari 1'],
+  plan: [{ stops: [] }],
+  expenses: [],
+  packing: [],
+  checkins: [],
+  photos: [],
+  journal: {},
+  story: null,
+  settled: [],
+  offline: false,
+  offlineSize: 0,
+  syncedAt: null,
+  remindDayBefore: false,
+  remindEach: false,
+  remindOffset: 0,
+});
+
+// _withoutOrigin(_tripContent): isi untuk update trip yang sudah ada.
+const changes = (title) => {
+  const c = content(title);
+  delete c.origin;
+  delete c.fromId;
+  return c;
+};
+
+// trips/{id}: members = {uid: peran}, pemilik pertama.
+function tripDoc(members = { alice: 'owner' }, { legacy = [], version = 3 } = {}) {
+  const ids = Object.keys(members);
+  return {
+    ...content(),
+    ownerId: ids[0],
+    memberIds: ids,
+    roles: members,
+    memberInfo: Object.fromEntries(ids.map((u, k) => [u, info(u, k === 0 ? null : '1 Des 2026')])),
+    legacyMembers: legacy,
+    version,
+    updatedAt: Timestamp.now(),
+  };
+}
+
+// inviteDoc (invite_service.dart).
+const inviteDoc = (tripId, toUid, role = 'editor', fromUid = 'alice') => ({
+  tripId,
+  tripTitle: 'Trip Toba',
+  fromUid,
+  fromName: `Nama ${fromUid}`,
+  toUid,
+  toName: `Nama ${toUid}`,
+  toHandle: `@${toUid}`,
+  toTint: 1,
+  role,
+  status: 'pending',
+  createdAt: serverTimestamp(),
+});
+const seededInvite = (tripId, toUid, role, status) => ({ ...inviteDoc(tripId, toUid, role), status, createdAt: Timestamp.now() });
+
+// joinBatch (invite_service.dart): bagian trips/.
+const joinUpdate = (uid, role) => ({
+  memberIds: arrayUnion(uid),
+  [`roles.${uid}`]: role,
+  [`memberInfo.${uid}`]: info(uid, '14 Des 2026'),
+  version: increment(1),
+  updatedAt: serverTimestamp(),
+});
+const acceptUpdate = { status: 'accepted', answeredAt: serverTimestamp() };
+
+// TripStore.leave.
+const leaveUpdate = (uid) => ({
+  memberIds: arrayRemove(uid),
+  [`roles.${uid}`]: deleteField(),
+  [`memberInfo.${uid}`]: deleteField(),
+  version: increment(1),
+  updatedAt: serverTimestamp(),
+});
+
+// itineraryDoc (data_service.dart).
+const credit = { itineraryId: 'src1', title: 'Toba 3 Hari', creatorId: 'zara', name: 'Zara', handle: '@zara' };
+const itineraryDoc = (creatorId, extra = {}) => ({
+  creatorId,
+  creatorName: `Nama ${creatorId}`,
+  creatorHandle: `@${creatorId}`,
+  title: 'Toba versi saya',
+  city: 'Toba',
+  region: 'Sumatera Utara',
+  days: 3,
+  cover: '',
+  coverData: null,
+  video: null,
+  music: null,
+  adopted: 0,
+  likes: 0,
+  tags: [],
+  desc: '',
+  dayTitles: [],
+  lodging: null,
+  publishedAt: Timestamp.now(),
+  plan: [{ stops: [] }],
+  ...extra,
+});
+
+const usersDoc = (handle) => ({ name: 'Budi', email: 'budi@contoh.id', bio: '', handle, createdAt: Timestamp.now() });
+const profileDoc = (handle) => ({ name: 'Budi', handle, handleLower: handle.toLowerCase(), bio: '' });
+
+// ============================================================ BOLEH
+
+describe('BOLEH', () => {
+  it('1. daftar akun: transaksi users + profiles + handles', async () => {
+    const d = db('budi');
+    await assertSucceeds(
+      runTransaction(d, async (tx) => {
+        const h = await tx.get(doc(d, 'handles/budi'));
+        if (h.exists()) throw new Error('sudah ada');
+        tx.set(doc(d, 'users/budi'), { name: 'Budi', email: 'budi@contoh.id', bio: '', interests: ['alam'], createdAt: serverTimestamp(), handle: '@budi' });
+        tx.set(doc(d, 'profiles/budi'), profileDoc('@budi'));
+        tx.set(doc(d, 'handles/budi'), { uid: 'budi' });
+      }),
+    );
+  });
+
+  it('2. klaim username akun lama (users.handle sudah sama)', async () => {
+    await seed((s) => setDoc(doc(s, 'users/bob'), usersDoc('@BobLama')));
+    const d = db('bob');
+    await assertSucceeds(getDoc(doc(d, 'users/bob')));
+    await assertSucceeds(getDoc(doc(d, 'handles/boblama')));
+    await assertSucceeds(
+      runTransaction(d, async (tx) => {
+        const h = await tx.get(doc(d, 'handles/boblama'));
+        if (!h.exists()) tx.set(doc(d, 'handles/boblama'), { uid: 'bob' });
+      }),
+    );
+  });
+
+  it('3. ganti username: buat baru, hapus lama, update users + profiles', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'users/budi'), usersDoc('@budi'));
+      await setDoc(doc(s, 'profiles/budi'), profileDoc('@budi'));
+      await setDoc(doc(s, 'handles/budi'), { uid: 'budi' });
+    });
+    const d = db('budi');
+    await assertSucceeds(
+      runTransaction(d, async (tx) => {
+        const n = await tx.get(doc(d, 'handles/budi_baru'));
+        const o = await tx.get(doc(d, 'handles/budi'));
+        if (!n.exists()) tx.set(n.ref, { uid: 'budi' });
+        if (o.exists() && o.data().uid === 'budi') tx.delete(o.ref);
+        tx.update(doc(d, 'users/budi'), { handle: '@budi_baru' });
+        tx.set(doc(d, 'profiles/budi'), { handle: '@budi_baru', handleLower: '@budi_baru' }, { merge: true });
+      }),
+    );
+  });
+
+  it('4. hapus akun: hapus handles, profiles, users', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'users/budi'), usersDoc('@budi'));
+      await setDoc(doc(s, 'profiles/budi'), profileDoc('@budi'));
+      await setDoc(doc(s, 'handles/budi'), { uid: 'budi' });
+    });
+    const d = db('budi');
+    await assertSucceeds(
+      runTransaction(d, async (tx) => {
+        const u = await tx.get(doc(d, 'users/budi'));
+        const key = u.data().handle.replace(/^@/, '').toLowerCase();
+        const h = await tx.get(doc(d, `handles/${key}`));
+        if (h.exists() && h.data().uid === 'budi') tx.delete(h.ref);
+        tx.delete(doc(d, 'profiles/budi'));
+        tx.delete(doc(d, 'users/budi'));
+      }),
+    );
+  });
+
+  it('5a. pemilik membuat undangan', async () => {
+    await seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc()));
+    await assertSucceeds(setDoc(doc(db('alice'), 'invites/t1_carol'), inviteDoc('t1', 'carol')));
+  });
+
+  it('5b. undang ulang (set menimpa) setelah ditolak', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'trips/t1'), tripDoc());
+      await setDoc(doc(s, 'invites/t1_carol'), { ...seededInvite('t1', 'carol', 'editor', 'declined'), answeredAt: Timestamp.now() });
+    });
+    await assertSucceeds(setDoc(doc(db('alice'), 'invites/t1_carol'), inviteDoc('t1', 'carol', 'viewer')));
+  });
+
+  it('6. penerima menerima: batch trips + invites accepted', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'trips/t1'), tripDoc());
+      await setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'pending'));
+    });
+    const d = db('carol');
+    await assertSucceeds(getDoc(doc(d, 'invites/t1_carol')));
+    const b = writeBatch(d);
+    b.update(doc(d, 'trips/t1'), joinUpdate('carol', 'editor'));
+    b.update(doc(d, 'invites/t1_carol'), acceptUpdate);
+    await assertSucceeds(b.commit());
+    // Sesudahnya carol anggota dan boleh membaca trip.
+    await assertSucceeds(getDoc(doc(d, 'trips/t1')));
+  });
+
+  it('7. penerima menolak', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'trips/t1'), tripDoc());
+      await setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'pending'));
+    });
+    await assertSucceeds(updateDoc(doc(db('carol'), 'invites/t1_carol'), { status: 'declined', answeredAt: serverTimestamp() }));
+  });
+
+  it('8a. pemilik membatalkan undangan', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'trips/t1'), tripDoc());
+      await setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'pending'));
+    });
+    const d = db('alice');
+    await assertSucceeds(writeBatch(d).delete(doc(d, 'invites/t1_carol')).commit());
+  });
+
+  it('8b. penerima menghapus undangannya sendiri', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner', carol: 'editor' }));
+      await setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'accepted'));
+    });
+    const d = db('carol');
+    await assertSucceeds(writeBatch(d).delete(doc(d, 'invites/t1_carol')).commit());
+  });
+
+  it('9. anggota non-pemilik keluar', async () => {
+    await seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner', carol: 'editor', dave: 'viewer' })));
+    const d = db('dave');
+    await assertSucceeds(writeBatch(d).update(doc(d, 'trips/t1'), leaveUpdate('dave')).commit());
+    await assertFails(getDoc(doc(d, 'trips/t1'))); // sudah bukan anggota
+  });
+
+  it('10. pemilik update trip pribadi: isi saja + version increment(1)', async () => {
+    await seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc()));
+    await assertSucceeds(
+      updateDoc(doc(db('alice'), 'trips/t1'), { ...changes('Trip Toba Baru'), version: increment(1), updatedAt: serverTimestamp() }),
+    );
+  });
+
+  it('11a. editor update isi trip (transaksi, version +1)', async () => {
+    await seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner', carol: 'editor' })));
+    const d = db('carol');
+    await assertSucceeds(
+      runTransaction(d, async (tx) => {
+        const snap = await tx.get(doc(d, 'trips/t1'));
+        tx.update(snap.ref, { ...changes('Diubah editor'), version: snap.data().version + 1, updatedAt: serverTimestamp() });
+      }),
+    );
+  });
+
+  it('11b. pemilik mengonversi entri sementara jadi undangan', async () => {
+    const legacy = [
+      { name: 'Erin', handle: '@erin', tint: 3, joined: null, role: 'viewer', invitedUid: 'erin' },
+      { name: 'Teman lama', handle: '', tint: 1, joined: '1 Nov 2026', role: 'viewer' },
+    ];
+    await seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner' }, { legacy })));
+    const d = db('alice');
+    await assertSucceeds(
+      runTransaction(d, async (tx) => {
+        const snap = await tx.get(doc(d, 'trips/t1'));
+        const m = snap.data();
+        const inv = doc(d, 'invites/t1_erin');
+        const existing = await tx.get(inv);
+        if (!existing.exists()) tx.set(inv, inviteDoc('t1', 'erin', 'viewer'));
+        tx.update(snap.ref, {
+          legacyMembers: m.legacyMembers.filter((x) => x.invitedUid !== 'erin'),
+          version: m.version + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }),
+    );
+  });
+
+  it('12a. publish itinerary dengan basedOn (5 kunci, tanpa tripId)', async () => {
+    await seed((s) => setDoc(doc(s, 'itineraries/src1'), itineraryDoc('zara')));
+    const d = db('alice');
+    const b = writeBatch(d);
+    b.set(doc(d, 'itineraries/it2'), itineraryDoc('alice', { basedOn: credit }));
+    b.delete(doc(d, 'users/alice/drafts/it2'));
+    await assertSucceeds(b.commit());
+  });
+
+  it('12b. creator mengubah itinerary tanpa menyentuh creatorId/basedOn', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'itineraries/src1'), itineraryDoc('zara'));
+      await setDoc(doc(s, 'itineraries/it2'), itineraryDoc('alice', { basedOn: credit }));
+    });
+    await assertSucceeds(
+      updateDoc(doc(db('alice'), 'itineraries/it2'), {
+        creatorName: 'Alice Baru',
+        creatorHandle: '@alice',
+        title: 'Judul baru',
+        city: 'Toba',
+        region: 'Sumatera Utara',
+        days: 4,
+        cover: '',
+        coverData: null,
+        tags: ['alam'],
+        desc: 'baru',
+        dayTitles: [],
+        lodging: null,
+        plan: [{ stops: [] }],
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+});
+
+// ============================================================ DITOLAK
+
+describe('DITOLAK', () => {
+  describe('a. handles', () => {
+    beforeEach(() =>
+      seed(async (s) => {
+        await setDoc(doc(s, 'users/budi'), usersDoc('@budi'));
+        await setDoc(doc(s, 'handles/budi'), { uid: 'budi' });
+      }),
+    );
+
+    it('klaim handle yang sudah dimiliki akun lain', async () => {
+      const d = db('mallory');
+      const b = writeBatch(d);
+      b.set(doc(d, 'users/mallory'), usersDoc('@budi'));
+      b.set(doc(d, 'handles/budi'), { uid: 'mallory' });
+      await assertFails(b.commit());
+    });
+
+    it('klaim yang tidak sama dengan users.handle', async () => {
+      await seed((s) => setDoc(doc(s, 'users/mallory'), usersDoc('@mallory')));
+      await assertFails(setDoc(doc(db('mallory'), 'handles/lainnya'), { uid: 'mallory' }));
+    });
+
+    it('klaim tanpa dokumen users sama sekali', async () => {
+      await assertFails(setDoc(doc(db('mallory'), 'handles/mallory'), { uid: 'mallory' }));
+    });
+
+    it('klaim atas nama uid lain', async () => {
+      await seed((s) => setDoc(doc(s, 'users/mallory'), usersDoc('@mallory')));
+      await assertFails(setDoc(doc(db('mallory'), 'handles/mallory'), { uid: 'budi' }));
+    });
+
+    it('hapus handles milik akun lain', async () => {
+      await seed((s) => setDoc(doc(s, 'users/mallory'), usersDoc('@mallory')));
+      await assertFails(deleteDoc(doc(db('mallory'), 'handles/budi')));
+    });
+
+    it('hapus handles sendiri yang masih dipakai users.handle', async () => {
+      await assertFails(deleteDoc(doc(db('budi'), 'handles/budi')));
+    });
+
+    it("handle cadangan 'admin'", async () => {
+      const d = db('mallory');
+      const b = writeBatch(d);
+      b.set(doc(d, 'users/mallory'), usersDoc('@admin'));
+      b.set(doc(d, 'handles/admin'), { uid: 'mallory' });
+      await assertFails(b.commit());
+    });
+
+    it('list handles', async () => {
+      await assertFails(getDocs(collection(db('budi'), 'handles')));
+    });
+  });
+
+  describe('b. membuat undangan', () => {
+    beforeEach(() => seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner', carol: 'editor' }))));
+
+    it('editor (bukan pemilik) membuat undangan', async () => {
+      await assertFails(setDoc(doc(db('carol'), 'invites/t1_erin'), inviteDoc('t1', 'erin', 'viewer', 'carol')));
+    });
+
+    it('orang luar membuat undangan atas nama pemilik', async () => {
+      await assertFails(setDoc(doc(db('mallory'), 'invites/t1_erin'), inviteDoc('t1', 'erin', 'viewer', 'alice')));
+    });
+
+    it('undangan untuk orang yang sudah anggota', async () => {
+      await assertFails(setDoc(doc(db('alice'), 'invites/t1_carol'), inviteDoc('t1', 'carol', 'viewer')));
+    });
+
+    it('field tambahan di undangan', async () => {
+      await assertFails(setDoc(doc(db('alice'), 'invites/t1_erin'), { ...inviteDoc('t1', 'erin'), extra: true }));
+    });
+
+    it("peran 'owner' di undangan", async () => {
+      await assertFails(setDoc(doc(db('alice'), 'invites/t1_erin'), inviteDoc('t1', 'erin', 'owner')));
+    });
+  });
+
+  describe('c. bergabung', () => {
+    beforeEach(() => seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc())));
+
+    it('bergabung tanpa undangan', async () => {
+      const d = db('erin');
+      await assertFails(writeBatch(d).update(doc(d, 'trips/t1'), joinUpdate('erin', 'editor')).commit());
+    });
+
+    it('bergabung tanpa mengubah undangan jadi accepted', async () => {
+      await seed((s) => setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'pending')));
+      const d = db('carol');
+      await assertFails(writeBatch(d).update(doc(d, 'trips/t1'), joinUpdate('carol', 'editor')).commit());
+    });
+
+    it('menandai accepted tanpa bergabung', async () => {
+      await seed((s) => setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'pending')));
+      await assertFails(updateDoc(doc(db('carol'), 'invites/t1_carol'), acceptUpdate));
+    });
+
+    it('bergabung LAGI memakai undangan accepted setelah dikeluarkan (trip saja)', async () => {
+      await seed((s) => setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'accepted')));
+      const d = db('carol');
+      await assertFails(writeBatch(d).update(doc(d, 'trips/t1'), joinUpdate('carol', 'editor')).commit());
+    });
+
+    it('bergabung LAGI memakai undangan accepted setelah dikeluarkan (trip + invite)', async () => {
+      await seed((s) => setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'accepted')));
+      const d = db('carol');
+      const b = writeBatch(d);
+      b.update(doc(d, 'trips/t1'), joinUpdate('carol', 'editor'));
+      b.update(doc(d, 'invites/t1_carol'), acceptUpdate);
+      await assertFails(b.commit());
+    });
+
+    it('peran tidak sama dengan undangan (viewer -> editor)', async () => {
+      await seed((s) => setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'viewer', 'pending')));
+      const d = db('carol');
+      const b = writeBatch(d);
+      b.update(doc(d, 'trips/t1'), joinUpdate('carol', 'editor'));
+      b.update(doc(d, 'invites/t1_carol'), acceptUpdate);
+      await assertFails(b.commit());
+    });
+
+    it('memakai undangan orang lain', async () => {
+      await seed((s) => setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'pending')));
+      const d = db('mallory');
+      const b = writeBatch(d);
+      b.update(doc(d, 'trips/t1'), joinUpdate('mallory', 'editor'));
+      b.update(doc(d, 'invites/t1_carol'), acceptUpdate);
+      await assertFails(b.commit());
+    });
+  });
+
+  describe('d. menulis trip', () => {
+    beforeEach(() => seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner', carol: 'editor', dave: 'viewer' }))));
+    const bump = { version: 4, updatedAt: serverTimestamp() };
+
+    it('viewer mengubah isi', async () => {
+      await assertFails(updateDoc(doc(db('dave'), 'trips/t1'), { ...changes('Diubah viewer'), ...bump }));
+    });
+
+    it('viewer mengubah isi lewat increment', async () => {
+      await assertFails(updateDoc(doc(db('dave'), 'trips/t1'), { title: 'x', version: increment(1), updatedAt: serverTimestamp() }));
+    });
+
+    it('viewer menaikkan perannya sendiri', async () => {
+      await assertFails(updateDoc(doc(db('dave'), 'trips/t1'), { 'roles.dave': 'editor', ...bump }));
+    });
+
+    it('viewer menghapus trip', async () => {
+      await assertFails(deleteDoc(doc(db('dave'), 'trips/t1')));
+    });
+
+    it('editor mengubah memberIds', async () => {
+      await assertFails(updateDoc(doc(db('carol'), 'trips/t1'), { memberIds: arrayUnion('erin'), 'roles.erin': 'viewer', ...bump }));
+    });
+
+    it('editor mengubah roles', async () => {
+      await assertFails(updateDoc(doc(db('carol'), 'trips/t1'), { 'roles.dave': 'editor', ...bump }));
+    });
+
+    it('editor mengubah origin', async () => {
+      await assertFails(updateDoc(doc(db('carol'), 'trips/t1'), { origin: { ...origin, title: 'Palsu' }, ...bump }));
+    });
+
+    it('editor mengubah fromId', async () => {
+      await assertFails(updateDoc(doc(db('carol'), 'trips/t1'), { fromId: 'lain', ...bump }));
+    });
+
+    it('editor tanpa menaikkan version', async () => {
+      await assertFails(updateDoc(doc(db('carol'), 'trips/t1'), { title: 'x', updatedAt: serverTimestamp() }));
+    });
+
+    it('pemilik mengubah origin yang sudah ada', async () => {
+      await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { origin: { ...origin, title: 'Palsu' }, ...bump }));
+    });
+
+    it('pemilik menghapus origin yang sudah ada', async () => {
+      await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { origin: deleteField(), ...bump }));
+    });
+
+    it('pemilik mengubah fromId yang sudah ada', async () => {
+      await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { fromId: 'lain', ...bump }));
+    });
+
+    it('pemilik menambah anggota langsung', async () => {
+      await assertFails(
+        updateDoc(doc(db('alice'), 'trips/t1'), { memberIds: arrayUnion('erin'), 'roles.erin': 'viewer', 'memberInfo.erin': info('erin'), ...bump }),
+      );
+    });
+  });
+
+  describe('e. keluar', () => {
+    beforeEach(() => seed((s) => setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner', carol: 'editor', dave: 'viewer' }))));
+
+    it('pemilik keluar lewat aturan keluar sendiri', async () => {
+      const d = db('alice');
+      await assertFails(writeBatch(d).update(doc(d, 'trips/t1'), leaveUpdate('alice')).commit());
+    });
+
+    it('anggota menghapus anggota lain', async () => {
+      const d = db('carol');
+      await assertFails(writeBatch(d).update(doc(d, 'trips/t1'), leaveUpdate('dave')).commit());
+    });
+
+    it('anggota keluar sambil mengubah isi', async () => {
+      const d = db('dave');
+      await assertFails(updateDoc(doc(d, 'trips/t1'), { ...leaveUpdate('dave'), title: 'x' }));
+    });
+  });
+
+  describe('f. itinerary', () => {
+    beforeEach(() =>
+      seed(async (s) => {
+        await setDoc(doc(s, 'itineraries/src1'), itineraryDoc('zara'));
+        await setDoc(doc(s, 'itineraries/it2'), itineraryDoc('alice', { basedOn: credit }));
+      }),
+    );
+
+    it('creator mengubah creatorId', async () => {
+      await assertFails(updateDoc(doc(db('alice'), 'itineraries/it2'), { creatorId: 'mallory' }));
+    });
+
+    it('creator mengubah basedOn', async () => {
+      await assertFails(updateDoc(doc(db('alice'), 'itineraries/it2'), { basedOn: { ...credit, title: 'Palsu' } }));
+    });
+
+    it('creator menghapus basedOn', async () => {
+      await assertFails(updateDoc(doc(db('alice'), 'itineraries/it2'), { basedOn: deleteField() }));
+    });
+
+    it('basedOn dengan kunci tambahan', async () => {
+      await assertFails(setDoc(doc(db('alice'), 'itineraries/it3'), itineraryDoc('alice', { basedOn: { ...credit, extra: 1 } })));
+    });
+
+    it('basedOn dengan creatorId palsu', async () => {
+      await assertFails(setDoc(doc(db('alice'), 'itineraries/it3'), itineraryDoc('alice', { basedOn: { ...credit, creatorId: 'mallory' } })));
+    });
+  });
+});

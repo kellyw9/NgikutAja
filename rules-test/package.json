@@ -1,0 +1,14 @@
+{
+  "name": "ngikutaja-rules-test",
+  "private": true,
+  "description": "Tes firestore.rules di emulator (port 8181, project demo-ngikutaja). Tidak menyentuh server.",
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs",
+    "test:only": "node --test --test-reporter=spec rules.test.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0"
+  }
+}

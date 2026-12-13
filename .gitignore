@@ -49,3 +49,6 @@ dart_defines.json
 
 # Arsip zip di folder utama. Jangan di-commit.
 /*.zip
+
+# Dependensi tes rules emulator. Jangan di-commit.
+rules-test/node_modules/
