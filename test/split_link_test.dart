@@ -235,4 +235,165 @@ void main() {
       expect(find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Hubungkan Budi Tamu ke anggota'), findsNothing);
     });
   });
+
+  group('Hubungkan akun dihapus / mantan anggota ke anggota', () {
+    /// [gone] (Budi Lama) menghapus akunnya, membuat akun baru [baru] (Budi Santoso), dan diundang lagi.
+    /// [third] keluar dari trip (mantan anggota).
+    const baru = 'budiBaruUji005';
+    Trip setup(MemberRole role) {
+      final t = trip(role: role);
+      t.members.removeWhere((x) => x.uid == third);
+      t.members.add(Member(name: 'Budi Santoso', handle: '@budibaru', role: MemberRole.viewer, tint: 2, uid: baru));
+      Profiles.instance.put(gone, const ProfileInfo(deleted: true));
+      t.split.expenses['x'] = ex('x', 90000, {own: 90000}, {gone: 30000, baru: 30000, own: 30000})
+        ..names.addAll({gone: 'Budi Lama', baru: 'Budi Santoso', own: 'Pemilik Uji'});
+      t.split.expenses['y'] = ex('y', 40000, {gone: 40000}, {gone: 20000, mem: 20000})..names.addAll({gone: 'Budi Lama', mem: 'Anggota Uji'});
+      t.split.expenses['z'] = ex('z', 20000, {third: 20000}, {third: 10000, own: 10000})..names.addAll({third: 'Ketiga Uji'});
+      // mem berutang ke akun lama (menunggu); akun lama dan akun baru saling lunas (jadi orang yang sama: dihapus).
+      t.split.settlements['p1'] = st('p1', mem, gone, 20000, SettleStatus.pending)..names.addAll({mem: 'Anggota Uji', gone: 'Budi Lama'});
+      t.split.settlements['c1'] = st('c1', gone, baru, 5000, SettleStatus.confirmed)..names.addAll({gone: 'Budi Lama', baru: 'Budi Santoso'});
+      return t;
+    }
+
+    test('akun dihapus ke akun baru: saldo gabungan benar, label hilang, catatan lama dipindah', () {
+      final t = setup(MemberRole.viewer);
+      final before = SplitBook.of(t);
+      expect(before.person(gone).kind, PersonKind.deleted);
+      final combined = before.balance[gone]! + before.balance[baru]!;
+      final others = {for (final id in [own, mem, third]) id: before.balance[id]};
+      final owner = as(own)..trips.add(t);
+
+      expect(owner.linkToMember(t, gone, baru), isNull);
+      final after = SplitBook.of(t);
+      expect(after.people.containsKey(gone), isFalse, reason: 'label "akun dihapus" hilang');
+      expect(after.people.values.where((p) => p.kind == PersonKind.deleted), isEmpty);
+      expect(after.balance[baru], combined);
+      expect(after.balance[baru], -40000);
+      expect({for (final id in [own, mem, third]) id: after.balance[id]}, others);
+      expect(after.total, before.total);
+
+      final x = t.split.expenses['x']!;
+      expect(x.shares, {baru: 60000, own: 30000});
+      expect(x.mode, SplitMode.custom);
+      expect(x.names.containsKey(gone), isFalse);
+      expect(validateExpense(x), isNull);
+      expect(t.split.expenses['y']!.paid, {baru: 40000});
+      expect(t.split.settlements.containsKey('c1'), isFalse, reason: 'dari dan ke orang yang sama');
+      final p1 = t.split.settlements['p1']!;
+      expect((p1.from, p1.to, p1.status), (mem, baru, SettleStatus.pending));
+      expect(p1.names, {mem: 'Anggota Uji', baru: 'Budi Santoso'});
+      expect(t.split.guests, isEmpty, reason: 'tidak ada peserta tambahan yang dihapus');
+    });
+
+    test('akun baru mengonfirmasi pelunasan yang dulu ke akun lama, dan bisa "Saya sudah transfer"', () {
+      final t = setup(MemberRole.viewer);
+      (as(own)..trips.add(t)).linkToMember(t, gone, baru);
+      final b = as(baru)..trips.add(t);
+      final p1 = t.split.settlements['p1']!;
+      expect(b.canDecide(t, p1), isTrue, reason: 'sekarang penerimanya');
+      expect(b.decideSettlement(t, p1, true), isTrue);
+      expect(SplitBook.of(t).balance[baru], -60000);
+      final debt = SplitBook.of(t).suggestions.where((x) => x.from == baru).toList();
+      expect(debt, isNotEmpty);
+      expect(b.claimTransfer(t, debt.first.to, debt.first.amount)!.status, SettleStatus.pending);
+    });
+
+    test('pelunasan yang jadi utang si penghubung ke anggota kembali menunggu konfirmasi', () {
+      final t = setup(MemberRole.editor);
+      // Editor mem pernah membayar akun lama (boleh langsung dikonfirmasi: akun dihapus tidak bisa mengonfirmasi).
+      final editor = as(mem)..trips.add(t);
+      final c2 = editor.recordSettlement(t, mem, gone, 1000)!;
+      expect(c2.status, SettleStatus.confirmed);
+      expect(editor.linkToMember(t, gone, baru), isNull);
+      final s = t.split.settlements[c2.id]!;
+      expect((s.from, s.to, s.status, s.decidedBy), (mem, baru, SettleStatus.pending, null));
+      expect(editor.canDecide(t, s), isFalse);
+      expect((as(baru)..trips.add(t)).canDecide(t, s), isTrue);
+    });
+
+    test('mantan anggota dihubungkan ke anggota: label "mantan anggota" hilang, saldo digabung', () {
+      final t = setup(MemberRole.viewer);
+      final before = SplitBook.of(t);
+      expect(before.person(third).kind, PersonKind.former);
+      final combined = before.balance[third]! + before.balance[mem]!;
+      expect((as(own)..trips.add(t)).linkToMember(t, third, mem), isNull);
+      final after = SplitBook.of(t);
+      expect(after.people.containsKey(third), isFalse);
+      expect(after.people.values.where((p) => p.kind == PersonKind.former), isEmpty);
+      expect(after.balance[mem], combined);
+      expect(t.split.expenses['z']!.paid, {mem: 20000});
+      expect(t.split.expenses['z']!.names[mem], 'Anggota Uji');
+    });
+
+    test('ditolak: viewer, tujuan bukan anggota / tanpa akun / id sama, sumber anggota aktif; tidak ada yang berubah', () {
+      final t = setup(MemberRole.viewer);
+      final snapshot = {for (final e in t.split.expenses.values) e.id: e.toMap()};
+      expect((as(mem)..trips.add(t)).linkToMember(t, gone, baru), isNotNull, reason: 'viewer');
+      final owner = as(own)..trips.add(t);
+      expect(owner.linkToMember(t, gone, 'orangLuar'), isNotNull, reason: 'tujuan bukan anggota');
+      expect(owner.linkToMember(t, gone, third), isNotNull, reason: 'mantan anggota bukan tujuan');
+      expect(owner.linkToMember(t, gone, gone), isNotNull, reason: 'id sama');
+      expect(owner.linkToMember(t, mem, baru), isNotNull, reason: 'anggota aktif tidak dipindah');
+      expect(owner.linkToMember(t, 'tidakAda', baru), isNotNull, reason: 'tidak tercatat');
+      t.members.add(Member(name: 'Masih Diundang', handle: '@undangan', role: MemberRole.viewer, tint: 0, invitedUid: 'undanganUji006'));
+      expect(owner.linkToMember(t, gone, 'undanganUji006'), isNotNull, reason: 'belum bergabung');
+      expect({for (final e in t.split.expenses.values) e.id: e.toMap()}, snapshot);
+      expect(SplitBook.of(t).person(gone).kind, PersonKind.deleted);
+    });
+
+    group('Penyimpanan', () {
+      setUp(() => SharedPreferences.setMockInitialValues({}));
+      tearDown(TripStore.stop);
+
+      test('satu batch: catatan akun dihapus pindah ke anggota, tanpa menyentuh peserta tambahan', () async {
+        final db = FakeFirebaseFirestore();
+        await db.doc('trips/t1').set(sharedTrip('Toba'));
+        Profiles.instance.put(gone, const ProfileInfo(deleted: true));
+        await db.doc('trips/t1/guests/g1').set(SplitGuest(id: 'g1', name: 'Pak Sopir').toMap());
+        await db.doc('trips/t1/expenses/b').set(ex('b', 60000, {gone: 60000}, {gone: 20000, mem: 20000, own: 20000}).toMap());
+        await db.doc('trips/t1/settlements/p1').set(st('p1', own, gone, 1000, SettleStatus.pending).toMap());
+        await db.doc('trips/t1/settlements/p3').set(st('p3', gone, mem, 7000, SettleStatus.confirmed).toMap());
+        final app = as(own);
+        await TripStore.start(app, own, db: db);
+        await settle();
+        final t = app.trips.single;
+        expect(SplitBook.of(t).person(gone).kind, PersonKind.deleted);
+        expect(app.linkToMember(t, gone, mem), isNull);
+        await settle();
+        expect((await db.doc('trips/t1/guests/g1').get()).exists, isTrue);
+        final b = (await db.doc('trips/t1/expenses/b').get()).data()!;
+        expect(b['paid'], {mem: 60000});
+        expect(b['shares'], {mem: 40000, own: 20000});
+        final p1 = (await db.doc('trips/t1/settlements/p1').get()).data()!;
+        expect((p1['from'], p1['to'], p1['status']), (own, mem, 'pending'));
+        expect((await db.doc('trips/t1/settlements/p3').get()).exists, isFalse);
+      });
+    });
+
+    testWidgets('Layar: pemilik memindah catatan akun dihapus dengan konfirmasi dua nama; viewer tanpa tombol', (tester) async {
+      final t = setup(MemberRole.viewer);
+      final app = as(own)..trips.add(t);
+      await pump(tester, app, t);
+      expect(find.text('akun dihapus'), findsOneWidget);
+      final link = find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Hubungkan Budi Lama ke anggota');
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Budi Santoso').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Pindahkan semua catatan Budi Lama (akun dihapus) ke Budi Santoso?'), findsOneWidget);
+      await tester.tap(find.text('Pindahkan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Budi Lama sekarang tercatat sebagai Budi Santoso.'), findsOneWidget);
+      expect(find.text('akun dihapus'), findsNothing);
+      expect(SplitBook.of(t).people.containsKey(gone), isFalse);
+
+      // Viewer tidak melihat tombolnya.
+      final v = setup(MemberRole.viewer);
+      await pump(tester, as(mem)..trips.add(v), v);
+      expect(find.text('akun dihapus'), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Hubungkan Budi Lama ke anggota'), findsNothing);
+    });
+  });
 }

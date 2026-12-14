@@ -906,6 +906,62 @@ describe('Split budget', () => {
       await assertFails(b.commit());
     });
 
+    // AppState.linkToMember: akun dihapus / mantan anggota (uid lama, tidak ada di memberIds) dipindah ke akun
+    // anggota saat ini, satu batch, tanpa dokumen peserta tambahan. 'zed' = akun dihapus, 'wawan' = akun barunya.
+    describe('Hubungkan akun dihapus / mantan anggota ke anggota', () => {
+      beforeEach(() =>
+        seed(async (s) => {
+          await setDoc(doc(s, 'trips/trip1/expenses/e3'), expense({ amount: 60000, paid: { zed: 60000 }, shares: { zed: 30000, wawan: 30000 }, names: { zed: 'Budi', wawan: 'Budi Santoso' } }));
+          await setDoc(doc(s, 'trips/trip1/settlements/d1'), settlement('vera', 'zed', 'pending', 'vera'));
+          await setDoc(doc(s, 'trips/trip1/settlements/d2'), settlement('zed', 'wawan', 'confirmed', 'alice', { decidedBy: 'alice', decidedAt: 1 }));
+          await setDoc(doc(s, 'trips/trip1/settlements/d3'), settlement('bob', 'zed', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 }));
+        }),
+      );
+      // Batch pemindahan oleh [uid]; [d3Status]: status pelunasan bob -> zed setelah jadi bob -> wawan.
+      const linkBatch = (uid, d3Status) => {
+        const d = db(uid);
+        const r = (p) => doc(d, `trips/trip1/${p}`);
+        const b = writeBatch(d);
+        b.set(r('expenses/e3'), expense({ amount: 60000, paid: { wawan: 60000 }, shares: { wawan: 60000 }, mode: 'custom', names: { wawan: 'Budi Santoso' } }));
+        b.set(r('settlements/d1'), settlement('vera', 'wawan', 'pending', 'vera'));
+        b.delete(r('settlements/d2'));
+        b.set(r('settlements/d3'), settlement('bob', 'wawan', d3Status, 'bob', d3Status === 'confirmed' ? { decidedBy: 'bob', decidedAt: 1 } : {}));
+        return b;
+      };
+
+      it('BOLEH: editor memindah; akun baru mengonfirmasi dan "Saya sudah transfer"', async () => {
+        await assertSucceeds(linkBatch('bob', 'pending').commit());
+        await assertSucceeds(updateDoc(ref('wawan', 'settlements/d1'), { status: 'confirmed', decidedBy: 'wawan', decidedAt: 2 }));
+        await assertSucceeds(updateDoc(ref('wawan', 'settlements/d3'), { status: 'confirmed', decidedBy: 'wawan', decidedAt: 2 }));
+        await assertSucceeds(setDoc(ref('wawan', 'settlements/s9'), settlement('wawan', 'alice', 'pending', 'wawan')));
+      });
+
+      it('DITOLAK: editor membiarkan utangnya sendiri ke akun baru tetap dikonfirmasi', async () => {
+        await assertFails(linkBatch('bob', 'confirmed').commit());
+      });
+
+      it('BOLEH: pemilik memindah (utang bob bukan utangnya sendiri)', async () => {
+        await assertSucceeds(linkBatch('alice', 'confirmed').commit());
+      });
+
+      it('BOLEH: mantan anggota dipindah ke anggota', async () => {
+        await assertSucceeds(updateDoc(doc(db('vera'), 'trips/trip1'), leaveUpdate('vera')));
+        const d = db('bob');
+        const b = writeBatch(d);
+        b.set(doc(d, 'trips/trip1/expenses/e1'), expense({ shares: { alice: 30000, bob: 30000, wawan: 30000 }, mode: 'custom', names: { alice: 'Nama alice', bob: 'Nama bob', wawan: 'Nama wawan' } }));
+        b.set(doc(d, 'trips/trip1/settlements/p1'), settlement('wawan', 'bob', 'pending', 'vera'));
+        await assertSucceeds(b.commit());
+      });
+
+      it('DITOLAK: viewer (termasuk akun baru itu sendiri), bukan anggota, dan mantan anggota', async () => {
+        await assertFails(linkBatch('wawan', 'pending').commit());
+        await assertFails(linkBatch('vera', 'pending').commit());
+        await assertFails(linkBatch('mallory', 'pending').commit());
+        await assertSucceeds(updateDoc(doc(db('bob'), 'trips/trip1'), leaveUpdate('bob')));
+        await assertFails(linkBatch('bob', 'pending').commit());
+      });
+    });
+
     it('BOLEH: pemilik mengonfirmasi klaim editor; editor menerima konfirmasi dari penerimanya', async () => {
       await assertSucceeds(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'vera', 'pending', 'bob')));
       await assertSucceeds(updateDoc(ref('alice', 'settlements/s3'), { status: 'confirmed', decidedBy: 'alice', decidedAt: 2 }));

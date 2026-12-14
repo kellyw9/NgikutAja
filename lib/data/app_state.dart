@@ -1839,13 +1839,29 @@ class AppState extends ChangeNotifier {
   /// atas nama [g] pindah ke [uid] (lihat [linkGuest]), lalu peserta tambahan itu dihapus; semuanya dalam satu
   /// batch. Hanya pemilik/editor. Mengembalikan pesan kesalahan, atau null kalau berhasil.
   String? linkGuestToMember(Trip t, SplitGuest g, String uid) {
+    if (!t.split.guests.containsKey(g.id)) return canManageSplit(t) ? '${g.name} sudah tidak ada di peserta tambahan.' : viewOnlyText;
+    return linkToMember(t, g.id, uid);
+  }
+
+  /// Bisa dihubungkan ke anggota: peserta tambahan, mantan anggota, atau akun dihapus (bukan anggota trip).
+  static bool linkable(SplitPerson p) => p.kind != PersonKind.member;
+
+  /// "Hubungkan ke anggota" untuk siapa pun yang bukan anggota trip: peserta tambahan [id], atau mantan
+  /// anggota / akun dihapus (uid lama yang tidak ada lagi di memberIds, mis. akun dihapus lalu orangnya membuat
+  /// akun baru dan diundang lagi). Semua catatan atas nama [id] pindah ke anggota [uid] dalam satu batch (lihat
+  /// [linkGuest]); peserta tambahan ikut dihapus. Tidak pernah otomatis berdasarkan nama: pemilik/editor memilih
+  /// dan mengonfirmasi. Mengembalikan pesan kesalahan, atau null kalau berhasil.
+  String? linkToMember(Trip t, String id, String uid) {
     if (!canManageSplit(t)) return viewOnlyText;
     final m = linkableMembers(t).where((m) => m.uid == uid).firstOrNull;
-    if (m == null) return 'Pilih anggota trip yang punya akun.';
-    if (!t.split.guests.containsKey(g.id)) return '${g.name} sudah tidak ada di peserta tambahan.';
+    if (m == null || uid == id) return 'Pilih anggota trip yang punya akun.';
+    final guest = t.split.guests[id];
+    final book = SplitBook.of(t);
+    final p = book.people[id];
+    if (p == null || !linkable(p)) return 'Hanya peserta tambahan, mantan anggota, atau akun dihapus yang bisa dihubungkan.';
     // Data lama yang belum dipindah tidak bisa ditulis ulang (masih di dokumen trip).
     if (hasLegacyToMove(t)) return 'Catatan lama split budget trip ini belum selesai dipindah. Coba lagi saat online.';
-    final link = linkGuest(t.split, g.id, uid, m.name, by: splitMe, memberIds: {for (final x in t.members) ?x.uid});
+    final link = linkGuest(t.split, id, uid, m.name, by: splitMe, memberIds: {for (final x in t.members) ?x.uid});
     for (final e in link.expenses) {
       t.split.expenses[e.id] = e;
     }
@@ -1853,12 +1869,12 @@ class AppState extends ChangeNotifier {
       t.split.settlements[s.id] = s;
     }
     link.removedSettlements.forEach(t.split.settlements.remove);
-    t.split.guests.remove(g.id);
+    if (guest != null) t.split.guests.remove(id);
     final writes = <(String, String, Map<String, dynamic>?)>[
       for (final e in link.expenses) ('expenses', e.id, e.toMap()),
       for (final s in link.settlements) ('settlements', s.id, s.toMap()),
-      for (final id in link.removedSettlements) ('settlements', id, null),
-      ('guests', g.id, null),
+      for (final sid in link.removedSettlements) ('settlements', sid, null),
+      if (guest != null) ('guests', id, null),
     ];
     final batch = onSplitBatch;
     if (batch != null) {

@@ -650,7 +650,7 @@ class GuestLink {
 }
 
 /// "Hubungkan ke anggota": semua pengeluaran (paid, shares, names) dan pelunasan (from, to, names) yang memakai
-/// id peserta tambahan [guestId] dipindah ke [uid] (anggota bernama [name]). Pengeluaran yang memuat keduanya:
+/// id [guestId] (peserta tambahan, atau uid mantan anggota / akun dihapus) dipindah ke [uid] (anggota bernama [name]). Pengeluaran yang memuat keduanya:
 /// jumlahnya digabung (pembagian jadi Per orang, karena tidak rata lagi). Pelunasan antara peserta itu dan
 /// [uid] sendiri dihapus (jadi dari dan ke orang yang sama; saldo gabungannya tidak berubah).
 ///

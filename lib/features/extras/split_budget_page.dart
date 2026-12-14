@@ -140,18 +140,27 @@ class _SplitBudgetPageState extends State<SplitBudgetPage> with SplitWatch {
     app.saveGuest(widget.trip, name, edit: edit);
   }
 
-  /// "Hubungkan ke anggota": pilih anggota trip yang punya akun, konfirmasi, lalu semua catatan peserta
-  /// tambahan [g] pindah ke anggota itu.
-  Future<void> _link(AppState app, SplitGuest g) async {
+  /// "Hubungkan ke anggota": pilih anggota trip yang punya akun, konfirmasi (menyebut kedua nama), lalu semua
+  /// catatan [p] (peserta tambahan, mantan anggota, atau akun dihapus) pindah ke anggota itu.
+  Future<void> _link(AppState app, SplitPerson p) async {
     final t = widget.trip;
-    final members = app.linkableMembers(t);
+    final guest = p.kind == PersonKind.guest;
+    final members = [
+      for (final m in app.linkableMembers(t))
+        if (m.uid != p.id) m,
+    ];
     final m = await showNgSheet<Member>(
       context,
-      title: 'Hubungkan ${g.name} ke anggota',
+      title: 'Hubungkan ${p.name} ke anggota',
       builder: (ctx) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Pilih anggota trip yang sebenarnya adalah ${g.name}.', style: AppText.small.muted),
+          Text(
+            guest
+                ? 'Pilih anggota trip yang sebenarnya adalah ${p.name}.'
+                : 'Pilih akun anggota trip yang sekarang dipakai ${p.name} (${p.label}), misalnya akun barunya.',
+            style: AppText.small.muted,
+          ),
           const SizedBox(height: 8),
           for (final m in members)
             ListRow(
@@ -168,17 +177,20 @@ class _SplitBudgetPageState extends State<SplitBudgetPage> with SplitWatch {
     final ok = await showNgDialog(
       context,
       icon: 'link',
-      title: 'Hubungkan ke ${m.name}?',
-      body: 'Semua pengeluaran dan pelunasan atas nama ${g.name} dipindah ke ${m.name}, lalu ${g.name} dihapus dari peserta '
-          'tambahan. Tidak bisa dibatalkan.',
-      actions: const [
-        DialogAction('Hubungkan', kind: BtnKind.primary, value: true),
-        DialogAction('Batal'),
+      title: guest ? 'Hubungkan ke ${m.name}?' : 'Pindahkan semua catatan ${personText(p, full: true)} ke ${m.name}?',
+      body: guest
+          ? 'Semua pengeluaran dan pelunasan atas nama ${p.name} dipindah ke ${m.name}, lalu ${p.name} dihapus dari peserta '
+                'tambahan. Tidak bisa dibatalkan.'
+          : 'Semua pengeluaran dan pelunasan atas nama ${p.name} (${p.label}) dipindah ke akun ${m.name}. Pastikan orangnya '
+                'sama. Tidak bisa dibatalkan.',
+      actions: [
+        DialogAction(guest ? 'Hubungkan' : 'Pindahkan', kind: BtnKind.primary, value: true),
+        const DialogAction('Batal'),
       ],
     );
     if (ok != true || !mounted) return;
-    final err = app.linkGuestToMember(t, g, m.uid!);
-    showNgSnack(context, err ?? '${g.name} sekarang tercatat sebagai ${m.name}.', kind: err == null ? SnackKind.success : SnackKind.error);
+    final err = app.linkToMember(t, p.id, m.uid!);
+    showNgSnack(context, err ?? '${p.name} sekarang tercatat sebagai ${m.name}.', kind: err == null ? SnackKind.success : SnackKind.error);
   }
 
   @override
@@ -221,7 +233,15 @@ class _SplitBudgetPageState extends State<SplitBudgetPage> with SplitWatch {
                       for (final p in people)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          child: _BalanceRow(p: p, book: book, me: p.id == me),
+                          child: _BalanceRow(
+                            p: p,
+                            book: book,
+                            me: p.id == me,
+                            // Mantan anggota / akun dihapus: pemilik/editor memindah catatannya ke akun anggota.
+                            onLink: manage && (p.kind == PersonKind.former || p.kind == PersonKind.deleted) && app.linkableMembers(t).isNotEmpty
+                                ? () => _link(app, p)
+                                : null,
+                          ),
                         ),
                     ],
                   ),
@@ -314,7 +334,7 @@ class _SplitBudgetPageState extends State<SplitBudgetPage> with SplitWatch {
                                   Expanded(child: Text(g.name, style: AppText.body)),
                                   if (manage) ...[
                                     if (app.linkableMembers(t).isNotEmpty)
-                                      IconBtn('link', label: 'Hubungkan ${g.name} ke anggota', size: 40, iconSize: 20, onTap: () => _link(app, g)),
+                                      IconBtn('link', label: 'Hubungkan ${g.name} ke anggota', size: 40, iconSize: 20, onTap: () => _link(app, book.person(g.id))),
                                     IconBtn('edit', label: 'Ganti nama ${g.name}', size: 40, iconSize: 20, onTap: () => _guest(app, edit: g)),
                                     IconBtn(
                                       'delete',
@@ -345,10 +365,11 @@ class _SplitBudgetPageState extends State<SplitBudgetPage> with SplitWatch {
 }
 
 class _BalanceRow extends StatelessWidget {
-  const _BalanceRow({required this.p, required this.book, required this.me});
+  const _BalanceRow({required this.p, required this.book, required this.me, this.onLink});
   final SplitPerson p;
   final SplitBook book;
   final bool me;
+  final VoidCallback? onLink;
 
   @override
   Widget build(BuildContext context) {
@@ -382,6 +403,7 @@ class _BalanceRow extends StatelessWidget {
             Text(bal > 0 ? 'menerima' : (bal < 0 ? 'berutang' : 'pas'), style: AppText.small.muted),
           ],
         ),
+        if (onLink != null) IconBtn('link', label: 'Hubungkan ${p.name} ke anggota', size: 40, iconSize: 20, onTap: onLink),
       ],
     );
   }
