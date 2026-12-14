@@ -17,16 +17,25 @@ enum LeaveChoice { save, keep, discard }
 
 /// Dialog keluar tanpa simpan, dipakai Customize, form aktivitas, dan Edit informasi trip.
 /// [changes] = jumlah perubahan (kalau dihitung). Menutup dialog di luar tombol = lanjut mengedit.
-/// [title] dan [body] opsional untuk mengganti teks bawaan; tiga pilihannya selalu sama.
-Future<LeaveChoice> confirmLeave(BuildContext context, {int? changes, String? title, String? body}) async {
+/// [title] dan [body] opsional untuk mengganti teks bawaan. Tiga pilihannya, urutan, dan gayanya selalu
+/// sama; labelnya bisa diganti lewat [saveLabel], [keepLabel], [discardLabel] (mis. dialog halaman stop).
+Future<LeaveChoice> confirmLeave(
+  BuildContext context, {
+  int? changes,
+  String? title,
+  String? body,
+  String saveLabel = 'Simpan dan keluar',
+  String keepLabel = 'Lanjut mengedit',
+  String discardLabel = 'Buang perubahan',
+}) async {
   final r = await showNgDialog(
     context,
     title: title ?? 'Buang perubahan?',
     body: body ?? (changes == null ? 'Ada perubahan yang belum disimpan.' : 'Ada $changes perubahan yang belum disimpan.'),
-    actions: const [
-      DialogAction('Simpan dan keluar', kind: BtnKind.primary, value: LeaveChoice.save),
-      DialogAction('Lanjut mengedit', value: LeaveChoice.keep),
-      DialogAction('Buang perubahan', kind: BtnKind.dangerText, value: LeaveChoice.discard),
+    actions: [
+      DialogAction(saveLabel, kind: BtnKind.primary, value: LeaveChoice.save),
+      DialogAction(keepLabel, value: LeaveChoice.keep),
+      DialogAction(discardLabel, kind: BtnKind.dangerText, value: LeaveChoice.discard),
     ],
   );
   return r is LeaveChoice ? r : LeaveChoice.keep;

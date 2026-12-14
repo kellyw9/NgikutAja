@@ -46,6 +46,9 @@ class _TunasChatPageState extends State<TunasChatPage> {
   Timer? _typing;
   Timer? _settle;
 
+  /// Naik setiap "Mulai obrolan baru": jawaban dari permintaan sebelum itu diabaikan.
+  int _chatId = 0;
+
   static const _ideas = [
     'Rekomendasi itinerary di Medan',
     'Tempat wisata murah di Danau Toba',
@@ -88,6 +91,7 @@ class _TunasChatPageState extends State<TunasChatPage> {
 
   Future<void> _send(String q) async {
     _settle?.cancel();
+    final chat = _chatId;
     setState(() {
       _waiting = true;
       _mood = MascotMood.thinking;
@@ -95,7 +99,7 @@ class _TunasChatPageState extends State<TunasChatPage> {
     _toBottom();
     try {
       final a = await _brain.ask(q);
-      if (!mounted) return;
+      if (!mounted || chat != _chatId) return;
       final m = _Msg.bot(a);
       setState(() {
         _msgs.add(m);
@@ -104,7 +108,7 @@ class _TunasChatPageState extends State<TunasChatPage> {
       });
       _reveal(m);
     } on TunasProblem catch (e) {
-      if (!mounted) return;
+      if (!mounted || chat != _chatId) return;
       setState(() {
         _msgs.add(_Msg.problem(e.message));
         _waiting = false;
@@ -141,11 +145,16 @@ class _TunasChatPageState extends State<TunasChatPage> {
     });
   }
 
+  /// Obrolan baru: permintaan yang masih berjalan tidak lagi menulis ke obrolan ini, dan Tunas langsung
+  /// siap ditanya lagi (tidak menunggu jawaban lama).
   void _restart() {
     _typing?.cancel();
+    _settle?.cancel();
+    _chatId++;
     _brain.reset();
     setState(() {
       _msgs.clear();
+      _waiting = false;
       _mood = MascotMood.wave;
     });
   }

@@ -150,11 +150,14 @@ class GeminiBrain implements TunasBrain {
     try {
       // App Check harus aktif sebelum model dibuat: FirebaseAI mengambil layanan App Check saat itu.
       await _ensureAppCheck();
-      var response = await _session().sendMessage(Content.text(question));
+      // Satu sesi untuk seluruh pertanyaan ini: kalau obrolan direset di tengah jalan, jawaban fungsi
+      // tidak dikirim ke sesi baru.
+      final chat = _session();
+      var response = await chat.sendMessage(Content.text(question));
       // Gemini bisa meminta beberapa fungsi berturut-turut sebelum menjawab.
       for (var round = 0; round < 5 && response.functionCalls.isNotEmpty; round++) {
         final replies = [for (final c in response.functionCalls) FunctionResponse(c.name, _call(c, itins, places), id: c.id)];
-        response = await _session().sendMessage(Content.functionResponses(replies));
+        response = await chat.sendMessage(Content.functionResponses(replies));
       }
       final text = tidyAnswer(response.text ?? '');
       if (text.isEmpty) throw const TunasProblem('Tunas bingung menjawabnya. Coba tanya dengan kata lain, ya.');

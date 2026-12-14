@@ -63,15 +63,14 @@ class _DayEditorPageState extends State<DayEditorPage> {
       _touch();
       return true;
     }
-    final r = await showNgDialog(
+    // Dialog keluar yang sama dengan Customize dan Buat itinerary ([confirmLeave]), hanya labelnya.
+    final r = await confirmLeave(
       context,
       title: 'Simpan perubahan stop?',
       body: 'Ada perubahan stop yang belum disimpan.',
-      actions: const [
-        DialogAction('Simpan', kind: BtnKind.primary, value: LeaveChoice.save),
-        DialogAction('Batalkan perubahan', kind: BtnKind.dangerText, value: LeaveChoice.discard),
-        DialogAction('Lanjut edit', value: LeaveChoice.keep),
-      ],
+      saveLabel: 'Simpan',
+      keepLabel: 'Lanjut edit',
+      discardLabel: 'Batalkan perubahan',
     );
     if (!mounted) return false;
     switch (r) {
@@ -95,7 +94,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
         });
         _touch();
         return true;
-      default:
+      case LeaveChoice.keep:
         return false;
     }
   }

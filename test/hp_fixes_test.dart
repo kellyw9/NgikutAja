@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,7 +9,10 @@ import 'package:ngikutaja/features/create/day_editor_page.dart';
 import 'package:ngikutaja/features/explore/creator_profile_page.dart';
 import 'package:ngikutaja/features/profile/people_page.dart';
 import 'package:ngikutaja/features/shell/home_shell.dart';
+import 'package:ngikutaja/features/trips/customize_page.dart';
 import 'package:ngikutaja/features/trips/trip_detail_page.dart';
+import 'package:ngikutaja/features/tunas/tunas_brain.dart';
+import 'package:ngikutaja/features/tunas/tunas_chat_page.dart';
 import 'package:ngikutaja/widgets/ui.dart';
 
 // Perbaikan hasil tes di HP: daftar mengikuti bisa diketuk, angka akun contoh memberi pesan,
@@ -55,6 +60,24 @@ Future<bool Function()> open(WidgetTester tester, AppState s, Widget page) async
 }
 
 Finder iconBtn(String label) => find.byWidgetPredicate((w) => w is IconBtn && w.label == label);
+
+/// Otak Tunas palsu: setiap pertanyaan menunggu sampai [pending] berikutnya diselesaikan tes.
+class SlowBrain implements TunasBrain {
+  final pending = <Completer<TunasAnswer>>[];
+  final asked = <String>[];
+  int resets = 0;
+
+  @override
+  Future<TunasAnswer> ask(String question) {
+    asked.add(question);
+    final c = Completer<TunasAnswer>();
+    pending.add(c);
+    return c.future;
+  }
+
+  @override
+  void reset() => resets++;
+}
 
 Itinerary draft(AppState s) => s.newDraft()..title = 'Uji kembali';
 
@@ -425,6 +448,86 @@ void main() {
       expect(find.byType(CreateItineraryPage), findsOneWidget);
       expect(s.editing!.plan[1].last.name, 'Merdeka Walk');
       expect(own.plan[1].length, 1);
+    });
+  });
+  group('Poin 2 (tes HP): adopt milik sendiri -> Customize -> Pakai jadwal dari trip ini', () {
+    testWidgets('Editor jadwal menampilkan hasil Customize, bukan jadwal itinerary awal', (tester) async {
+      await phone(tester);
+      final s = newState()..onUpdateItinerary = (_) async {};
+      final own = ownPublished(s);
+      own.plan[0].add(stop('Masjid Raya', '09.30', '10.30'));
+      final t = (await tester.runAsync(
+        () => s.adopt(own, DateTime(2026, 12, 12), remindDayBefore: false, remindEach: false, offset: 0, offline: false),
+      ))!;
+      await tester.pumpWidget(host(s, TripDetailPage(trip: t)));
+      await tester.pumpAndSettle();
+
+      // Customize: hapus Masjid Raya, lalu simpan.
+      await tester.tap(find.widgetWithText(NgButton, 'Customize'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CustomizePage), findsOneWidget);
+      final hapus = find.text('Hapus').at(1);
+      await tester.ensureVisible(hapus);
+      await tester.pumpAndSettle();
+      await tester.tap(hapus);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NgButton, 'Hapus aktivitas'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NgButton, 'Simpan perubahan'));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(t.plan[0].map((x) => x.name), ['Istana Maimun']);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(CustomizePage), findsNothing);
+
+      // Terbitkan sebagai itinerary -> Pakai jadwal dari trip ini -> editor jadwal.
+      await openPublishFromTrip(tester);
+      await tester.tap(find.text('Pakai jadwal dari trip ini'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CreateItineraryPage), findsOneWidget);
+      await tester.tap(find.widgetWithText(NgButton, 'Lanjut ke hari & stop'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DayEditorPage), findsOneWidget);
+      expect(find.text('Istana Maimun'), findsOneWidget);
+      expect(find.text('Masjid Raya'), findsNothing, reason: 'stop yang dihapus di Customize tidak boleh kembali');
+      expect(own.plan[0].length, 2, reason: 'itinerary asal belum tersentuh sebelum disimpan');
+    });
+  });
+  group('Poin 4 (tes HP): Tanya Tunas setelah Mulai obrolan baru', () {
+    testWidgets('Pilihan langsung merespons; jawaban lama tidak masuk ke obrolan baru', (tester) async {
+      await phone(tester);
+      final brain = SlowBrain();
+      // Gelembung "sedang mengetik" (_Thinking) berisi SpinIcon.
+      final thinking = find.byType(SpinIcon);
+      await tester.pumpWidget(host(newState(), TunasChatPage(brain: brain)));
+      await tester.tap(find.text('Rekomendasi itinerary di Medan'));
+      await tester.pump();
+      expect(thinking, findsOneWidget);
+
+      // Ulang saat jawaban pertama belum datang.
+      await tester.tap(find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Mulai obrolan baru'));
+      await tester.pump();
+      expect(brain.resets, 1);
+      expect(thinking, findsNothing);
+
+      // Pilihan diketuk: pertanyaan dan indikator langsung tampil.
+      await tester.tap(find.text('Cara adopt itinerary'));
+      await tester.pump();
+      expect(brain.asked, ['Rekomendasi itinerary di Medan', 'Cara adopt itinerary']);
+      expect(find.text('Cara adopt itinerary'), findsOneWidget);
+      expect(thinking, findsOneWidget);
+
+      // Jawaban lama datang belakangan: diabaikan.
+      brain.pending[0].complete(const TunasAnswer('Jawaban lama'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('Jawaban lama'), findsNothing);
+      expect(thinking, findsOneWidget, reason: 'masih menunggu jawaban pertanyaan baru');
+
+      brain.pending[1].complete(const TunasAnswer('Buka postingan lalu Adopt.'));
+      await tester.pumpAndSettle();
+      expect(find.text('Buka postingan lalu Adopt.'), findsOneWidget);
+      expect(thinking, findsNothing);
     });
   });
 }
