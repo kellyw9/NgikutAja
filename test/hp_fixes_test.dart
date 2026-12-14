@@ -530,4 +530,150 @@ void main() {
       expect(thinking, findsNothing);
     });
   });
+  group('Poin 3 (tes HP): editor hari memakai StopRow seperti Customize', () {
+    Itinerary twoDays(AppState s) => draft(s)
+      ..days = 2
+      ..plan = [
+        [stop('Istana Maimun', '08.00', '09.00'), stop('Masjid Raya', '08.30', '10.00'), stop('Tjong A Fie', '11.00', '12.00')],
+        [stop('Kesawan', '09.00', '10.00')],
+      ]
+      ..dayTitles = ['', ''];
+
+    testWidgets('Nomor, kolom jam, konflik merah, ikon drag, dan aksi Edit / Pindahkan / Hapus', (tester) async {
+      await phone(tester);
+      final s = newState();
+      final d = twoDays(s);
+      await open(tester, s, DayEditorPage(d: d));
+      expect(find.byType(StopRow), findsNWidgets(3));
+      expect(tester.widgetList<StopRow>(find.byType(StopRow)).map((r) => r.n), [1, 2, 3]);
+      expect(tester.widgetList<StopRow>(find.byType(StopRow)).map((r) => r.conflict), [true, true, false]);
+      expect(find.byType(ReorderableDragStartListener), findsNWidgets(3));
+      expect(find.text('Edit'), findsNWidgets(3));
+      expect(find.text('Pindahkan'), findsNWidgets(3));
+
+      // Edit membuka form aktivitas yang sama.
+      await tester.tap(find.text('Edit').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(EditStopPage), findsOneWidget);
+      await tester.tap(find.byWidgetPredicate((w) => w is IconBtn && w.label == 'Tutup'));
+      await tester.pumpAndSettle();
+
+      // Pindahkan ke Hari 2.
+      await tester.tap(find.text('Pindahkan').at(2));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hari 2').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pindahkan sekarang'));
+      await tester.pumpAndSettle();
+      expect(d.plan[1].map((x) => x.name), ['Kesawan', 'Tjong A Fie']);
+
+      // Hapus.
+      await tester.tap(find.text('Hapus').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hapus stop'));
+      await tester.pumpAndSettle();
+      expect(d.plan[0].map((x) => x.name), ['Masjid Raya']);
+      expect(find.byType(StopRow), findsOneWidget);
+    });
+
+    testWidgets('Urut ulang lewat ikon drag di kanan', (tester) async {
+      await phone(tester);
+      final s = newState();
+      final d = twoDays(s);
+      await open(tester, s, DayEditorPage(d: d));
+      final handle = find.byType(ReorderableDragStartListener).at(2); // Tjong A Fie
+      final g = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 100));
+      await g.moveBy(const Offset(0, -400));
+      await tester.pump(const Duration(milliseconds: 100));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(d.plan[0].first.name, 'Tjong A Fie');
+    });
+
+    testWidgets('Satu hari: tanpa Pindahkan', (tester) async {
+      await phone(tester);
+      final s = newState();
+      final d = draft(s)..plan = [[stop('Istana Maimun', '08.00', '09.00')]];
+      await open(tester, s, DayEditorPage(d: d));
+      expect(find.byType(StopRow), findsOneWidget);
+      expect(find.text('Pindahkan'), findsNothing);
+    });
+  });
+
+  group('Foto stop dan Pindahkan: Customize sama dengan editor hari', () {
+    Stop withPhoto(String name, String start, String end) => stop(name, start, end)..photo = 'soto';
+
+    Trip trip(List<List<Stop>> plan) => Trip(
+      id: 'trip-foto',
+      title: 'Trip foto',
+      city: 'Medan',
+      region: 'Medan',
+      start: DateTime(2026, 12, 12),
+      cover: null,
+      plan: plan,
+      dayTitles: [for (var k = 0; k < plan.length; k++) 'Hari ${k + 1}'],
+    );
+
+    Finder photoInHandle() => find.descendant(of: find.byType(StopDragHandle), matching: find.byType(Photo));
+
+    testWidgets('Customize: foto stop tampil di sebelah ikon drag', (tester) async {
+      await phone(tester);
+      final t = trip([
+        [withPhoto('Istana Maimun', '08.00', '09.00'), stop('Masjid Raya', '10.00', '11.00')],
+        [stop('Kesawan', '09.00', '10.00')],
+      ]);
+      await tester.pumpWidget(host(newState(), CustomizePage(trip: t)));
+      await tester.pumpAndSettle();
+      expect(find.byType(StopDragHandle), findsNWidgets(2));
+      expect(photoInHandle(), findsOneWidget);
+      expect(find.text('Pindahkan'), findsNWidgets(2));
+    });
+
+    testWidgets('Customize: trip 1 hari tanpa Pindahkan', (tester) async {
+      await phone(tester);
+      final t = trip([
+        [stop('Istana Maimun', '08.00', '09.00'), stop('Masjid Raya', '10.00', '11.00')],
+      ]);
+      await tester.pumpWidget(host(newState(), CustomizePage(trip: t)));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit'), findsNWidgets(2));
+      expect(find.text('Pindahkan'), findsNothing);
+    });
+
+    testWidgets('Editor hari: foto stop tampil di sebelah ikon drag', (tester) async {
+      await phone(tester);
+      final s = newState();
+      final d = draft(s)..plan = [[withPhoto('Istana Maimun', '08.00', '09.00'), stop('Masjid Raya', '10.00', '11.00')]];
+      await open(tester, s, DayEditorPage(d: d));
+      expect(find.byType(StopDragHandle), findsNWidgets(2));
+      expect(photoInHandle(), findsOneWidget);
+    });
+  });
+
+  group('Tunas: batas waktu', () {
+    testWidgets('Lewat 45 detik: pesan ramah dan Coba lagi', (tester) async {
+      await phone(tester);
+      final brain = _NeverBrain();
+      await tester.pumpWidget(host(newState(), TunasChatPage(brain: brain)));
+      await tester.tap(find.text('Cara adopt itinerary'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 44));
+      expect(find.byType(SpinIcon), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.text('Tunas kelamaan menjawab. Coba lagi, ya.'), findsOneWidget);
+      expect(find.text('Coba lagi'), findsOneWidget);
+      expect(find.byType(SpinIcon), findsNothing);
+    });
+  });
+}
+
+/// Otak Tunas yang tidak pernah menjawab, dibungkus batas waktu yang sama dengan GeminiBrain.
+class _NeverBrain implements TunasBrain {
+  @override
+  Future<TunasAnswer> ask(String question) => withTunasTimeout(Completer<TunasAnswer>().future);
+
+  @override
+  void reset() {}
 }

@@ -32,6 +32,13 @@ Future<void> _ensureAppCheck() => _appCheckReady ??= () async {
   }
 }();
 
+/// Batas waktu satu pertanyaan Tunas (aktivasi App Check dan semua putaran ke Gemini).
+const tunasTimeout = Duration(seconds: 45);
+
+/// Jalankan [work] paling lama [limit]; lewat batas = [TunasProblem] (gelembung kendala dengan Coba lagi).
+Future<T> withTunasTimeout<T>(Future<T> work, {Duration limit = tunasTimeout}) =>
+    work.timeout(limit, onTimeout: () => throw const TunasProblem('Tunas kelamaan menjawab. Coba lagi, ya.'));
+
 /// Jawaban Tunas: teks, dan itinerary atau tempat wisata yang disebut (ditampilkan sebagai kartu).
 class TunasAnswer {
   const TunasAnswer(this.text, {this.itineraryIds = const [], this.placeIds = const []});
@@ -148,18 +155,20 @@ class GeminiBrain implements TunasBrain {
     if (kIsWeb) throw const TunasProblem('Tunas baru bisa diajak ngobrol di aplikasi NgikutAja di HP.');
     final itins = <String>{}, places = <String>{};
     try {
-      // App Check harus aktif sebelum model dibuat: FirebaseAI mengambil layanan App Check saat itu.
-      await _ensureAppCheck();
-      // Satu sesi untuk seluruh pertanyaan ini: kalau obrolan direset di tengah jalan, jawaban fungsi
-      // tidak dikirim ke sesi baru.
-      final chat = _session();
-      var response = await chat.sendMessage(Content.text(question));
-      // Gemini bisa meminta beberapa fungsi berturut-turut sebelum menjawab.
-      for (var round = 0; round < 5 && response.functionCalls.isNotEmpty; round++) {
-        final replies = [for (final c in response.functionCalls) FunctionResponse(c.name, _call(c, itins, places), id: c.id)];
-        response = await chat.sendMessage(Content.functionResponses(replies));
-      }
-      final text = tidyAnswer(response.text ?? '');
+      final text = await withTunasTimeout(() async {
+        // App Check harus aktif sebelum model dibuat: FirebaseAI mengambil layanan App Check saat itu.
+        await _ensureAppCheck();
+        // Satu sesi untuk seluruh pertanyaan ini: kalau obrolan direset di tengah jalan, jawaban fungsi
+        // tidak dikirim ke sesi baru.
+        final chat = _session();
+        var response = await chat.sendMessage(Content.text(question));
+        // Gemini bisa meminta beberapa fungsi berturut-turut sebelum menjawab.
+        for (var round = 0; round < 5 && response.functionCalls.isNotEmpty; round++) {
+          final replies = [for (final c in response.functionCalls) FunctionResponse(c.name, _call(c, itins, places), id: c.id)];
+          response = await chat.sendMessage(Content.functionResponses(replies));
+        }
+        return tidyAnswer(response.text ?? '');
+      }());
       if (text.isEmpty) throw const TunasProblem('Tunas bingung menjawabnya. Coba tanya dengan kata lain, ya.');
       return TunasAnswer(text, itineraryIds: _mentioned(text, itins, isPlace: false), placeIds: _mentioned(text, places, isPlace: true));
     } on TunasProblem {

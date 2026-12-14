@@ -439,7 +439,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
                       children: [
                         const AppIcon('drag_indicator', size: 16, color: AppColors.muted),
                         const SizedBox(width: 4),
-                        Expanded(child: Text('Geser ikon di kiri kartu untuk mengubah urutan', style: AppText.small.muted)),
+                        Expanded(child: Text('Geser ikon di kanan aktivitas untuk mengubah urutan', style: AppText.small.muted)),
                       ],
                     ),
                     ReorderableListView(
@@ -447,33 +447,52 @@ class _DayEditorPageState extends State<DayEditorPage> {
                       physics: const NeverScrollableScrollPhysics(),
                       buildDefaultDragHandles: false,
                       padding: EdgeInsets.zero,
+                      // Sama dengan Customize: baris yang digeser tampil sebagai kartu melayang.
                       proxyDecorator: (child, _, _) => Material(
-                        color: Colors.transparent,
+                        color: AppColors.surface,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.card),
+                          side: const BorderSide(color: AppColors.ink),
+                        ),
                         child: DecoratedBox(
                           decoration: BoxDecoration(borderRadius: BorderRadius.circular(AppRadius.card), boxShadow: kFloatShadow),
-                          child: child,
+                          child: Padding(padding: const EdgeInsets.fromLTRB(10, 10, 8, 0), child: child),
                         ),
                       ),
                       onReorderItem: _reorder,
                       children: [
+                        // Baris jadwal yang sama dengan Customize (StopRow): nomor, kolom jam, ikon drag di kanan.
                         for (var i = 0; i < stops.length; i++)
-                          Padding(
+                          KeyedSubtree(
                             key: ObjectKey(stops[i]),
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: _StopCard(
-                              stop: stops[i],
-                              index: i,
+                            child: StopRow(
+                              stops[i],
+                              n: i + 1,
+                              last: i == stops.length - 1,
+                              note: false,
                               conflict: conflictIndexes(stops).contains(i),
-                              warnings: warns[i] ?? const [],
-                              onEdit: () => _editStop(i),
-                              onMove: d.plan.length > 1 ? () => _move(i) : null,
-                              onDelete: () => _delete(i),
+                              trailing: StopDragHandle(stops[i], index: i),
+                              extra: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (final w in warns[i] ?? const <String>[]) WarningNote(w),
+                                  Wrap(
+                                    spacing: 16,
+                                    children: [
+                                      TextLink('Edit', style: AppText.smallStrong, onTap: () => _editStop(i)),
+                                      if (d.plan.length > 1) TextLink('Pindahkan', style: AppText.smallStrong, onTap: () => _move(i)),
+                                      TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: () => _delete(i)),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                       ],
                     ),
                     if (conflicts.isNotEmpty)
-                      Text('Stop bertanda merah jamnya tumpang tindih. Ubah jam lewat ikon pensil.', style: AppText.small.c(AppColors.negative)),
+                      Text('Stop bertanda merah jamnya tumpang tindih. Ubah jam lewat Edit.', style: AppText.small.c(AppColors.negative)),
                     DashedAction('Tambah stop dari peta', icon: 'add_location_alt', color: AppColors.teal, onTap: () => _editStop()),
                   ],
                 ],
@@ -517,76 +536,4 @@ class _DayEditorPageState extends State<DayEditorPage> {
       ),
     );
   }
-}
-
-class _StopCard extends StatelessWidget {
-  const _StopCard({required this.stop, required this.index, required this.conflict, this.warnings = const [], required this.onEdit, this.onMove, required this.onDelete});
-  final Stop stop;
-  final int index;
-  final bool conflict;
-  final List<String> warnings;
-  final VoidCallback onEdit;
-  final VoidCallback? onMove;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(4, 10, 4, 10),
-    decoration: BoxDecoration(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(AppRadius.card),
-      border: Border.all(color: conflict ? AppColors.negative : AppColors.line, width: conflict ? 2 : 1),
-    ),
-    child: Row(
-      children: [
-        ReorderableDragStartListener(
-          index: index,
-          child: Semantics(
-            label: 'Geser untuk mengurutkan ${stop.name}',
-            child: const MouseRegion(
-              cursor: SystemMouseCursors.grab,
-              child: SizedBox(
-                width: 36,
-                height: 52,
-                child: Center(child: AppIcon('drag_indicator', size: 20, color: AppColors.muted)),
-              ),
-            ),
-          ),
-        ),
-        stop.photo != null ? Photo(stop.photo, width: 52, height: 52, radius: AppRadius.inner) : IconTile(stop.cat.icon, size: 52, iconSize: 24),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(stop.name, style: AppText.title),
-                  Pill(stop.cat.label, kind: PillKind.teal),
-                ],
-              ),
-              const SizedBox(height: 4),
-              MetaRow([
-                ('schedule', '${stop.start}–${stop.end}'),
-                ('payments', stop.cost > 0 ? rp(stop.cost) : 'Gratis'),
-              ], color: conflict ? AppColors.negative : AppColors.muted),
-              for (final w in warnings) WarningNote(w),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 16,
-                children: [
-                  if (onMove != null) TextLink('Pindahkan', style: AppText.smallStrong, onTap: onMove),
-                  TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: onDelete),
-                ],
-              ),
-            ],
-          ),
-        ),
-        IconBtn('edit', label: 'Ubah ${stop.name}', iconSize: 20, onTap: onEdit),
-      ],
-    ),
-  );
 }

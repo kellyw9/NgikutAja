@@ -310,6 +310,37 @@ class StopRow extends StatelessWidget {
   }
 }
 
+/// Isi `trailing` [StopRow] di daftar yang bisa diurutkan (editor hari dan Customize): foto stop 56 px
+/// kalau ada (StopRow menyembunyikan fotonya sendiri saat trailing diisi), lalu ikon drag untuk
+/// [ReorderableListView] dengan buildDefaultDragHandles: false.
+class StopDragHandle extends StatelessWidget {
+  const StopDragHandle(this.stop, {super.key, required this.index});
+  final Stop stop;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (stop.photo != null) Photo(stop.photo, width: 56, height: 56, radius: AppRadius.inner),
+      ReorderableDragStartListener(
+        index: index,
+        child: Semantics(
+          label: 'Geser untuk mengurutkan ${stop.name}',
+          child: const MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(child: AppIcon('drag_indicator', color: AppColors.muted)),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
 class DayItem {
   const DayItem(this.label, {this.date, this.sub, this.alert = false});
   final String label;

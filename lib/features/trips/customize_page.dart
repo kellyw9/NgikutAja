@@ -628,20 +628,8 @@ class _CustomizePageState extends State<CustomizePage> {
                               last: i == stops.length - 1,
                               note: false,
                               conflict: bad.contains(i),
-                              trailing: ReorderableDragStartListener(
-                                index: i,
-                                child: Semantics(
-                                  label: 'Geser untuk mengurutkan ${stops[i].name}',
-                                  child: const MouseRegion(
-                                    cursor: SystemMouseCursors.grab,
-                                    child: SizedBox(
-                                      width: 44,
-                                      height: 44,
-                                      child: Center(child: AppIcon('drag_indicator', color: AppColors.muted)),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                              // Foto stop (kalau ada) dan ikon drag, sama dengan editor hari.
+                              trailing: StopDragHandle(stops[i], index: i),
                               extra: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -650,7 +638,8 @@ class _CustomizePageState extends State<CustomizePage> {
                                     spacing: 16,
                                     children: [
                                       TextLink('Edit', style: AppText.smallStrong, onTap: () => _edit(i)),
-                                      TextLink('Pindahkan', style: AppText.smallStrong, onTap: () => _move(i)),
+                                      // Trip 1 hari: tidak ada hari tujuan (sama dengan editor hari).
+                                      if (plan.length > 1) TextLink('Pindahkan', style: AppText.smallStrong, onTap: () => _move(i)),
                                       TextLink('Hapus', style: AppText.smallStrong, color: AppColors.negative, onTap: () => _delete(i)),
                                     ],
                                   ),
