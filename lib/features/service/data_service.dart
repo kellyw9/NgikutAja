@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart' as fs; // diberi prefix: ada class Transaction juga di models.dart
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:flutter/material.dart' show GlobalKey, ScaffoldMessengerState, SnackBar, SnackBarAction, Text, VoidCallback;
+import 'package:flutter/material.dart'
+    show BorderRadius, EdgeInsets, GlobalKey, RoundedRectangleBorder, ScaffoldMessengerState, SnackBar, SnackBarAction, SnackBarBehavior, Text, VoidCallback;
+
+import '../../core/colors.dart';
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
@@ -43,10 +46,16 @@ void showSyncMessage(String message, {Object? error, VoidCallback? retry, Durati
   if (m == null) return;
   m.removeCurrentSnackBar();
   m.showSnackBar(
+    // Mengambang seperti showNgSnack: berada di atas navigasi bawah dan bilah navigasi HP,
+    // tidak membentang penuh menutupi konten (mis. pesan gagal memuat saat masuk sebagai tamu).
     SnackBar(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: AppColors.ink,
+      margin: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.card)),
       content: Text(message),
       duration: duration,
-      action: retry == null ? null : SnackBarAction(label: 'Coba lagi', onPressed: retry),
+      action: retry == null ? null : SnackBarAction(label: 'Coba lagi', textColor: AppColors.yellow, onPressed: retry),
     ),
   );
 }

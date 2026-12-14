@@ -141,7 +141,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
               text: 'Suka, komentar, pengikut baru, pengingat trip, dan status pembayaran muncul di sini.',
             )
           : ListView(
-              padding: const EdgeInsets.only(bottom: 24),
+              padding: withNavInset(context, const EdgeInsets.only(bottom: 24)),
               children: [
                 if (local.isNotEmpty) ...[_group('Pengingat dan undangan'), for (final n in local) _row(context, app, n)],
                 for (final (title, groups) in sections) ...[
@@ -347,7 +347,10 @@ class NotificationDetailPage extends StatelessWidget {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
+        // Tanpa trip tidak ada bar bawah: isi terakhir harus bisa digulir sampai di atas navigasi HP.
+        padding: trip == null
+            ? withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16))
+            : const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
         children: [
           Gap(
             14,

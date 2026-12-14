@@ -443,7 +443,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await openPublishFromTrip(tester);
-      await tester.tap(find.text('Pakai jadwal dari trip ini'));
+      await tester.tap(find.text('Pakai jadwal trip (hasil Customize)'));
       await tester.pumpAndSettle();
       expect(find.byType(CreateItineraryPage), findsOneWidget);
       expect(s.editing!.plan[1].last.name, 'Merdeka Walk');
@@ -483,7 +483,7 @@ void main() {
 
       // Terbitkan sebagai itinerary -> Pakai jadwal dari trip ini -> editor jadwal.
       await openPublishFromTrip(tester);
-      await tester.tap(find.text('Pakai jadwal dari trip ini'));
+      await tester.tap(find.text('Pakai jadwal trip (hasil Customize)'));
       await tester.pumpAndSettle();
       expect(find.byType(CreateItineraryPage), findsOneWidget);
       await tester.tap(find.widgetWithText(NgButton, 'Lanjut ke hari & stop'));
@@ -706,11 +706,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(iconBtn('Tambah hari'));
       await tester.pumpAndSettle();
-      // Keluar dari editor hari dengan menyimpan stop (draft tersimpan otomatis).
+      // Draft yang sudah ada: kembali dari editor hari tanpa dialog stop, perubahan tetap di draft.
       await tester.tap(iconBtn('Kembali'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Simpan'));
-      await tester.pumpAndSettle();
+      expect(find.text('Simpan perubahan stop?'), findsNothing);
       expect(d.days, days0 + 1);
 
       await tester.tap(iconBtn('Kembali'));

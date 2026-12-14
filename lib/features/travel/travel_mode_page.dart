@@ -342,7 +342,7 @@ class TravelStopPage extends StatelessWidget {
       appBar: const HeroScrim(),
       extendBodyBehindAppBar: true,
       body: ListView(
-        padding: EdgeInsets.zero,
+        padding: withNavInset(context, EdgeInsets.zero),
         children: [
           HeroPhoto(st.photo ?? trip.cover, height: 220, semantic: st.name),
           Padding(

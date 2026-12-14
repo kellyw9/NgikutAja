@@ -205,7 +205,12 @@ class _PostMusicPickerPageState extends State<PostMusicPickerPage> {
         child: Text('Tidak ada lagu untuk "${query.text.trim()}". Coba nama artis atau genre lain.', style: AppText.body.muted, textAlign: TextAlign.center),
       );
     }
-    return ListView.builder(itemCount: tracks.length, itemBuilder: (_, i) => _row(tracks[i]));
+    // Sebelum lagu dipilih tidak ada bar bawah: lagu terakhir harus bisa digulir sampai di atas navigasi HP.
+    return ListView.builder(
+      padding: picked == null ? withNavInset(context, EdgeInsets.zero) : EdgeInsets.zero,
+      itemCount: tracks.length,
+      itemBuilder: (_, i) => _row(tracks[i]),
+    );
   }
 
   /// Panel bagian lagu setelah lagu dipilih.

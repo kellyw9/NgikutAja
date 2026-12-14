@@ -84,7 +84,10 @@ class ExpensesPage extends StatelessWidget {
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(title: 'Pengeluaran', sub: trip.title),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
+        // Viewer tanpa bar bawah: isi terakhir harus bisa digulir sampai di atas navigasi HP.
+        padding: app.canEdit(trip)
+            ? const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16)
+            : withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16)),
         children: [
           Gap(
             14,
@@ -244,7 +247,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(title: e == null ? 'Tambah pengeluaran' : 'Edit pengeluaran', back: 'close'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
         children: [
           Gap(
             16,

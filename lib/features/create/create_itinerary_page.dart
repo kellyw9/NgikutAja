@@ -101,7 +101,8 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     setState(() => tried = true);
     if (!titleOk) return;
     _apply();
-    push(context, DayEditorPage(d: d, editOf: widget.editOf));
+    // Draft yang sudah ada: perubahan stop ditanyakan sekali saat keluar dari alur, bukan di editor hari.
+    push(context, DayEditorPage(d: d, editOf: widget.editOf, askOnBack: _draft0 == null));
   }
 
   Future<void> _addTag() async {

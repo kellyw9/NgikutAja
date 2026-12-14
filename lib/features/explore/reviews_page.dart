@@ -153,8 +153,9 @@ class _ReviewsPageState extends State<ReviewsPage> {
     final list = app.reviewsOf(it).where((r) => r != mine).toList();
     final dist = app.ratingDistOf(it);
     final maxN = dist?.values.fold<int>(0, (a, b) => a > b ? a : b) ?? 1;
+    // Tab Review tanpa bar bawah (kolom komentar hanya di tab Komentar).
     return ListView(
-      padding: const EdgeInsets.fromLTRB(kMargin, 16, kMargin, 24),
+      padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 16, kMargin, 24)),
       children: [
         _myReviewBlock(app, it, mine),
         if (it.rating == null)

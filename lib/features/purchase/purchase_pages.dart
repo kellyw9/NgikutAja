@@ -574,7 +574,7 @@ class PurchaseHistoryPage extends StatelessWidget {
               action: NgButton('Lihat tempat wisata', kind: BtnKind.secondary, onPressed: () => push(context, const PlacesPage())),
             )
           : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
+              padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16)),
               itemCount: list.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (_, i) {

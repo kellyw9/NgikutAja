@@ -7,6 +7,7 @@ import 'package:ngikutaja/app.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/data/services.dart';
+import 'package:ngikutaja/features/explore/creator_profile_page.dart';
 import 'package:ngikutaja/features/friends/chat_page.dart' show SharedItineraryCard;
 import 'package:ngikutaja/features/friends/friends_pages.dart';
 import 'package:ngikutaja/features/friends/share_sheet.dart';
@@ -276,6 +277,30 @@ void main() {
 
       await pump(tester, s, ChatPage(friend: kevin));
       expect(find.byType(SharedItineraryCard), findsOneWidget);
+    });
+  });
+
+  group('Profil dari room chat', () {
+    testWidgets('ketuk foto/nama teman akun asli: profilnya terbuka', (tester) async {
+      final s = account('andi01', 'Andi', '@andi');
+      final budi = Person('Budi Santoso', '@budi', 2, 'uidB');
+      s.friends = [budi];
+      await pump(tester, s, ChatPage(friend: budi));
+      await tester.tap(find.text('Budi Santoso'));
+      await tester.pumpAndSettle();
+      final page = tester.widget<CreatorProfilePage>(find.byType(CreatorProfilePage));
+      expect(page.c.id, 'uidB');
+      expect(page.c.followers, -1, reason: 'angka dimuat dari server lewat uid, sama dengan daftar pengikut');
+    });
+
+    testWidgets('akun demo: teman contoh tanpa profil asli memberi pesan yang jelas', (tester) async {
+      final s = demo();
+      final kevin = s.friends.first;
+      await pump(tester, s, ChatPage(friend: kevin));
+      await tester.tap(find.text(kevin.name).first);
+      await tester.pump();
+      expect(find.byType(CreatorProfilePage), findsNothing);
+      expect(find.text('Profil lengkap hanya tersedia untuk akun asli.'), findsOneWidget);
     });
   });
 }

@@ -10,8 +10,12 @@ import 'publish_page.dart';
 
 /// Langkah 2: Editor Hari & Stop (+ state error: jam bentrok, hari tanpa stop).
 class DayEditorPage extends StatefulWidget {
-  const DayEditorPage({super.key, required this.d, this.editOf});
+  const DayEditorPage({super.key, required this.d, this.editOf, this.askOnBack = true});
   final Itinerary d;
+
+  /// False untuk draft yang sudah ada: kembali tanpa dialog "Simpan perubahan stop?", perubahan tetap
+  /// di draft dan ditanyakan sekali saat keluar dari alur ("Simpan perubahan draft?" di CreateItineraryPage).
+  final bool askOnBack;
 
   /// Mode ubah (lihat CreateItineraryPage.editOf): [d] adalah salinan itinerary ini.
   final Itinerary? editOf;
@@ -59,7 +63,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
   /// (stop, judul hari, dan jumlah hari kembali seperti saat dibuka), atau Lanjut edit.
   Future<bool> _confirmBack() async {
     _saveTitle();
-    if (_scheduleKey() == _key0) {
+    if (!widget.askOnBack || _scheduleKey() == _key0) {
       _touch();
       return true;
     }

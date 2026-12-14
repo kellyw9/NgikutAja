@@ -210,7 +210,10 @@ class _MusicPickerPageState extends State<MusicPickerPage> {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(title: 'Musik dari YouTube', back: 'close'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 4, kMargin, 24),
+        // Sebelum lagu dipilih tidak ada bar bawah: isi terakhir harus bisa digulir sampai di atas navigasi HP.
+        padding: id == null
+            ? withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 4, kMargin, 24))
+            : const EdgeInsets.fromLTRB(kMargin, 4, kMargin, 24),
         children: [
           Text('Tempel link lagu dari YouTube, lalu pilih bagian yang diputar di ceritamu ($musicMin sampai $musicMax detik).', style: AppText.body.muted),
           const SizedBox(height: 12),

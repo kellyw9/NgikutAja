@@ -5,6 +5,10 @@ import 'package:ngikutaja/app.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/features/explore/creator_profile_page.dart';
 import 'package:ngikutaja/features/explore/itinerary_detail_page.dart';
+import 'package:ngikutaja/features/notifications/notifications_page.dart';
+import 'package:ngikutaja/features/places/place_page.dart';
+import 'package:ngikutaja/features/service/data_service.dart' show showSyncMessage, syncMessengerKey;
+import 'package:ngikutaja/features/shell/home_shell.dart';
 import 'package:ngikutaja/features/trips/adopt_page.dart';
 import 'package:ngikutaja/features/trips/trip_forms.dart';
 import 'package:ngikutaja/widgets/basics.dart';
@@ -129,5 +133,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ItineraryDetailPage), findsOneWidget);
     expect(tester.widget<ItineraryDetailPage>(find.byType(ItineraryDetailPage)).it, same(last));
+  });
+
+  testWidgets('Tamu: pesan sinkronisasi di bawah mengambang di atas navigasi, tidak menutupinya', (tester) async {
+    await phoneWithNavBar(tester);
+    final s = newState()..loggedIn = false;
+    await tester.pumpWidget(
+      AppScope(
+        state: s,
+        child: MaterialApp(theme: buildTheme(), scaffoldMessengerKey: syncMessengerKey, home: const HomeShell()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    showSyncMessage('Itinerary belum bisa dimuat.', retry: () {});
+    await tester.pumpAndSettle();
+    final snack = find.byType(SnackBar);
+    expect(tester.widget<SnackBar>(snack).behavior, SnackBarBehavior.floating);
+    final nav = find.byType(BottomNav);
+    expect(tester.getRect(snack).bottom, lessThanOrEqualTo(tester.getRect(nav).top), reason: 'snack di atas navigasi bawah');
+    expect(tester.getRect(nav).bottom, _h, reason: 'navigasi bawah tetap utuh sampai tepi layar');
+    expect(tester.getRect(find.descendant(of: snack, matching: find.byType(Material)).first).left, greaterThan(0), reason: 'tidak membentang penuh');
+  });
+
+  testWidgets('Daftar tempat wisata: kartu terakhir tidak tertutup bar navigasi', (tester) async {
+    await phoneWithNavBar(tester);
+    final s = newState();
+    await tester.pumpWidget(host(s, const PlacesPage()));
+    await tester.pumpAndSettle();
+    await scrollToEnd(tester);
+    final main = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    final last = find.descendant(of: main, matching: find.byType(Tap)).last;
+    expectAboveNavBar(tester, last);
+  });
+
+  testWidgets('Notifikasi: item terakhir tidak tertutup bar navigasi', (tester) async {
+    await phoneWithNavBar(tester);
+    final s = newState();
+    await tester.pumpWidget(host(s, const NotificationsPage()));
+    await tester.pumpAndSettle();
+    await scrollToEnd(tester);
+    final main = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    final last = find.descendant(of: main, matching: find.byType(InkWell)).last;
+    expectAboveNavBar(tester, last);
   });
 }

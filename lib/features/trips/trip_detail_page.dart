@@ -65,7 +65,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
               'bukan itinerary baru. Jadwal trip ini (termasuk hasil Customize) berbeda dari itinerary aslinya. '
               'Pakai jadwal yang mana?',
           actions: const [
-            DialogAction('Pakai jadwal dari trip ini', kind: BtnKind.primary, value: true),
+            DialogAction('Pakai jadwal trip (hasil Customize)', kind: BtnKind.primary, value: true),
             DialogAction('Ubah itinerary asal apa adanya', value: false),
           ],
         );
