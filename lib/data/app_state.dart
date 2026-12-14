@@ -408,6 +408,7 @@ class AppState extends ChangeNotifier {
     requestsOut.clear();
     chats = {};
     activity = [];
+    tripNotices = [];
     stories = [];
     lastChats.clear();
     seenBy.clear();
@@ -1576,16 +1577,127 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  void addExpense(Trip t, Expense e) {
-    if (!canEdit(t)) return;
-    t.expenses.add(e);
+  // ---------------- split budget ----------------
+  /// Diisi TripStore: tulis satu catatan split budget (trips/{tripId}/[collection]/[id]); [data] null = hapus.
+  /// Tidak ditunggu: offline diantre SDK Firestore, isinya sudah ada di HP dan salinan offline.
+  void Function(Trip t, String collection, String id, Map<String, dynamic>? data)? onSplitWrite;
+
+  /// Diisi TripStore: pantau split budget satu trip selama layarnya terbuka. Mengembalikan fungsi berhenti.
+  void Function() Function(Trip t)? onWatchSplit;
+
+  /// Id akun ini di split budget (uid; mode demo: id profil).
+  String get splitMe => _uid ?? me.id;
+
+  int _splitSeq = 0;
+
+  /// Id catatan baru, unik antar-HP (waktu + akun + urutan).
+  String newSplitId(String prefix) =>
+      '$prefix${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${splitMe.hashCode.toRadixString(36)}${(_splitSeq++).toRadixString(36)}';
+
+  void _splitWrite(Trip t, String col, String id, Map<String, dynamic>? data) {
+    onSplitWrite?.call(t, col, id, data);
     notifyListeners();
   }
 
-  void removeExpense(Trip t, Expense e) {
-    if (!canEdit(t)) return;
-    t.expenses.remove(e);
-    notifyListeners();
+  /// Pemilik dan editor mencatat, mengubah, dan menghapus pengeluaran dan peserta tambahan.
+  bool canManageSplit(Trip t) => canEdit(t);
+
+  /// Simpan pengeluaran baru atau yang diubah. Ditolak (false): viewer, isinya tidak valid, atau data lama
+  /// yang belum dipindah (diubah setelah pemindahan selesai, supaya tidak tertimpa pemindahan).
+  bool saveExpense(Trip t, SplitExpense e) {
+    if (!canManageSplit(t) || e.legacy || validateExpense(e) != null) return false;
+    e.createdBy ??= splitMe;
+    e.createdAt ??= DateTime.now().millisecondsSinceEpoch;
+    t.split.expenses[e.id] = e;
+    _splitWrite(t, 'expenses', e.id, e.toMap());
+    return true;
+  }
+
+  bool deleteExpense(Trip t, SplitExpense e) {
+    if (!canManageSplit(t) || e.legacy) return false;
+    t.split.expenses.remove(e.id);
+    _splitWrite(t, 'expenses', e.id, null);
+    return true;
+  }
+
+  /// Tambah atau ganti nama peserta tambahan. Null kalau ditolak.
+  SplitGuest? saveGuest(Trip t, String name, {SplitGuest? edit}) {
+    final n = name.trim();
+    if (!canManageSplit(t) || n.isEmpty || n.length > 60) return null;
+    final g = edit ?? SplitGuest(id: newSplitId('g'), name: n, createdBy: splitMe, createdAt: DateTime.now().millisecondsSinceEpoch);
+    g.name = n;
+    t.split.guests[g.id] = g;
+    _splitWrite(t, 'guests', g.id, g.toMap());
+    return g;
+  }
+
+  /// Hapus peserta tambahan. Pesan kesalahan kalau ditolak (masih disebut di catatan, atau viewer).
+  String? deleteGuest(Trip t, SplitGuest g) {
+    if (!canManageSplit(t)) return viewOnlyText;
+    if (SplitBook.of(t).isUsed(g.id)) return '${g.name} masih tercatat di pengeluaran atau pelunasan.';
+    t.split.guests.remove(g.id);
+    _splitWrite(t, 'guests', g.id, null);
+    return null;
+  }
+
+  Settlement _settlement(Trip t, String from, String to, int amount, SettleStatus status) {
+    final book = SplitBook.of(t);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return Settlement(
+      id: newSplitId('s'),
+      from: from,
+      to: to,
+      amount: amount,
+      at: now,
+      status: status,
+      createdBy: splitMe,
+      decidedBy: status == SettleStatus.confirmed ? splitMe : null,
+      decidedAt: status == SettleStatus.confirmed ? now : null,
+      names: {from: book.person(from).name, to: book.person(to).name},
+    );
+  }
+
+  /// Pemilik/editor mencatat pelunasan (boleh sebagian): langsung dikonfirmasi.
+  Settlement? recordSettlement(Trip t, String from, String to, int amount) {
+    if (!canManageSplit(t) || amount <= 0 || from == to) return null;
+    final s = _settlement(t, from, to, amount, SettleStatus.confirmed);
+    t.split.settlements[s.id] = s;
+    _splitWrite(t, 'settlements', s.id, s.toMap());
+    return s;
+  }
+
+  /// "Saya sudah transfer": yang berutang (peran apa pun, termasuk viewer) mencatat transfernya ke [to].
+  /// Menunggu konfirmasi penerima (kalau punya akun) atau pemilik/editor.
+  Settlement? claimTransfer(Trip t, String to, int amount) {
+    final me = splitMe;
+    final member = t.members.any((m) => m.uid == me) || isOwner(t);
+    if (!member || amount <= 0 || to == me) return null;
+    final s = _settlement(t, me, to, amount, SettleStatus.pending);
+    t.split.settlements[s.id] = s;
+    _splitWrite(t, 'settlements', s.id, s.toMap());
+    return s;
+  }
+
+  /// Boleh mengonfirmasi atau menolak [s]: masih menunggu, dan akun ini penerimanya atau pemilik/editor.
+  /// Penerima peserta tambahan (tanpa akun): hanya pemilik/editor.
+  bool canDecide(Trip t, Settlement s) => s.status == SettleStatus.pending && !s.legacy && (canManageSplit(t) || s.to == splitMe);
+
+  bool decideSettlement(Trip t, Settlement s, bool accept) {
+    if (!canDecide(t, s)) return false;
+    s
+      ..status = accept ? SettleStatus.confirmed : SettleStatus.rejected
+      ..decidedBy = splitMe
+      ..decidedAt = DateTime.now().millisecondsSinceEpoch;
+    _splitWrite(t, 'settlements', s.id, s.toMap());
+    return true;
+  }
+
+  /// Hapus catatan pelunasan (salah catat). Hanya pemilik/editor.
+  bool deleteSettlement(Trip t, Settlement s) {
+    if (!canManageSplit(t) || s.legacy) return false;
+    t.split.settlements.remove(s.id);
+    _splitWrite(t, 'settlements', s.id, null);
+    return true;
   }
 
   void addPhoto(Trip t, TripPhoto p) {
@@ -1933,7 +2045,7 @@ class AppState extends ChangeNotifier {
   late List<AppNotification> notifications;
   late List<String> recentSearches;
 
-  bool get hasUnread => notifications.any((n) => n.unread) || activity.any((a) => !a.read);
+  bool get hasUnread => notifications.any((n) => n.unread) || activity.any((a) => !a.read) || tripNotices.any((a) => !a.read);
 
   // ---------------- cerita (story) ----------------
   /// Cerita yang masih berlaku (24 jam) dari server, atau contoh di mode demo.
@@ -2079,6 +2191,22 @@ class AppState extends ChangeNotifier {
   /// Tandai aktivitas sudah dibaca di server. Dipasang SocialService.
   void Function(List<String> ids)? onActivityRead;
 
+  /// Pemberitahuan yang dibuat di HP ini (bukan backend): akun ini dikeluarkan dari trip atau tripnya
+  /// dihapus pemiliknya. Disimpan di HP per akun oleh TripStore; tampil bersama [activity].
+  List<Activity> tripNotices = [];
+
+  /// Diisi TripStore: simpan [tripNotices] di HP (setelah ditandai dibaca).
+  void Function(List<Activity> list)? onTripNoticesChanged;
+
+  void applyTripNotices(String uid, List<Activity> list) {
+    if (uid != _uid) return;
+    tripNotices = list;
+    notifyListeners();
+  }
+
+  /// Aktivitas server ditambah pemberitahuan trip di HP.
+  List<Activity> get allActivity => [...activity, ...tripNotices];
+
   void applyActivity(String uid, List<Activity> list) {
     if (uid != _uid) return;
     activity = list;
@@ -2087,6 +2215,13 @@ class AppState extends ChangeNotifier {
 
   /// Semua aktivitas dianggap dibaca begitu halaman Notifikasi dibuka.
   void markActivityRead() {
+    if (tripNotices.any((a) => !a.read)) {
+      for (final a in tripNotices) {
+        a.read = true;
+      }
+      onTripNoticesChanged?.call(tripNotices);
+      notifyListeners();
+    }
     final ids = [for (final a in activity) if (!a.read) a.id];
     if (ids.isEmpty) return;
     for (final a in activity) {
@@ -2190,6 +2325,9 @@ class AppState extends ChangeNotifier {
         for (final e in t.expenses) {
           add(e.receipt);
         }
+        for (final e in t.split.expenses.values) {
+          add(e.receipt);
+        }
         for (final j in t.journal.values) {
           j.photos.forEach(add);
         }
@@ -2237,6 +2375,11 @@ class AppState extends ChangeNotifier {
       ];
       for (final e in t.expenses) {
         e.receipt = swap(e.receipt);
+      }
+      for (final e in t.split.expenses.values) {
+        if (e.receipt != old) continue;
+        e.receipt = swap(e.receipt);
+        if (canManageSplit(t)) onSplitWrite?.call(t, 'expenses', e.id, e.toMap());
       }
       for (final j in t.journal.values) {
         j.photos = [for (final k in j.photos) swap(k)!];

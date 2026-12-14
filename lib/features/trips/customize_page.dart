@@ -319,7 +319,7 @@ class _CustomizePageState extends State<CustomizePage> {
   /// Data itu disimpan per nomor hari, jadi menghapus hari akan menggeser datanya ke hari yang salah.
   bool _hasDataFrom(int d) =>
       t.checkins.keys.any((k) => (int.tryParse(k.split('-').first) ?? -1) >= d) ||
-      t.expenses.any((e) => e.day >= d) ||
+      SplitBook.of(t).expenses.any((e) => e.day >= d) ||
       t.photos.any((p) => p.day >= d) ||
       t.journal.keys.any((k) => k >= d);
 

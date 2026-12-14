@@ -11,6 +11,8 @@ import 'doc_size.dart';
 import 'invite_service.dart' show inviteDoc;
 import 'offline_trips.dart';
 import 'photo_codec.dart';
+import 'split_sync.dart';
+import 'trip_notices.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -52,6 +54,17 @@ class TripStore {
   /// supaya version naik berurutan dan tidak bentrok dengan tulisan sendiri.
   final Map<String, Future<void>> _writing = {};
 
+  /// Split budget di subkoleksi trip (lihat split_sync.dart).
+  late final SplitSync _split = SplitSync(
+    _db,
+    uid,
+    app,
+    isCurrent: () => _current,
+    // Trip yang belum pernah ditulis ke server: catatan split menunggu tulisan pertamanya (seperti centang packing).
+    firstWrite: (t) => _existing.contains(t.id) ? null : _writing[t.id],
+    notice: (text) => _notice(text),
+  );
+
   /// Salinan offline di HP (lihat offline_trips.dart). Null kalau penyimpanan lokal tidak tersedia.
   SharedPreferences? _prefs;
   String? _offlineSaved;
@@ -72,6 +85,9 @@ class TripStore {
       debugPrint('Penyimpanan lokal tidak tersedia: $e');
     }
     final local = store._prefs == null ? const <String, _Json>{} : OfflineTrips.read(store._prefs!, uid);
+    // Pemberitahuan trip yang tersimpan di HP (dikeluarkan / trip dihapus), sebelum ada yang baru.
+    if (store._prefs != null) app.applyTripNotices(uid, TripNotices.read(store._prefs!, uid));
+    app.onTripNoticesChanged = store._writeNotices;
     final failed = <Object>[];
     final drafts = await store._readDrafts(failed);
     // Sudah logout atau ganti akun selama memuat: jangan terapkan, jangan menulis apa pun (migrasi menulis).
@@ -96,7 +112,15 @@ class TripStore {
         // Hasil dari cache atau query gagal: salinan tetap dipakai. Trip milik sendiri tidak pernah dibuang.
         final ownerId = m['ownerId'];
         if (store._listFromServer && m.containsKey('memberIds') && ownerId is String && ownerId != uid) {
-          store._gone(e.key, m['title'] as String? ?? '', deleted: false);
+          final owner = (m['memberInfo'] as Map?)?[ownerId];
+          store._gone(
+            e.key,
+            m['title'] as String? ?? '',
+            deleted: false,
+            ownerId: ownerId,
+            ownerName: owner is Map ? owner['name'] as String? ?? '' : '',
+            version: (m['version'] as num?)?.toInt() ?? 0,
+          );
           continue;
         }
         final t = m.containsKey('memberIds') ? _tripFromDoc(e.key, m, app) : _tripFrom(e.key, m, app);
@@ -110,13 +134,17 @@ class TripStore {
     }
     await store._loadChecks(trips, local);
     if (!store._current) return; // sudah logout atau ganti akun saat masih memuat
+    await Future.wait([for (final t in trips) store._split.load(t, local[t.id])]);
+    if (!store._current) return;
     app
       ..onPackChecked = store.savePackChecks
       ..onSaveTripNow = store.saveNow
       ..onReloadTrip = store.reload
       ..onFetchTrip = store.fetch
       ..onLeaveTrip = store.leave
-      ..onTripTooLarge = store.tooLarge;
+      ..onTripTooLarge = store.tooLarge
+      ..onSplitWrite = store._split.write
+      ..onWatchSplit = store._split.watch;
     app.applyStored(uid, drafts: drafts, trips: trips);
     // Latar belakang: anggota "Diundang" cara sementara diubah jadi undangan sungguhan.
     for (final t in [...app.trips]) {
@@ -279,6 +307,7 @@ class TripStore {
     _assign(t, _tripFromDoc(snap.id, m, app));
     _remember(t);
     _convertInvites(t);
+    await _split.load(t, null);
   }
 
   /// Muat satu trip dari server ke Trip Saya (mis. setelah menerima undangan). Sudah ada: diperbarui.
@@ -294,9 +323,11 @@ class TripStore {
       if (_unsent(t)) return;
       _assign(t, fresh);
       _remember(t);
+      await _split.load(t, null);
     } else {
       _remember(fresh);
       await _loadChecks([fresh], const {});
+      await _split.load(fresh, null);
       if (!_current) return;
       app.trips.insert(0, fresh);
     }
@@ -350,14 +381,40 @@ class TripStore {
     _forget(t.id);
     app.trips.remove(t);
     app.tripInvites.remove(t.id);
-    _gone(t.id, t.title, deleted: deleted);
+    final owner = t.members.where((m) => m.uid != null && m.uid == t.ownerId).firstOrNull;
+    _gone(t.id, t.title, deleted: deleted, ownerId: t.ownerId!, ownerName: owner?.name ?? '', version: t.version);
     app.touch();
     return true;
   }
 
-  void _gone(String id, String title, {required bool deleted}) {
+  /// Beri tahu (snack sekali per sesi) dan catat pemberitahuan di halaman Notifikasi (disimpan di HP per akun,
+  /// tidak dobel untuk kejadian yang sama, lihat [TripNotices]).
+  void _gone(String id, String title, {required bool deleted, required String ownerId, required String ownerName, required int version}) {
+    final list = TripNotices.add(
+      app.tripNotices,
+      tripId: id,
+      version: version,
+      title: title,
+      deleted: deleted,
+      ownerId: ownerId,
+      ownerName: ownerName,
+      at: DateTime.now(),
+    );
+    if (list != null) {
+      app.applyTripNotices(uid, list);
+      _writeNotices(list);
+    }
     if (!_goneShown.add(id)) return;
     _notice(deleted ? 'Trip "$title" sudah dihapus pemiliknya.' : 'Kamu tidak lagi menjadi anggota trip "$title".');
+  }
+
+  void _writeNotices(List<Activity> list) {
+    final prefs = _prefs;
+    if (prefs == null || !_current) return;
+    TripNotices.write(prefs, uid, list).catchError((Object e) {
+      debugPrint('Pemberitahuan trip belum tersimpan di HP: $e');
+      return false;
+    });
   }
 
   /// Pesan di layar. Tanpa layar (tes tanpa binding) cukup dicatat.
@@ -582,6 +639,7 @@ class TripStore {
         // Centang sendiri dihapus dulu (rules memeriksa keanggotaan dari dokumen trip, jadi harus sebelum tripnya).
         // Centang anggota lain tidak bisa dihapus dari HP ini: tertinggal tanpa trip dan tidak bisa dibaca siapa pun.
         _checks(id).delete().catchError((Object e) => debugPrint('Centang packing $id tidak dihapus: $e'));
+        _split.deleteAll(id);
         _run(key, _trips.doc(id).delete());
       }
     }
@@ -595,7 +653,14 @@ class TripStore {
     if (prefs == null) return;
     final copy = {
       for (final t in app.trips.where((t) => t.offline))
-        t.id: {..._tripContent(t), ..._membership(t), 'version': t.version, 'packChecked': t.packChecked.toList()..sort()},
+        t.id: {
+          ..._tripContent(t),
+          ..._membership(t),
+          'version': t.version,
+          'packChecked': t.packChecked.toList()..sort(),
+          // Split budget (subkoleksi) ikut disimpan, termasuk catatan yang masih antre dikirim.
+          'split': t.split.toJson(),
+        },
     };
     final text = jsonEncode(_sorted(copy));
     if (text == _offlineSaved) return;

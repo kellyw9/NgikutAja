@@ -66,7 +66,7 @@ class NotificationsPage extends StatefulWidget {
 
 class _NotificationsPageState extends State<NotificationsPage> {
   /// Aktivitas yang belum dibaca saat halaman dibuka: tetap disorot selama halaman ini terbuka.
-  late final Set<String> fresh = {for (final a in AppScope.read(context).activity) if (!a.read) a.id};
+  late final Set<String> fresh = {for (final a in AppScope.read(context).allActivity) if (!a.read) a.id};
 
   @override
   void initState() {
@@ -121,6 +121,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
         push(context, CreatorProfilePage(c: _actor(app, a)));
       case 'payment':
         push(context, const PurchaseHistoryPage());
+      case 'trip_removed' || 'trip_deleted':
+        showNgSnack(context, 'Trip ini sudah tidak bisa kamu buka.');
     }
   }
 
@@ -128,7 +130,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final now = DateTime.now();
-    final sections = groupActivity(app.activity, now);
+    final sections = groupActivity(app.allActivity, now);
     final local = app.notifications;
     final requests = app.requestsIn;
     final empty = sections.isEmpty && local.isEmpty && requests.isEmpty;
@@ -312,12 +314,17 @@ class _ActivityRow extends StatelessWidget {
       'comment' => (a.actorName, ' mengomentari $title: ${a.text ?? ''}'),
       'follow' => (a.actorName, ' mulai mengikutimu.'),
       'payment' => (a.status == 'berhasil' ? 'Pembayaran berhasil. ' : 'Pembayaran tidak selesai. ', a.text ?? ''),
+      // Dibuat di HP ini (TripStore): judul trip ada di text.
+      'trip_removed' => (a.actorName.isEmpty ? 'Pemilik trip' : a.actorName, ' mengeluarkanmu dari trip "${a.text ?? ''}".'),
+      'trip_deleted' => ('Trip "${a.text ?? ''}"', ' dihapus pemiliknya.'),
       _ => (a.actorName, ''),
     };
 
     Widget leading;
     if (a.kind == 'payment') {
       leading = const IconTile('local_activity', size: 44, iconSize: 22, fill: AppColors.sunk);
+    } else if (a.kind == 'trip_deleted') {
+      leading = const IconTile('delete', size: 44, iconSize: 22, fill: AppColors.sunk);
     } else if (g.items.length > 1) {
       // Dua avatar bertumpuk untuk suka dari beberapa orang.
       leading = SizedBox.square(

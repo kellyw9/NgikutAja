@@ -27,6 +27,18 @@ Trip sharedTrip(MemberRole role) => Trip(
   expenses: [Expense(id: 'e1', name: 'Makan', cat: ExpenseCat.values.first, amount: 50000, by: 'Pemilik', day: 0, time: '12.00')],
 );
 
+/// Pengeluaran format baru (subkoleksi), dibayar pemilik dan dibagi dua.
+SplitExpense biaya(String id) => SplitExpense(
+  id: id,
+  name: 'Bensin',
+  cat: ExpenseCat.values.first,
+  amount: 20000,
+  day: 0,
+  time: '13.00',
+  paid: {owner: 20000},
+  shares: {owner: 10000, me: 10000},
+);
+
 TripPhoto photo() => TripPhoto(src: 'foto.jpg', day: 0, caption: 'Danau', time: '10.00', publicVisible: false);
 
 void main() {
@@ -40,13 +52,20 @@ void main() {
       app.addListener(() => notified++);
 
       app.checkIn(t, 0, 0);
-      app.addExpense(t, Expense(id: 'e2', name: 'Bensin', cat: ExpenseCat.values.first, amount: 1, by: 'Uji', day: 0, time: '13.00'));
-      app.removeExpense(t, t.expenses.single);
+      t.split.expenses['x1'] = biaya('x1');
+      final saved = app.saveExpense(t, biaya('x2'));
+      final deleted = app.deleteExpense(t, t.split.expenses['x1']!);
+      final guest = app.saveGuest(t, 'Sopir');
+      final recorded = app.recordSettlement(t, me, owner, 10000);
       app.addPhoto(t, photo());
       final changed = app.updateTrip(t, () => t.story = 'Ditulis viewer');
 
       expect(t.checkins, isEmpty);
       expect(t.expenses.map((e) => e.id), ['e1']);
+      expect([saved, deleted, guest, recorded], [false, false, null, null]);
+      expect(t.split.expenses.keys, ['x1']);
+      expect(t.split.guests, isEmpty);
+      expect(t.split.settlements, isEmpty);
       expect(t.photos, isEmpty);
       expect(changed, isFalse);
       expect(t.story, '');
@@ -70,12 +89,15 @@ void main() {
 
     app.checkIn(t, 0, 0);
     app.addPhoto(t, photo());
-    app.removeExpense(t, t.expenses.single);
+    expect(app.saveExpense(t, biaya('x2')), isTrue);
+    expect(app.deleteExpense(t, t.split.expenses['x2']!), isTrue);
+    expect(app.saveExpense(t, biaya('x3')), isTrue);
     expect(app.updateTrip(t, () => t.story = 'Ditulis editor'), isTrue);
 
     expect(t.checkins.keys, ['0-0']);
     expect(t.photos, hasLength(1));
-    expect(t.expenses, isEmpty);
+    expect(t.split.expenses.keys, ['x3']);
+    expect(t.expenses.map((e) => e.id), ['e1'], reason: 'data lama tidak diubah, hanya diteruskan');
     expect(t.story, 'Ditulis editor');
   });
 }

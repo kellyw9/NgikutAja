@@ -262,7 +262,10 @@ class _TripDetailPageState extends State<TripDetailPage> {
     final canEdit = app.canEdit(t);
 
     String toolSub(String key) => switch (key) {
-      'split' => t.expenses.isEmpty ? 'Belum ada pengeluaran' : '${t.expenses.length} pengeluaran, ${rp(t.expenseTotal)}',
+      'split' => () {
+        final book = SplitBook.of(t);
+        return book.expenses.isEmpty ? 'Belum ada pengeluaran' : '${book.expenses.length} pengeluaran, ${rp(book.total)}';
+      }(),
       'pack' =>
         // Centang milik akun ini saja (lihat Trip.packChecked).
         t.packCount == 0 ? 'Belum ada barang' : '${t.packedCount} dari ${t.packCount} barang siap',

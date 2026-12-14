@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 import '../core/format.dart';
+import 'split.dart';
+
+export 'split.dart';
 
 enum Category {
   makan('Makan', 'restaurant'),
@@ -412,6 +415,9 @@ enum ExpenseCat {
   final String icon;
 }
 
+/// Pengeluaran format LAMA (field 'expenses' di dokumen trip): satu pembayar dengan nama depan, dibagi rata.
+/// Hanya dibaca dan diteruskan apa adanya (HP berkode lama masih membacanya); pengeluaran baru ada di
+/// [SplitExpense] (trips/{tripId}/expenses). Lihat legacySplit di split.dart.
 class Expense {
   Expense({
     required this.id,
@@ -622,7 +628,12 @@ class Trip {
   String desc;
   List<String> dayTitles;
   List<Member> members;
+
+  /// Pengeluaran format lama (lihat [Expense]). Jangan ditambah: catat lewat [split].
   List<Expense> expenses;
+
+  /// Split budget (pengeluaran, peserta tambahan, pelunasan) dari subkoleksi trip. Bukan isi dokumen trip.
+  final SplitData split = SplitData();
   List<PackGroup> packing;
 
   /// Centang packing list milik akun yang sedang masuk (id barang). Bukan bagian isi trip: setiap anggota,
@@ -646,6 +657,7 @@ class Trip {
   bool remindDayBefore;
   bool remindEach;
   int remindOffset;
+  /// Tanda lunas format lama ("Nama>Nama"). Hanya dibaca dan diteruskan; pelunasan baru ada di [split].
   final Set<String> settled = {};
 
   // Ringkasan dari data contoh untuk trip lama yang jadwal lengkapnya tidak tersimpan.
@@ -671,8 +683,10 @@ class Trip {
 
   int places() => seedPlaces ?? plan.fold(0, (a, d) => a + d.length);
   int visited() => seedVisited ?? checkins.length;
-  int spending() => seedSpending ?? expenses.fold(0, (a, e) => a + e.amount);
-  int get expenseTotal => expenses.fold(0, (a, e) => a + e.amount);
+  int spending() => seedSpending ?? expenseTotal;
+
+  /// Total split budget (catatan baru ditambah data lama yang belum dipindah).
+  int get expenseTotal => SplitBook.of(this).total;
   bool isChecked(int day, int i) => checkins.containsKey('$day-$i');
   int dayCost(int d) => plan[d].fold(0, (a, s) => a + s.cost);
 

@@ -1,6 +1,7 @@
 // Tes firestore.rules di emulator. Bentuk data mengikuti kode Dart:
 // lib/features/service/user_service.dart, invite_service.dart, trip_store.dart, data_service.dart.
 // Jalankan dari folder ini: npm test (emulator port 8181, project demo-ngikutaja).
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
@@ -691,3 +692,161 @@ describe('Centang packing (packChecks)', () => {
     );
   });
 });
+
+// ------------------------------------------------------------------ split budget
+// split_sync.dart / split.dart: trips/{tripId}/expenses, settlements, guests, splitMeta/legacy.
+describe('Split budget', () => {
+  const expense = (over = {}) => ({
+    name: 'Makan',
+    cat: 'makan',
+    amount: 90000,
+    day: 0,
+    time: '12.00',
+    receipt: null,
+    paid: { alice: 90000 },
+    shares: { alice: 30000, bob: 30000, vera: 30000 },
+    mode: 'equal',
+    names: { alice: 'Nama alice', bob: 'Nama bob', vera: 'Nama vera' },
+    createdBy: 'alice',
+    createdAt: 1,
+    ...over,
+  });
+  const settlement = (from, to, status, createdBy, over = {}) => ({
+    from,
+    to,
+    amount: 30000,
+    at: 1,
+    status,
+    createdBy,
+    names: { [from]: `Nama ${from}`, [to]: `Nama ${to}` },
+    ...over,
+  });
+  const ref = (uid, path) => doc(db(uid), `trips/trip1/${path}`);
+
+  beforeEach(() =>
+    seed(async (s) => {
+      await setDoc(doc(s, 'trips/trip1'), tripDoc({ alice: 'owner', bob: 'editor', vera: 'viewer', wawan: 'viewer' }));
+      await setDoc(doc(s, 'trips/trip1/expenses/e1'), expense());
+      await setDoc(doc(s, 'trips/trip1/guests/g1'), { name: 'Pak Sopir', createdBy: 'alice', createdAt: 1 });
+      // vera berutang ke bob (menunggu), wawan ke tamu g1 (menunggu).
+      await setDoc(doc(s, 'trips/trip1/settlements/p1'), settlement('vera', 'bob', 'pending', 'vera'));
+      await setDoc(doc(s, 'trips/trip1/settlements/p2'), settlement('wawan', 'g1', 'pending', 'wawan'));
+    }),
+  );
+
+  describe('baca', () => {
+    it('BOLEH: semua anggota, termasuk viewer', async () => {
+      await assertSucceeds(getDoc(ref('vera', 'expenses/e1')));
+      await assertSucceeds(getDocs(collection(db('vera'), 'trips/trip1/settlements')));
+      await assertSucceeds(getDoc(ref('bob', 'guests/g1')));
+    });
+
+    it('DITOLAK: bukan anggota', async () => {
+      await assertFails(getDoc(ref('mallory', 'expenses/e1')));
+      await assertFails(getDocs(collection(db('mallory'), 'trips/trip1/settlements')));
+    });
+
+    it('DITOLAK: mantan anggota (sudah keluar)', async () => {
+      await assertSucceeds(updateDoc(doc(db('vera'), 'trips/trip1'), leaveUpdate('vera')));
+      await assertFails(getDoc(ref('vera', 'expenses/e1')));
+      await assertFails(getDoc(ref('vera', 'settlements/p1')));
+    });
+  });
+
+  describe('pengeluaran dan peserta tambahan', () => {
+    it('BOLEH: pemilik dan editor membuat, mengubah, menghapus', async () => {
+      await assertSucceeds(setDoc(ref('alice', 'expenses/e2'), expense({ createdBy: 'alice' })));
+      await assertSucceeds(updateDoc(ref('bob', 'expenses/e1'), { amount: 60000, paid: { bob: 60000 }, shares: { bob: 60000 } }));
+      await assertSucceeds(deleteDoc(ref('bob', 'expenses/e1')));
+      await assertSucceeds(setDoc(ref('bob', 'guests/g2'), { name: 'Teman', createdBy: 'bob', createdAt: 2 }));
+      await assertSucceeds(deleteDoc(ref('alice', 'guests/g1')));
+    });
+
+    it('DITOLAK: viewer menulis pengeluaran atau peserta tambahan', async () => {
+      await assertFails(setDoc(ref('vera', 'expenses/e2'), expense({ createdBy: 'vera' })));
+      await assertFails(updateDoc(ref('vera', 'expenses/e1'), { amount: 1 }));
+      await assertFails(deleteDoc(ref('vera', 'expenses/e1')));
+      await assertFails(setDoc(ref('vera', 'guests/g2'), { name: 'Teman', createdBy: 'vera', createdAt: 2 }));
+    });
+
+    it('DITOLAK: bukan anggota menulis', async () => {
+      await assertFails(setDoc(ref('mallory', 'expenses/e2'), expense()));
+    });
+
+    it('DITOLAK: bentuk salah (nominal pecahan/nol, kunci tambahan, tanpa pembayar)', async () => {
+      await assertFails(setDoc(ref('alice', 'expenses/e2'), expense({ amount: 1000.5 })));
+      await assertFails(setDoc(ref('alice', 'expenses/e2'), expense({ amount: 0 })));
+      await assertFails(setDoc(ref('alice', 'expenses/e2'), expense({ by: 'Alice' })));
+      await assertFails(setDoc(ref('alice', 'expenses/e2'), expense({ paid: {} })));
+    });
+
+    it('tanda pemindahan data lama: hanya pemilik/editor', async () => {
+      const mark = { ids: ['e1'], settled: true, by: 'bob', at: 1 };
+      await assertFails(setDoc(ref('vera', 'splitMeta/legacy'), mark));
+      await assertSucceeds(setDoc(ref('bob', 'splitMeta/legacy'), mark));
+      await assertSucceeds(getDoc(ref('vera', 'splitMeta/legacy')));
+    });
+
+    it('tidak menaikkan version trip', async () => {
+      await assertSucceeds(setDoc(ref('alice', 'expenses/e2'), expense()));
+      const t = (await getDoc(doc(db('alice'), 'trips/trip1'))).data();
+      assert.equal(t.version, 3);
+    });
+  });
+
+  describe('pelunasan', () => {
+    it('BOLEH: pemilik/editor mencatat langsung dikonfirmasi, mengubah, dan menghapus apa pun', async () => {
+      await assertSucceeds(setDoc(ref('bob', 'settlements/s1'), settlement('vera', 'alice', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 })));
+      await assertSucceeds(updateDoc(ref('alice', 'settlements/p2'), { status: 'confirmed', decidedBy: 'alice', decidedAt: 2 }));
+      await assertSucceeds(updateDoc(ref('alice', 'settlements/s1'), { amount: 10000 }));
+      await assertSucceeds(deleteDoc(ref('bob', 'settlements/s1')));
+    });
+
+    it('BOLEH: yang berutang (viewer) membuat catatan menunggu atas namanya', async () => {
+      await assertSucceeds(setDoc(ref('vera', 'settlements/s2'), settlement('vera', 'alice', 'pending', 'vera')));
+    });
+
+    it('DITOLAK: yang berutang membuat catatan dikonfirmasi, atas nama orang lain, atau dengan keputusan', async () => {
+      await assertFails(setDoc(ref('vera', 'settlements/s2'), settlement('vera', 'alice', 'confirmed', 'vera')));
+      await assertFails(setDoc(ref('vera', 'settlements/s2'), settlement('wawan', 'alice', 'pending', 'vera')));
+      await assertFails(setDoc(ref('vera', 'settlements/s2'), settlement('vera', 'alice', 'pending', 'alice')));
+      await assertFails(setDoc(ref('vera', 'settlements/s2'), settlement('vera', 'alice', 'pending', 'vera', { decidedBy: 'vera' })));
+    });
+
+    it('BOLEH: penerima (viewer pun) mengonfirmasi atau menolak catatan untuknya', async () => {
+      await seed((s) => setDoc(doc(s, 'trips/trip1/settlements/p3'), settlement('bob', 'wawan', 'pending', 'bob')));
+      await assertSucceeds(updateDoc(ref('bob', 'settlements/p1'), { status: 'rejected', decidedBy: 'bob', decidedAt: 2 }));
+      await assertSucceeds(updateDoc(ref('wawan', 'settlements/p3'), { status: 'confirmed', decidedBy: 'wawan', decidedAt: 2 }));
+    });
+
+    it('DITOLAK: penerima mengubah nominal, mengubah yang sudah diputuskan, atau memakai nama orang lain', async () => {
+      await seed((s) => setDoc(doc(s, 'trips/trip1/settlements/p3'), settlement('bob', 'wawan', 'pending', 'bob')));
+      await assertFails(updateDoc(ref('wawan', 'settlements/p3'), { status: 'confirmed', decidedBy: 'wawan', amount: 1 }));
+      await assertFails(updateDoc(ref('wawan', 'settlements/p3'), { status: 'confirmed', decidedBy: 'alice' }));
+      await seed((s) => setDoc(doc(s, 'trips/trip1/settlements/p4'), settlement('bob', 'wawan', 'rejected', 'bob')));
+      await assertFails(updateDoc(ref('wawan', 'settlements/p4'), { status: 'confirmed', decidedBy: 'wawan' }));
+    });
+
+    it('DITOLAK: yang berutang mengonfirmasi sendiri, viewer lain, atau penerima peserta tambahan (hanya pemilik/editor)', async () => {
+      await assertFails(updateDoc(ref('vera', 'settlements/p1'), { status: 'confirmed', decidedBy: 'vera' }));
+      await assertFails(updateDoc(ref('wawan', 'settlements/p1'), { status: 'confirmed', decidedBy: 'wawan' }));
+      await assertFails(updateDoc(ref('wawan', 'settlements/p2'), { status: 'confirmed', decidedBy: 'wawan' }));
+      await assertFails(deleteDoc(ref('vera', 'settlements/p1')));
+    });
+
+    it('DITOLAK: bukan anggota dan mantan anggota', async () => {
+      await seed((s) => setDoc(doc(s, 'trips/trip1/settlements/p5'), settlement('bob', 'vera', 'pending', 'bob')));
+      await assertFails(setDoc(ref('mallory', 'settlements/s9'), settlement('mallory', 'alice', 'pending', 'mallory')));
+      await assertSucceeds(updateDoc(doc(db('vera'), 'trips/trip1'), leaveUpdate('vera')));
+      await assertFails(setDoc(ref('vera', 'settlements/s9'), settlement('vera', 'alice', 'pending', 'vera')));
+      await assertFails(updateDoc(ref('vera', 'settlements/p5'), { status: 'confirmed', decidedBy: 'vera', decidedAt: 2 }));
+    });
+
+    it('DITOLAK: trip sudah dihapus', async () => {
+      await assertSucceeds(deleteDoc(doc(db('alice'), 'trips/trip1')));
+      await assertFails(getDoc(ref('alice', 'settlements/p1')));
+      await assertFails(setDoc(ref('alice', 'expenses/e9'), expense()));
+    });
+  });
+});
+
