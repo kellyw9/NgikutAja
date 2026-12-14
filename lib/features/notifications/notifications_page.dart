@@ -361,7 +361,8 @@ class _ActivityRow extends StatelessWidget {
     }
 
     Widget? trailing;
-    if (a.kind == 'follow') {
+    // Akun yang sudah dihapus: tanpa tombol Ikuti balik.
+    if (a.kind == 'follow' && !accountDeleted(a.actorId)) {
       final on = app.isFollowing(actor);
       trailing = NgButton(on ? 'Mengikuti' : 'Ikuti balik', kind: on ? BtnKind.ghost : BtnKind.primary, size: BtnSize.md, onPressed: () => app.toggleFollow(actor));
     } else if (a.kind == 'like' || a.kind == 'comment') {

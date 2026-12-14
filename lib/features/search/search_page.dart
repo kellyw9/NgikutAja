@@ -130,7 +130,8 @@ class _SearchPageState extends State<SearchPage> {
         it.city.toLowerCase().contains(s) || it.region.toLowerCase().contains(s) || (s.contains('toba') && it.title.toLowerCase().contains('toba'));
     final inTitle =
         it.title.toLowerCase().contains(s) ||
-        it.creator.handle.toLowerCase().contains(s) ||
+        // Username akun yang sudah dihapus tidak ikut dicocokkan (bisa sudah dipakai akun baru).
+        shownHandle(it.creator.id, it.creator.handle).toLowerCase().contains(s) ||
         it.tags.any((t) => t.toLowerCase().contains(s));
     return mode == 'Kota' ? inPlace || inTitle : inTitle || inPlace;
   }
@@ -344,7 +345,7 @@ class _SearchPageState extends State<SearchPage> {
     final rows = <Widget>[
       if (mode == 'Kota')
         for (final c in cities) _suggest('location_on', c.name, 'Kota, ${app.cityCount(c)} itinerary', () => _submit(c.name)),
-      for (final it in itins) _suggest('map', it.title, 'Itinerary oleh ${it.creator.handle}', () => openItinerary(context, it)),
+      for (final it in itins) _suggest('map', it.title, 'Itinerary oleh ${handleOrName(it.creator.id, it.creator.handle, it.creator.name)}', () => openItinerary(context, it)),
       for (final p in placeCatalog.where((p) => p.name.toLowerCase().contains(q)).take(3))
         _suggest('local_activity', p.name, 'Tempat wisata di ${p.city}', () => openPlace(context, p)),
       if (mode == 'Itinerary')
@@ -757,7 +758,9 @@ class _PeopleResultsState extends State<PeopleResults> {
     for (final it in app.itineraries) {
       final c = it.creator;
       if (c.id == app.me.id || out.containsKey(c.id)) continue;
-      if (c.handle.toLowerCase().contains(t) || c.name.toLowerCase().contains(t)) out[c.id] = Person(c.name, c.handle, c.tint, c.id);
+      // Akun yang sudah dihapus: dicari dari nama saja, tanpa username lamanya.
+      final handle = shownHandle(c.id, c.handle);
+      if (handle.toLowerCase().contains(t) || c.name.toLowerCase().contains(t)) out[c.id] = Person(c.name, handle, c.tint, c.id);
     }
     return out.values.toList();
   }
@@ -792,13 +795,17 @@ class _PeopleResultsState extends State<PeopleResults> {
                     Creator(id: p.id, name: p.name, handle: p.handle, tint: p.tint, bio: '', followers: -1, following: -1);
                 final on = app.isFollowing(c);
                 final itins = app.byCreator(c).where((x) => !x.isDraft).length;
+                // Akun yang sudah dihapus: nama saja, tanpa username dan tombol Ikuti.
+                final gone = accountDeleted(p.id);
                 return _PersonResult(
                   p,
-                  sub: itins == 0 ? p.handle : '${p.handle}, $itins itinerary',
+                  sub: gone ? 'Akun dihapus' : joinHandle(p.handle, itins == 0 ? '' : '$itins itinerary'),
                   following: on,
-                  onFollow: () {
-                    if (requireLogin(context)) app.toggleFollow(c);
-                  },
+                  onFollow: gone
+                      ? null
+                      : () {
+                          if (requireLogin(context)) app.toggleFollow(c);
+                        },
                   onTap: () => push(context, CreatorProfilePage(c: c)),
                 );
               }(),
@@ -814,13 +821,15 @@ class _PersonResult extends StatelessWidget {
   final Person p;
   final String sub;
   final bool following;
-  final VoidCallback onFollow;
+
+  /// Null: tanpa tombol Ikuti (akun yang sudah dihapus).
+  final VoidCallback? onFollow;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) => Tap(
     onTap: onTap,
-    label: '${p.name}, $sub',
+    label: sub.isEmpty ? p.name : '${p.name}, $sub',
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 8),
       child: Row(
@@ -832,17 +841,19 @@ class _PersonResult extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(p.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                Text(sub, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                if (sub.isNotEmpty) Text(sub, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          NgButton(
-            following ? 'Mengikuti' : 'Ikuti',
-            kind: following ? BtnKind.ghost : BtnKind.primary,
-            size: BtnSize.md,
-            onPressed: onFollow,
-          ),
+          if (onFollow != null) ...[
+            const SizedBox(width: 8),
+            NgButton(
+              following ? 'Mengikuti' : 'Ikuti',
+              kind: following ? BtnKind.ghost : BtnKind.primary,
+              size: BtnSize.md,
+              onPressed: onFollow,
+            ),
+          ],
         ],
       ),
     ),

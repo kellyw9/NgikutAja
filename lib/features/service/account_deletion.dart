@@ -53,6 +53,8 @@ typedef _Json = Map<String, dynamic>;
 /// 1. Tanda dihapus: profiles/{uid} TIDAK dihapus, diganti {name, bio: '', deleted: true} (tanpa username dan
 ///    foto), handles/{username} dilepas, users/{uid}.deleting = true. Rules menolak follow, permintaan teman,
 ///    chat, dan undangan ke akun ini.
+/// 1b. Itinerary milik akun ini: salinan username (creatorHandle) dihapus dan diberi tanda creatorDeleted,
+///    supaya username lama (yang bisa dipakai akun baru) tidak tampil lagi, juga bagi tamu.
 /// 2. Trip: trip bersama milik akun ini pindah ke editor yang paling lama bergabung (urutan memberIds),
 ///    kalau tidak ada ke anggota yang paling lama bergabung; akun ini keluar dalam tulisan yang sama.
 ///    Trip pribadi dihapus beserta split budget dan centang packing. Trip orang lain: keluar.
@@ -61,6 +63,10 @@ typedef _Json = Map<String, dynamic>;
 /// 4. Data privat users/{uid} (draft, trip lama, wishlist, notifikasi) lalu users/{uid} sendiri (berisi token push).
 ///
 /// Itinerary yang dipublish, komentar, dan ulasan TIDAK dihapus (itinerary tetap bisa dilihat dan diadopsi).
+/// Komentar dan ulasan hanya menyimpan nama. Salinan username di dokumen yang ditulis akun lain tidak bisa
+/// diubah dari aplikasi (rules): users/{x}/following/{uid}, kredit basedOn di itinerary orang lain, dan
+/// origin.creatorHandle di trip (origin tidak bisa diubah setelah terisi). Tampilan menyembunyikannya lewat
+/// tanda dihapus di profiles/{uid} (lihat shownHandle di profile_directory.dart).
 class AccountDeletion {
   AccountDeletion(this.uid, {fs.FirebaseFirestore? db, this.fallbackName = 'Pengguna'}) : _db = db ?? fs.FirebaseFirestore.instance;
 
@@ -79,6 +85,7 @@ class AccountDeletion {
     // Nomor HP dibaca sebelum users/{uid} diubah (kunci phoneIndex dihitung dari nomor itu).
     final phone = await _phone();
     await markDeleted();
+    await _optional('username di itinerary', report, _itineraries);
     await _trips(report);
     await _optional('pertemanan dan pesan', report, _social);
     await _optional('undangan trip', report, _invites);
@@ -138,6 +145,21 @@ class AccountDeletion {
   }
 
   Future<List<fs.QueryDocumentSnapshot<_Json>>> _docs(fs.Query<_Json> q) async => (await q.get()).docs;
+
+  // ---------------------------------------------------------------- ITINERARY
+
+  /// Langkah 1b. Hanya creatorHandle dan creatorDeleted; angka gabungan tidak disentuh (rules countersValid).
+  Future<void> _itineraries() async {
+    final mine = await _docs(_db.collection('itineraries').where('creatorId', isEqualTo: uid));
+    final list = [for (final d in mine) if (d.data().containsKey('creatorHandle') || d.data()['creatorDeleted'] != true) d.reference];
+    for (var i = 0; i < list.length; i += 400) {
+      final batch = _db.batch();
+      for (final r in list.skip(i).take(400)) {
+        batch.update(r, {'creatorHandle': fs.FieldValue.delete(), 'creatorDeleted': true});
+      }
+      await batch.commit();
+    }
+  }
 
   // ---------------------------------------------------------------- TRIP
 

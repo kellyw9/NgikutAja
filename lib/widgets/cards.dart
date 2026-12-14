@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/text.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
+import '../data/profile_directory.dart';
 import 'basics.dart';
 
 /// Rating + jumlah adopsi. Rating hanya tampil kalau datanya ada.
@@ -492,6 +493,10 @@ class CreatorRow extends StatelessWidget {
     final app = AppScope.of(context);
     final mine = c == app.me;
     final following = app.isFollowing(c);
+    // Akun yang sudah dihapus: nama saja, tanpa username dan tombol Ikuti.
+    final gone = !mine && accountDeleted(c.id);
+    final handle = gone ? '' : c.handle;
+    final sub = gone ? 'Akun dihapus' : (c.followers >= 0 ? joinHandle(handle, '${thousands(c.followers)} pengikut') : handle);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
@@ -511,7 +516,7 @@ class CreatorRow extends StatelessWidget {
                         Text(c.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                         const SizedBox(height: 2),
                         Text(
-                          c.followers >= 0 ? '${c.handle}, ${thousands(c.followers)} pengikut' : c.handle,
+                          sub,
                           style: AppText.small.muted,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -523,7 +528,7 @@ class CreatorRow extends StatelessWidget {
               ),
             ),
           ),
-          if (!mine) ...[
+          if (!mine && !gone) ...[
             const SizedBox(width: 12),
             // Teks saja, tanpa bingkai: aksi ringan di samping nama, seperti di bawah postingan.
             NgButton(

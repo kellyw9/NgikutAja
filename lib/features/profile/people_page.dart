@@ -53,7 +53,7 @@ class _PeoplePageState extends State<PeoplePage> {
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
         title: widget.followers ? 'Pengikut' : 'Mengikuti',
-        sub: count < 0 ? of?.handle : (widget.followers ? '$count pengikut' : '$count mengikuti'),
+        sub: count < 0 ? (of == null ? null : shownHandle(of.id, of.handle)) : (widget.followers ? '$count pengikut' : '$count mengikuti'),
       ),
       body: of != null && _error != null
           ? EmptyState(
@@ -92,11 +92,13 @@ class _PeoplePageState extends State<PeoplePage> {
                         children: [
                           Text(list[i].name, style: AppText.bodyStrong),
                           const SizedBox(height: 2),
-                          Text(list[i].handle, style: AppText.small.muted),
+                          // Akun yang sudah dihapus: tanpa username lama dan tanpa tombol Ikuti
+                          // (berhenti mengikuti tetap bisa dari profilnya).
+                          Text(accountDeleted(list[i].id) ? 'Akun dihapus' : list[i].handle, style: AppText.small.muted),
                         ],
                       ),
                     ),
-                    if (list[i].id != app.me.id) _btn(app, list[i]),
+                    if (list[i].id != app.me.id && !accountDeleted(list[i].id)) _btn(app, list[i]),
                   ],
                 ),
               ),

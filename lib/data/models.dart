@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../core/format.dart';
+import 'profile_directory.dart' show shownHandle;
 import 'split.dart';
 
 export 'split.dart';
@@ -542,7 +543,8 @@ class TripOrigin {
     title: it.title,
     creatorId: it.creator.id,
     creatorName: it.creator.name,
-    creatorHandle: it.creator.handle,
+    // Username akun yang sudah dihapus tidak ikut disalin.
+    creatorHandle: shownHandle(it.creator.id, it.creator.handle),
     creatorTint: it.creator.tint,
     adoptedAt: at,
     days: [

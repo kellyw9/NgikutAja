@@ -299,7 +299,7 @@ class PostCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(c.handle.isEmpty ? c.name : c.handle, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        Text(handleOrName(c.id, c.handle, c.name), style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                         Text(
                           [if (it.city.isNotEmpty) it.city, timeAgo(it.publishedAt, DateTime.now())].join(', '),
                           style: AppText.small.muted,

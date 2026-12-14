@@ -44,6 +44,11 @@ class Profiles extends ChangeNotifier {
 
   bool isDeleted(String uid) => of(uid)?.deleted ?? false;
 
+  /// Bertambah setiap kali tanda dihapus suatu akun berubah. AppState memantau angka ini (bukan setiap foto
+  /// yang termuat) supaya semua tampilan yang menyembunyikan username akun dihapus ikut dibangun ulang.
+  int get deletions => _deletions;
+  int _deletions = 0;
+
   void _load(String uid) {
     final load = loader;
     if (load == null || !_loading.add(uid)) return;
@@ -58,6 +63,7 @@ class Profiles extends ChangeNotifier {
   void put(String uid, ProfileInfo info) {
     final old = _known[uid];
     _known[uid] = info;
+    if ((old?.deleted ?? false) != info.deleted) _deletions++;
     if (old?.photo != info.photo || old?.deleted != info.deleted) notifyListeners();
   }
 
@@ -70,9 +76,27 @@ class Profiles extends ChangeNotifier {
 
   /// Ganti akun / tes: lupakan semuanya.
   void clear() {
+    if (_known.values.any((p) => p.deleted)) _deletions++;
     _known.clear();
     _loading.clear();
     loader = null;
     notifyListeners();
   }
 }
+
+/// Akun [uid] sudah dihapus pemiliknya (tanda di profiles/{uid}, lihat [Profiles.isDeleted]).
+bool accountDeleted(String uid) => Profiles.instance.isDeleted(uid);
+
+/// Username yang boleh ditampilkan untuk akun [uid]: kosong kalau akun itu sudah dihapus. Salinan username
+/// lama (di itinerary, trip, daftar pengikut, dll.) tidak ditampilkan, karena username itu bisa sudah
+/// dipakai akun baru dan keduanya tidak boleh tertukar.
+String shownHandle(String uid, String handle) => accountDeleted(uid) ? '' : handle;
+
+/// Label singkat akun (mis. "oleh ..."): username kalau boleh tampil, selain itu nama.
+String handleOrName(String uid, String handle, String name) {
+  final h = shownHandle(uid, handle);
+  return h.isEmpty ? name : h;
+}
+
+/// "username, teks lain" tanpa username yang kosong: `joinHandle('', '3 itinerary')` = '3 itinerary'.
+String joinHandle(String handle, String rest) => handle.isEmpty ? rest : (rest.isEmpty ? handle : '$handle, $rest');

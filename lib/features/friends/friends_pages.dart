@@ -39,7 +39,8 @@ class PersonRow extends StatelessWidget {
                 children: [
                   Text(p.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 2),
-                  Text(sub ?? p.handle, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  // Akun yang sudah dihapus: tanpa username lama.
+                  Text(accountDeleted(p.id) ? 'Akun dihapus' : sub ?? p.handle, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ],
               ),
             ),

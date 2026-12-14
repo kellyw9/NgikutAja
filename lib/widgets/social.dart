@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/text.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
+import '../data/profile_directory.dart' show handleOrName;
 import 'basics.dart';
 import 'motion.dart';
 import 'video_view.dart';
@@ -260,10 +261,12 @@ class ItineraryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final white = AppText.smallStrong.copyWith(color: AppColors.white, shadows: _onPhoto);
+    // Akun creator yang sudah dihapus: namanya, bukan username lama.
+    final by = handleOrName(it.creator.id, it.creator.handle, it.creator.name);
     return Tap(
       onTap: onTap,
       radius: AppRadius.card,
-      label: '${it.title}, ${it.city}, ${it.days} hari, ${it.likes} suka, oleh ${it.creator.handle}${it.hasVideo ? ', ada video' : ''}',
+      label: '${it.title}, ${it.city}, ${it.days} hari, ${it.likes} suka, oleh $by${it.hasVideo ? ', ada video' : ''}',
       child: ExcludeSemantics(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,7 +305,7 @@ class ItineraryTile extends StatelessWidget {
               children: [
                 Avatar(it.creator.name, size: 20, tint: it.creator.tint, photo: it.creator.photo, uid: it.creator.id),
                 const SizedBox(width: 6),
-                Expanded(child: Text(it.creator.handle, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                Expanded(child: Text(by, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 if (it.rating != null) ...[
                   const SizedBox(width: 6),
                   const AppIcon('star', size: 14, filled: true),

@@ -1,6 +1,7 @@
 import '../../data/app_state.dart';
 import '../../data/models.dart';
 import '../../data/places.dart';
+import '../../data/profile_directory.dart' show handleOrName;
 
 /// Data aplikasi yang boleh dibaca chatbot Tunas. Hanya itinerary yang sudah terbit, katalog tempat
 /// wisata, dan trip milik akun yang sedang masuk. Setiap fungsi mengembalikan peta sederhana
@@ -25,7 +26,7 @@ class TunasTools {
     'rating': it.rating,
     'suka': it.likes,
     'diadopsi': it.adopted,
-    'creator': it.creator.handle.isEmpty ? it.creator.name : it.creator.handle,
+    'creator': handleOrName(it.creator.id, it.creator.handle, it.creator.name),
     'tag': it.tags,
     'deskripsi': _clip(it.desc, 160),
   };

@@ -344,10 +344,19 @@ class DataService {
     return snap.docs.map((s) => s.data()).toList()..sort((a, b) => _int(a['order']).compareTo(_int(b['order'])));
   }
 
-  Future<Creator> _creator(String id, Map<String, dynamic> m) async => Creator(
+  /// Creator dari salinan di dokumen itinerary. Dokumen yang sudah dibersihkan saat akun creator dihapus
+  /// (creatorDeleted, tanpa creatorHandle) langsung menandai akun itu dihapus di [Profiles], juga untuk tamu
+  /// yang tidak memuat profiles/{uid}.
+  Future<Creator> _creator(String id, Map<String, dynamic> m) async {
+    final deleted = m['creatorDeleted'] == true;
+    if (deleted && !Profiles.instance.isDeleted(id)) Profiles.instance.put(id, const ProfileInfo(deleted: true));
+    return _creatorOf(id, m, deleted: deleted);
+  }
+
+  Future<Creator> _creatorOf(String id, Map<String, dynamic> m, {required bool deleted}) async => Creator(
     id: id,
     name: m['creatorName'] as String? ?? 'Pengguna',
-    handle: m['creatorHandle'] as String? ?? '',
+    handle: deleted ? '' : m['creatorHandle'] as String? ?? '',
     tint: tintOf(id),
     bio: '',
     followers: await _count(id, 'followers'),

@@ -846,6 +846,66 @@ describe('Split budget', () => {
       await assertSucceeds(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'g1', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 })));
     });
 
+    // Orang yang sudah bukan anggota (keluar, dikeluarkan, atau akunnya dihapus) tidak bisa mengonfirmasi:
+    // diperlakukan seperti peserta tambahan.
+    it('BOLEH: pemilik/editor mengonfirmasi utangnya sendiri ke orang yang sudah bukan anggota', async () => {
+      // 'zed': disebut di catatan, tidak ada di memberIds dan bukan peserta tambahan (akun dihapus).
+      await assertSucceeds(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'zed', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 })));
+      await assertSucceeds(setDoc(ref('alice', 'settlements/s4'), settlement('alice', 'zed', 'confirmed', 'alice', { decidedBy: 'alice', decidedAt: 1 })));
+      // Utang bob ke vera yang menunggu: selama vera anggota, bob tidak boleh; setelah vera keluar, boleh.
+      await seed((s) => setDoc(doc(s, 'trips/trip1/settlements/p6'), settlement('bob', 'vera', 'pending', 'bob')));
+      await assertFails(updateDoc(ref('bob', 'settlements/p6'), { status: 'confirmed', decidedBy: 'bob', decidedAt: 2 }));
+      await assertSucceeds(updateDoc(doc(db('vera'), 'trips/trip1'), leaveUpdate('vera')));
+      await assertSucceeds(updateDoc(ref('bob', 'settlements/p6'), { status: 'confirmed', decidedBy: 'bob', decidedAt: 2 }));
+      await assertSucceeds(setDoc(ref('bob', 'settlements/s5'), settlement('bob', 'vera', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 })));
+    });
+
+    it('DITOLAK: viewer (bukan pemilik/editor) mengonfirmasi utangnya ke orang yang sudah bukan anggota', async () => {
+      await assertFails(setDoc(ref('vera', 'settlements/s3'), settlement('vera', 'zed', 'confirmed', 'vera', { decidedBy: 'vera', decidedAt: 1 })));
+    });
+
+    // AppState.linkGuestToMember / linkGuest: satu batch.
+    it('BOLEH: "Hubungkan ke anggota" (pengeluaran, pelunasan, hapus peserta) lalu anggota itu mengonfirmasi', async () => {
+      await seed(async (s) => {
+        await setDoc(doc(s, 'trips/trip1/expenses/e2'), expense({ paid: { g1: 90000 }, shares: { g1: 30000, alice: 30000, bob: 30000 }, names: { g1: 'Pak Sopir', alice: 'Nama alice', bob: 'Nama bob' } }));
+      });
+      const d = db('bob');
+      const r = (p) => doc(d, `trips/trip1/${p}`);
+      const b = writeBatch(d);
+      b.set(r('expenses/e2'), expense({ paid: { alice: 90000 }, shares: { alice: 60000, bob: 30000 }, mode: 'custom', names: { alice: 'Nama alice', bob: 'Nama bob' } }));
+      b.set(r('settlements/p2'), settlement('wawan', 'alice', 'pending', 'wawan'));
+      b.delete(r('guests/g1'));
+      await assertSucceeds(b.commit());
+      // Pelunasan yang dulu ke peserta tambahan: sekarang dikonfirmasi anggota itu sendiri.
+      await assertSucceeds(updateDoc(ref('alice', 'settlements/p2'), { status: 'confirmed', decidedBy: 'alice', decidedAt: 2 }));
+      // Dan anggota itu bisa "Saya sudah transfer" atas utangnya.
+      await assertSucceeds(setDoc(ref('alice', 'settlements/s9'), settlement('alice', 'bob', 'pending', 'alice')));
+    });
+
+    it('Hubungkan ke anggota: pelunasan yang jadi utang si penghubung ke anggota harus kembali menunggu', async () => {
+      // bob sudah membayar peserta tambahan g1 (dikonfirmasi, boleh). g1 ternyata alice.
+      await seed((s) => setDoc(doc(s, 'trips/trip1/settlements/c1'), settlement('bob', 'g1', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 })));
+      const d = db('bob');
+      const r = (p) => doc(d, `trips/trip1/${p}`);
+      const asIs = writeBatch(d);
+      asIs.set(r('settlements/c1'), settlement('bob', 'alice', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 }));
+      asIs.delete(r('guests/g1'));
+      await assertFails(asIs.commit());
+      const reopened = writeBatch(d);
+      reopened.set(r('settlements/c1'), settlement('bob', 'alice', 'pending', 'bob'));
+      reopened.delete(r('guests/g1'));
+      await assertSucceeds(reopened.commit());
+      await assertSucceeds(updateDoc(ref('alice', 'settlements/c1'), { status: 'confirmed', decidedBy: 'alice', decidedAt: 2 }));
+    });
+
+    it('DITOLAK: viewer menghubungkan peserta tambahan', async () => {
+      const d = db('vera');
+      const b = writeBatch(d);
+      b.set(doc(d, 'trips/trip1/settlements/p2'), settlement('wawan', 'vera', 'pending', 'wawan'));
+      b.delete(doc(d, 'trips/trip1/guests/g1'));
+      await assertFails(b.commit());
+    });
+
     it('BOLEH: pemilik mengonfirmasi klaim editor; editor menerima konfirmasi dari penerimanya', async () => {
       await assertSucceeds(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'vera', 'pending', 'bob')));
       await assertSucceeds(updateDoc(ref('alice', 'settlements/s3'), { status: 'confirmed', decidedBy: 'alice', decidedAt: 2 }));

@@ -318,7 +318,12 @@ class _TripDetailPageState extends State<TripDetailPage> {
                               style: AppText.small,
                               children: [
                                 TextSpan(text: 'Diadopsi dari itinerary ', style: AppText.small.muted),
-                                TextSpan(text: it?.creator.handle ?? t.origin!.creatorHandle, style: AppText.smallStrong),
+                                TextSpan(
+                                  text: it != null
+                                      ? handleOrName(it.creator.id, it.creator.handle, it.creator.name)
+                                      : handleOrName(t.origin!.creatorId, t.origin!.creatorHandle, t.origin!.creatorName),
+                                  style: AppText.smallStrong,
+                                ),
                               ],
                             ),
                           ),

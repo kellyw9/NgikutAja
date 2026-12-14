@@ -6,7 +6,7 @@ import 'friends_pages.dart';
 
 /// Teks itinerary untuk dibagikan ke aplikasi lain.
 String itineraryShareText(Itinerary it) =>
-    '${it.title}\n${it.days} hari di ${it.region}, oleh ${it.creator.handle}. Lihat dan adopt rutenya di aplikasi NgikutAja.';
+    '${it.title}\n${it.days} hari di ${it.region}, oleh ${handleOrName(it.creator.id, it.creator.handle, it.creator.name)}. Lihat dan adopt rutenya di aplikasi NgikutAja.';
 
 /// Bagikan itinerary: kirim ke teman lewat chat (pilih beberapa sekaligus), atau ke aplikasi lain.
 Future<void> showShareSheet(BuildContext context, Itinerary it) {

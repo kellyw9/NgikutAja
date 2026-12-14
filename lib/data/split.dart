@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../core/format.dart';
 import 'models.dart';
+import 'profile_directory.dart' show accountDeleted;
 
 /// Split budget: pengeluaran, peserta tambahan, dan pelunasan. Semua angka rupiah bulat (int).
 ///
@@ -511,7 +512,9 @@ bool hasLegacyToMove(Trip t) {
 
 // ---------------------------------------------------------------- RINGKASAN
 
-enum PersonKind { member, guest, former }
+/// [former]: keluar atau dikeluarkan dari trip, akunnya masih ada. [deleted]: bukan anggota lagi karena
+/// akunnya dihapus. Keduanya tetap tampil dengan nama dari catatan, dan saldonya tetap dihitung.
+enum PersonKind { member, guest, former, deleted }
 
 class SplitPerson {
   const SplitPerson(this.id, this.name, this.kind, {this.tint = 0});
@@ -520,13 +523,18 @@ class SplitPerson {
   final PersonKind kind;
   final int tint;
 
-  /// Akun aplikasi (bisa mengonfirmasi pelunasan yang ditujukan kepadanya).
-  bool get hasAccount => kind != PersonKind.guest;
+  /// Punya akun aplikasi yang masih ada (avatar dari profil).
+  bool get hasAccount => kind == PersonKind.member || kind == PersonKind.former;
+
+  /// Bisa mengonfirmasi sendiri pelunasan yang ditujukan kepadanya: hanya anggota trip. Untuk yang lain
+  /// (peserta tambahan, mantan anggota, akun dihapus) pemilik/editor yang mencatat dan mengonfirmasi.
+  bool get canConfirm => kind == PersonKind.member;
 
   String? get label => switch (kind) {
     PersonKind.member => null,
     PersonKind.guest => 'peserta tambahan',
     PersonKind.former => 'mantan anggota',
+    PersonKind.deleted => 'akun dihapus',
   };
 
   String get first => name.split(' ').first;
@@ -557,7 +565,8 @@ class SplitBook {
     for (final g in [...d.guests.values, ...legacy.guests]) {
       people.putIfAbsent(g.id, () => SplitPerson(g.id, g.name, PersonKind.guest, tint: g.name.length % 6));
     }
-    // Disebut di catatan tapi bukan anggota atau peserta tambahan: mantan anggota (keluar atau dikeluarkan).
+    // Disebut di catatan tapi bukan anggota atau peserta tambahan: mantan anggota (keluar atau dikeluarkan),
+    // atau akun yang sudah dihapus (lihat Profiles).
     final named = <String, String>{};
     for (final e in expenses) {
       named.addAll(e.names);
@@ -565,8 +574,7 @@ class SplitBook {
     for (final s in settlements) {
       named.addAll(s.names);
     }
-    void former(String id) =>
-        people.putIfAbsent(id, () => SplitPerson(id, named[id] ?? 'Mantan anggota', PersonKind.former, tint: (named[id] ?? '').length % 6));
+    void former(String id) => people.putIfAbsent(id, () => _outsider(id, named[id]));
     for (final e in expenses) {
       [...e.paid.keys, ...e.shares.keys].forEach(former);
     }
@@ -581,10 +589,13 @@ class SplitBook {
   final List<SplitExpense> expenses;
   final List<Settlement> settlements;
 
-  SplitPerson person(String id) => people[id] ?? SplitPerson(id, 'Mantan anggota', PersonKind.former);
+  SplitPerson person(String id) => people[id] ?? _outsider(id, null);
 
-  /// Yang bisa dipilih di pengeluaran baru: anggota dan peserta tambahan (bukan mantan anggota).
-  List<SplitPerson> get active => [for (final p in people.values) if (p.kind != PersonKind.former) p];
+  static SplitPerson _outsider(String id, String? name) =>
+      SplitPerson(id, name ?? 'Mantan anggota', accountDeleted(id) ? PersonKind.deleted : PersonKind.former, tint: (name ?? '').length % 6);
+
+  /// Yang bisa dipilih di pengeluaran baru: anggota dan peserta tambahan (bukan mantan anggota / akun dihapus).
+  List<SplitPerson> get active => [for (final p in people.values) if (p.kind == PersonKind.member || p.kind == PersonKind.guest) p];
 
   int get total => expenses.fold(0, (a, e) => a + e.amount);
 
@@ -624,4 +635,81 @@ class SplitBook {
   /// Orang yang disebut di pengeluaran atau pelunasan mana pun (tidak boleh dihapus dari peserta tambahan).
   bool isUsed(String id) =>
       expenses.any((e) => e.paid.containsKey(id) || e.shares.containsKey(id)) || settlements.any((s) => s.from == id || s.to == id);
+}
+
+// ---------------------------------------------------------------- HUBUNGKAN KE ANGGOTA
+
+/// Hasil [linkGuest]: catatan yang ditulis ulang dan pelunasan yang dihapus.
+class GuestLink {
+  final List<SplitExpense> expenses = [];
+  final List<Settlement> settlements = [];
+  final List<String> removedSettlements = [];
+
+  /// Pelunasan yang dikembalikan ke "menunggu konfirmasi" (lihat [linkGuest]).
+  final List<String> reopened = [];
+}
+
+/// "Hubungkan ke anggota": semua pengeluaran (paid, shares, names) dan pelunasan (from, to, names) yang memakai
+/// id peserta tambahan [guestId] dipindah ke [uid] (anggota bernama [name]). Pengeluaran yang memuat keduanya:
+/// jumlahnya digabung (pembagian jadi Per orang, karena tidak rata lagi). Pelunasan antara peserta itu dan
+/// [uid] sendiri dihapus (jadi dari dan ke orang yang sama; saldo gabungannya tidak berubah).
+///
+/// Pelunasan yang sudah dikonfirmasi dan sekarang menjadi utang [by] (yang menghubungkan) ke anggota trip
+/// ([memberIds]) dikembalikan ke menunggu konfirmasi: si pengutang tidak boleh mengonfirmasi utangnya sendiri
+/// ke anggota (selfConfirm di firestore.rules), jadi penerimanya atau pemilik/editor lain yang mengonfirmasi.
+GuestLink linkGuest(SplitData d, String guestId, String uid, String name, {required String by, required Set<String> memberIds}) {
+  final out = GuestLink();
+  Map<String, int> merge(Map<String, int> m) {
+    if (!m.containsKey(guestId)) return m;
+    final r = {...m};
+    final v = r.remove(guestId)!;
+    r[uid] = (r[uid] ?? 0) + v;
+    return r;
+  }
+
+  Map<String, String> rename(Map<String, String> m) => {
+    for (final e in m.entries)
+      if (e.key != guestId) e.key: e.value,
+    if (m.containsKey(guestId) || m.containsKey(uid)) uid: name,
+  };
+
+  for (final e in d.expenses.values) {
+    if (!e.paid.containsKey(guestId) && !e.shares.containsKey(guestId)) continue;
+    final c = e.copy();
+    if (c.shares.containsKey(guestId) && c.shares.containsKey(uid)) c.mode = SplitMode.custom;
+    c
+      ..paid = merge(c.paid)
+      ..shares = merge(c.shares)
+      ..names = rename({...c.names, if (!c.names.containsKey(uid)) uid: name});
+    out.expenses.add(c);
+  }
+  for (final s in d.settlements.values) {
+    if (s.from != guestId && s.to != guestId) continue;
+    final from = s.from == guestId ? uid : s.from;
+    final to = s.to == guestId ? uid : s.to;
+    if (from == to) {
+      out.removedSettlements.add(s.id);
+      continue;
+    }
+    final reopen = s.status == SettleStatus.confirmed && from == by && memberIds.contains(to);
+    final n = Settlement(
+      id: s.id,
+      from: from,
+      to: to,
+      amount: s.amount,
+      at: s.at,
+      status: reopen ? SettleStatus.pending : s.status,
+      createdBy: s.createdBy,
+      decidedBy: reopen ? null : s.decidedBy,
+      decidedAt: reopen ? null : s.decidedAt,
+      names: {
+        for (final e in s.names.entries)
+          if (e.key != guestId) e.key: e.value,
+        uid: name,
+      },
+    );
+    if (reopen) out.reopened.add(s.id);
+    out.settlements.add(n);
+  }
+  return out;
 }

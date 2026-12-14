@@ -84,7 +84,7 @@ class MembersPage extends StatelessWidget {
                       Text(m.name, style: AppText.h2),
                       const SizedBox(height: 2),
                       Text(
-                        '${m.handle}${m.joined != null ? ', ${m.invitedUid != null ? 'diundang' : 'bergabung'} ${m.joined}' : ''}',
+                        joinHandle(shownHandle(m.uid ?? m.invitedUid ?? '', m.handle), m.joined != null ? '${m.invitedUid != null ? 'diundang' : 'bergabung'} ${m.joined}' : ''),
                         style: AppText.small.muted,
                       ),
                     ],
@@ -310,7 +310,10 @@ class MembersPage extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  trip.members[i].invitedUid != null ? '${trip.members[i].handle}, ${trip.members[i].role.label}' : trip.members[i].handle,
+                                  joinHandle(
+                                    shownHandle(trip.members[i].uid ?? trip.members[i].invitedUid ?? '', trip.members[i].handle),
+                                    trip.members[i].invitedUid != null ? trip.members[i].role.label : '',
+                                  ),
                                   style: AppText.small.muted,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

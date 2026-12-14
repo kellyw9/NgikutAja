@@ -138,6 +138,9 @@ class AppState extends ChangeNotifier {
       for (final e in seed.chats.entries) e.key: [...e.value],
     };
     recentSearches = _prefs?.getStringList('recentSearches') ?? [...Seed.recentSearches];
+    // Akun yang ketahuan sudah dihapus: semua tampilan menyembunyikan username dan tombol Ikuti/Teman-nya.
+    _deletions = Profiles.instance.deletions;
+    Profiles.instance.addListener(_onProfiles);
     onboarded = _prefs?.getBool('onboarded') ?? false;
     loggedIn = _prefs?.getBool('loggedIn') ?? false;
     guest = !loggedIn && (_prefs?.getBool('guest') ?? false);
@@ -1222,7 +1225,7 @@ class AppState extends ChangeNotifier {
   /// Bagikan itinerary ke beberapa teman sekaligus, masing-masing sebagai kartu di chat,
   /// diikuti [note] kalau diisi. Mengembalikan jumlah teman yang dikirimi.
   int shareItinerary(Itinerary it, List<Person> to, {String note = ''}) {
-    final card = SharedItinerary(id: it.id, title: it.title, city: it.city, days: it.days, handle: it.creator.handle, cover: it.cover);
+    final card = SharedItinerary(id: it.id, title: it.title, city: it.city, days: it.days, handle: shownHandle(it.creator.id, it.creator.handle), cover: it.cover);
     var n = 0;
     for (final p in to) {
       if (_send(p, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, itinerary: card)) == null) continue;
@@ -1701,6 +1704,10 @@ class AppState extends ChangeNotifier {
   /// Tidak ditunggu: offline diantre SDK Firestore, isinya sudah ada di HP dan salinan offline.
   void Function(Trip t, String collection, String id, Map<String, dynamic>? data)? onSplitWrite;
 
+  /// Diisi TripStore: tulis beberapa catatan split budget dalam SATU batch (semua atau tidak sama sekali),
+  /// mis. "Hubungkan ke anggota". Setiap item: (koleksi, id, isi); isi null = hapus.
+  void Function(Trip t, List<(String, String, Map<String, dynamic>?)> writes)? onSplitBatch;
+
   /// Diisi TripStore: pantau split budget satu trip selama layarnya terbuka. Mengembalikan fungsi berhenti.
   void Function() Function(Trip t)? onWatchSplit;
 
@@ -1776,13 +1783,15 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// [id] peserta tambahan (bukan anggota): tidak punya akun untuk mengonfirmasi.
-  bool _isGuest(Trip t, String id) => SplitBook.of(t).person(id).kind == PersonKind.guest;
+  /// [id] tidak bisa mengonfirmasi sendiri: peserta tambahan, atau bukan anggota trip lagi (keluar atau
+  /// akunnya dihapus). Pelunasan dengannya dicatat dan dikonfirmasi pemilik/editor.
+  bool _noConfirmer(Trip t, String id) => !SplitBook.of(t).person(id).canConfirm;
 
   /// Pemilik/editor boleh mencatat pelunasan [from] -> [to] langsung dikonfirmasi, KECUALI utangnya sendiri
-  /// ke anggota (harus dikonfirmasi penerimanya atau pemilik/editor lain). Utang sendiri ke peserta tambahan
-  /// boleh. Sama dengan selfConfirm di firestore.rules.
-  bool canRecordSettlement(Trip t, String from, String to) => canManageSplit(t) && from != to && (from != splitMe || _isGuest(t, to));
+  /// ke anggota trip (harus dikonfirmasi penerimanya atau pemilik/editor lain). Utang sendiri ke peserta
+  /// tambahan atau ke orang yang sudah bukan anggota boleh (orang itu tidak bisa mengonfirmasi).
+  /// Sama dengan selfConfirm di firestore.rules.
+  bool canRecordSettlement(Trip t, String from, String to) => canManageSplit(t) && from != to && (from != splitMe || _noConfirmer(t, to));
 
   /// Pemilik/editor mencatat pelunasan (boleh sebagian): langsung dikonfirmasi. Lihat [canRecordSettlement].
   Settlement? recordSettlement(Trip t, String from, String to, int amount) {
@@ -1818,6 +1827,49 @@ class AppState extends ChangeNotifier {
       ..decidedAt = DateTime.now().millisecondsSinceEpoch;
     _splitWrite(t, 'settlements', s.id, s.toMap());
     return true;
+  }
+
+  /// Anggota trip yang punya akun, untuk "Hubungkan ke anggota".
+  List<Member> linkableMembers(Trip t) => [
+    for (final m in t.members)
+      if (m.uid != null && m.invitedUid == null) m,
+  ];
+
+  /// "Hubungkan ke anggota": peserta tambahan [g] ternyata anggota [uid]. Semua pengeluaran dan pelunasan
+  /// atas nama [g] pindah ke [uid] (lihat [linkGuest]), lalu peserta tambahan itu dihapus; semuanya dalam satu
+  /// batch. Hanya pemilik/editor. Mengembalikan pesan kesalahan, atau null kalau berhasil.
+  String? linkGuestToMember(Trip t, SplitGuest g, String uid) {
+    if (!canManageSplit(t)) return viewOnlyText;
+    final m = linkableMembers(t).where((m) => m.uid == uid).firstOrNull;
+    if (m == null) return 'Pilih anggota trip yang punya akun.';
+    if (!t.split.guests.containsKey(g.id)) return '${g.name} sudah tidak ada di peserta tambahan.';
+    // Data lama yang belum dipindah tidak bisa ditulis ulang (masih di dokumen trip).
+    if (hasLegacyToMove(t)) return 'Catatan lama split budget trip ini belum selesai dipindah. Coba lagi saat online.';
+    final link = linkGuest(t.split, g.id, uid, m.name, by: splitMe, memberIds: {for (final x in t.members) ?x.uid});
+    for (final e in link.expenses) {
+      t.split.expenses[e.id] = e;
+    }
+    for (final s in link.settlements) {
+      t.split.settlements[s.id] = s;
+    }
+    link.removedSettlements.forEach(t.split.settlements.remove);
+    t.split.guests.remove(g.id);
+    final writes = <(String, String, Map<String, dynamic>?)>[
+      for (final e in link.expenses) ('expenses', e.id, e.toMap()),
+      for (final s in link.settlements) ('settlements', s.id, s.toMap()),
+      for (final id in link.removedSettlements) ('settlements', id, null),
+      ('guests', g.id, null),
+    ];
+    final batch = onSplitBatch;
+    if (batch != null) {
+      batch(t, writes);
+    } else {
+      for (final (col, id, data) in writes) {
+        onSplitWrite?.call(t, col, id, data);
+      }
+    }
+    notifyListeners();
+    return null;
   }
 
   /// Hapus catatan pelunasan (salah catat). Hanya pemilik/editor.
@@ -2118,7 +2170,7 @@ class AppState extends ChangeNotifier {
         error: null,
         own: null,
         mine: false,
-        basedOn: ItineraryCredit(itineraryId: id, title: o.title, creatorId: o.creatorId, name: o.creatorName, handle: o.creatorHandle),
+        basedOn: ItineraryCredit(itineraryId: id, title: o.title, creatorId: o.creatorId, name: o.creatorName, handle: shownHandle(o.creatorId, o.creatorHandle)),
         baseline: [for (final day in o.days) [for (final s in day) s.key]],
       );
     }
@@ -2130,7 +2182,7 @@ class AppState extends ChangeNotifier {
       error: null,
       own: null,
       mine: false,
-      basedOn: ItineraryCredit(itineraryId: id, title: src.title, creatorId: src.creator.id, name: src.creator.name, handle: src.creator.handle),
+      basedOn: ItineraryCredit(itineraryId: id, title: src.title, creatorId: src.creator.id, name: src.creator.name, handle: shownHandle(src.creator.id, src.creator.handle)),
       baseline: [for (var i = 0; i < n; i++) [if (i < src.plan.length) for (final s in src.plan[i]) stopKey(s)]],
     );
   }
@@ -2534,8 +2586,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _deletions = 0;
+
+  void _onProfiles() {
+    final n = Profiles.instance.deletions;
+    if (n == _deletions) return;
+    _deletions = n;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
+    Profiles.instance.removeListener(_onProfiles);
     for (final t in _typing.values) {
       t.cancel();
     }

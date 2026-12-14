@@ -93,7 +93,7 @@ class _AdoptPageState extends State<AdoptPage> {
                               spacing: 6,
                               children: [
                                 Text(it.creator.name, style: AppText.bodyStrong),
-                                Text(it.creator.handle, style: AppText.body.muted),
+                                if (shownHandle(it.creator.id, it.creator.handle) case final h when h.isNotEmpty) Text(h, style: AppText.body.muted),
                               ],
                             ),
                             const SizedBox(height: 2),

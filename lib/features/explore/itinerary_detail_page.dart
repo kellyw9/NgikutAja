@@ -160,7 +160,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                     Tap(
                       onTap: () => _openSource(b),
                       radius: 4,
-                      label: 'Diadaptasi dari ${b.title} oleh ${b.handle}, buka itinerary asal',
+                      label: 'Diadaptasi dari ${b.title} oleh ${handleOrName(b.creatorId, b.handle, b.name)}, buka itinerary asal',
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(
@@ -175,7 +175,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                                     const TextSpan(text: 'Diadaptasi dari '),
                                     TextSpan(text: b.title, style: AppText.smallStrong),
                                     const TextSpan(text: ' oleh '),
-                                    TextSpan(text: b.handle, style: AppText.smallStrong),
+                                    TextSpan(text: handleOrName(b.creatorId, b.handle, b.name), style: AppText.smallStrong),
                                   ],
                                 ),
                               ),

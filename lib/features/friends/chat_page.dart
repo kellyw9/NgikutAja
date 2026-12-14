@@ -933,9 +933,16 @@ class SharedItineraryCard extends StatelessWidget {
   final SharedItinerary it;
 
   @override
-  Widget build(BuildContext context) => Tap(
+  Widget build(BuildContext context) {
+    // Salinan username di pesan bisa milik akun yang sudah dihapus: kalau itinerary-nya termuat, ikuti creator-nya.
+    final c = AppScope.of(context).itineraries.where((x) => x.id == it.id).firstOrNull?.creator;
+    final by = c == null ? it.handle : handleOrName(c.id, it.handle, c.name);
+    return _card(context, by);
+  }
+
+  Widget _card(BuildContext context, String by) => Tap(
     radius: 14,
-    label: 'Itinerary ${it.title}, ${it.city}, ${it.days} hari, oleh ${it.handle}. Ketuk untuk membuka.',
+    label: 'Itinerary ${it.title}, ${it.city}, ${it.days} hari${by.isEmpty ? '' : ', oleh $by'}. Ketuk untuk membuka.',
     onTap: () {
       final app = AppScope.read(context);
       final found = app.itineraries.where((x) => x.id == it.id).firstOrNull;
@@ -967,7 +974,7 @@ class SharedItineraryCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   MetaRow([('location_on', it.city), ('schedule', '${it.days} hari')], gap: 10),
                   const SizedBox(height: 4),
-                  Text(it.handle, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  if (by.isNotEmpty) Text(by, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ],
               ),
             ),

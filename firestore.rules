@@ -756,8 +756,9 @@ service cloud.firestore {
 
       // trips/{tripId}/settlements/{id}: pelunasan {from, to, amount, at, status, createdBy, decidedBy, decidedAt, names}.
       // - Pemilik/editor: buat, ubah, hapus (bentuk tetap diperiksa), KECUALI mengonfirmasi utangnya sendiri:
-      //   catatan 'confirmed' dengan from == dirinya hanya boleh kalau penerimanya peserta tambahan.
-      //   Utang sendiri ke anggota dikonfirmasi penerimanya atau pemilik/editor lain.
+      //   catatan 'confirmed' dengan from == dirinya hanya boleh kalau penerimanya peserta tambahan atau sudah
+      //   bukan anggota trip (keluar, dikeluarkan, atau akunnya dihapus), karena orang itu tidak bisa
+      //   mengonfirmasi. Utang sendiri ke anggota dikonfirmasi penerimanya atau pemilik/editor lain.
       // - Yang berutang (peran apa pun, termasuk viewer): hanya membuat catatan 'pending' dengan from == dirinya;
       //   names (cadangan nama) hanya boleh berisi kunci from dan to.
       // - Penerima (to == dirinya): hanya mengubah status catatan 'pending' jadi 'confirmed' atau 'rejected'.
@@ -790,9 +791,13 @@ service cloud.firestore {
           return existsAfter(/databases/$(database)/documents/trips/$(tripId)/guests/$(d.to))
             && !(d.to in get(splitTrip()).data.memberIds);
         }
-        // Pemilik/editor mengonfirmasi utangnya sendiri ke anggota (dilarang).
+        // Penerima bukan anggota trip (tidak ada di memberIds): mantan anggota atau akun yang sudah dihapus.
+        function toNonMember(d) {
+          return !(d.to in get(splitTrip()).data.memberIds);
+        }
+        // Pemilik/editor mengonfirmasi utangnya sendiri ke anggota trip (dilarang).
         function selfConfirm(d) {
-          return d.status == 'confirmed' && d.from == request.auth.uid && !toGuest(d);
+          return d.status == 'confirmed' && d.from == request.auth.uid && !(toGuest(d) || toNonMember(d));
         }
         function receiverDecides() {
           let d = request.resource.data;

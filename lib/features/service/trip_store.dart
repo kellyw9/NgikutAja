@@ -150,6 +150,7 @@ class TripStore {
       ..onTransferOwner = store.transferOwner
       ..onTripTooLarge = store.tooLarge
       ..onSplitWrite = store._split.write
+      ..onSplitBatch = store._split.writeBatch
       ..onWatchSplit = store._split.watch;
     app.applyStored(uid, drafts: drafts, trips: trips);
     // Latar belakang: anggota "Diundang" cara sementara diubah jadi undangan sungguhan.

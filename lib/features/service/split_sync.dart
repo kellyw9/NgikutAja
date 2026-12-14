@@ -136,6 +136,37 @@ class SplitSync {
     });
   }
 
+  /// Tulis beberapa catatan dalam satu batch (semua atau tidak sama sekali), mis. "Hubungkan ke anggota".
+  /// Ditolak server: diberi tahu, lalu split budget dimuat ulang dari server (perubahan di HP dibatalkan).
+  void writeBatch(Trip t, List<(String, String, Map<String, dynamic>?)> writes) {
+    if (!isCurrent() || writes.isEmpty) return;
+    _known[t.id] = t.split;
+    Future<void> run() {
+      final batch = _db.batch();
+      for (final (col, id, data) in writes) {
+        final ref = _col(t.id, col).doc(id);
+        if (data == null) {
+          batch.delete(ref);
+        } else {
+          batch.set(ref, data);
+        }
+      }
+      return batch.commit();
+    }
+
+    final first = firstWrite(t);
+    (first == null ? run() : first.catchError((_) {}).then((_) => run())).catchError((Object e) {
+      debugPrint('Split budget ${t.id} (batch) belum tersimpan: $e');
+      if (!isCurrent()) return;
+      if (isPermissionDenied(e)) {
+        notice('Perubahan split budget di trip "${t.title}" ditolak server. Data dimuat ulang.');
+        load(t, null).then((_) => app.touch());
+      } else {
+        notice('Perubahan split budget belum tersimpan ke server. ${serverReason(e)}');
+      }
+    });
+  }
+
   /// Pemilik menghapus trip: catatan split yang diketahui ikut dihapus (sebelum dokumen trip, karena rules
   /// memeriksa keanggotaan dari dokumen trip). Gagal: hanya dicatat.
   void deleteAll(String tripId) {
