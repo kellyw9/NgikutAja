@@ -300,7 +300,7 @@ class ItineraryTile extends StatelessWidget {
             const SizedBox(height: 6),
             Row(
               children: [
-                Avatar(it.creator.name, size: 20, tint: it.creator.tint, photo: it.creator.photo),
+                Avatar(it.creator.name, size: 20, tint: it.creator.tint, photo: it.creator.photo, uid: it.creator.id),
                 const SizedBox(width: 6),
                 Expanded(child: Text(it.creator.handle, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 if (it.rating != null) ...[
@@ -427,11 +427,14 @@ class ProfileGrid extends StatelessWidget {
 
 /// Avatar dengan titik hijau di kanan bawah saat teman sedang online.
 class OnlineAvatar extends StatelessWidget {
-  const OnlineAvatar(this.name, {super.key, this.size = 40, this.tint = 0, this.online = false});
+  const OnlineAvatar(this.name, {super.key, this.size = 40, this.tint = 0, this.online = false, this.uid});
   final String name;
   final double size;
   final int tint;
   final bool online;
+
+  /// Akun pemilik avatar, untuk foto profilnya (lihat [Avatar.uid]).
+  final String? uid;
 
   @override
   Widget build(BuildContext context) {
@@ -444,7 +447,7 @@ class OnlineAvatar extends StatelessWidget {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              Avatar(name, size: size, tint: tint),
+              Avatar(name, size: size, tint: tint, uid: uid),
               if (online)
                 Positioned(
                   right: 0,

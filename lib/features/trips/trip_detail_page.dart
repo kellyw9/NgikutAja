@@ -310,7 +310,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
                     radius: 4,
                     child: Row(
                       children: [
-                        Avatar(it?.creator.name ?? t.origin!.creatorName, size: 20, tint: it?.creator.tint ?? t.origin!.creatorTint),
+                        Avatar(it?.creator.name ?? t.origin!.creatorName, size: 20, tint: it?.creator.tint ?? t.origin!.creatorTint, uid: it?.creator.id ?? t.origin!.creatorId),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text.rich(

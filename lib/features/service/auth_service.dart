@@ -2,6 +2,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:google_sign_in/google_sign_in.dart';
 
+import 'account_deletion.dart';
+
 /// Hasil login Google. Berhasil: [user] terisi. Ditutup pengguna: [canceled]. Gagal: [code] berisi
 /// kode singkat penyebabnya (mis. providerConfigurationError, invalid-credential) untuk snack dan laporan.
 class GoogleLoginResult {
@@ -76,9 +78,15 @@ class AuthService {
     await _auth.sendPasswordResetEmail(email: email.trim());
   }
   
-  Future<void> deleteAccount() async {
-    await _auth.currentUser?.delete();
-    await _googleSignOut();
+  /// Batal mendaftar: akun Auth yang barusan terbuat otomatis (masuk Google pertama kali) dihapus, lalu keluar.
+  /// Gagal dihapus tetap keluar (akun tanpa profil itu dikenali lagi sebagai belum terdaftar).
+  Future<void> discardNewAccount() async {
+    try {
+      await _auth.currentUser?.delete();
+    } catch (e) {
+      debugPrint('Akun baru tidak terhapus: $e');
+    }
+    await logout();
   }
 
   // Fungsi untuk logout dari Google dan Firebase
@@ -99,6 +107,83 @@ class AuthService {
   }
 }
 
+/// [DeletionAuth] untuk akun Firebase yang sedang masuk: login ulang di tempat (password atau Google).
+class FirebaseDeletionAuth implements DeletionAuth {
+  FirebaseDeletionAuth({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
+  final FirebaseAuth _auth;
+
+  User get _user {
+    final u = _auth.currentUser;
+    if (u == null) throw const DeletionFailure('Kamu belum masuk.');
+    return u;
+  }
+
+  @override
+  String? get uid => _auth.currentUser?.uid;
+
+  @override
+  String get email => _auth.currentUser?.email ?? '';
+
+  @override
+  ReauthMethod? get method {
+    final ids = _auth.currentUser?.providerData.map((p) => p.providerId).toSet() ?? const {};
+    if (ids.contains('password')) return ReauthMethod.password;
+    if (ids.contains('google.com')) return ReauthMethod.google;
+    return null;
+  }
+
+  @override
+  Future<void> reauthenticate({String? password}) async {
+    final user = _user;
+    try {
+      switch (method) {
+        case ReauthMethod.password:
+          if (password == null || password.isEmpty) throw const DeletionFailure('Isi password dulu.');
+          await user.reauthenticateWithCredential(EmailAuthProvider.credential(email: user.email ?? '', password: password));
+        case ReauthMethod.google:
+          final service = AuthService();
+          await service._initGoogle();
+          final account = await service._googleSignIn.authenticate();
+          final idToken = account.authentication.idToken;
+          if (idToken == null) throw const DeletionFailure('Login Google gagal. Coba lagi.');
+          await user.reauthenticateWithCredential(GoogleAuthProvider.credential(idToken: idToken));
+        case null:
+          return;
+      }
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) throw const DeletionFailure('Login ulang dibatalkan. Akun tidak dihapus.', canceled: true);
+      throw DeletionFailure('Login Google gagal (${e.code.name}). Akun tidak dihapus.');
+    } on FirebaseAuthException catch (e) {
+      throw DeletionFailure(reauthErrorMessage(e.code));
+    }
+  }
+
+  @override
+  Future<void> deleteUser() async {
+    try {
+      await _user.delete();
+    } on FirebaseAuthException catch (e) {
+      throw DeletionFailure(
+        e.code == 'requires-recent-login'
+            ? 'Data akun sudah dihapus, tapi akunnya belum. Masuk lagi lalu pilih "Lanjutkan hapus akun".'
+            : authErrorMessage(e.code),
+      );
+    }
+  }
+
+  @override
+  Future<void> signOut() => AuthService().logout();
+}
+
+/// Pesan untuk login ulang sebelum menghapus akun.
+String reauthErrorMessage(String code) => switch (code) {
+  'wrong-password' || 'invalid-credential' || 'invalid-login-credentials' => 'Password salah. Akun tidak dihapus.',
+  'user-mismatch' => 'Pilih akun Google yang sama dengan akun ini.',
+  'network-request-failed' => 'Tidak ada koneksi internet. Akun tidak dihapus.',
+  'too-many-requests' => 'Terlalu banyak percobaan. Coba lagi nanti.',
+  _ => 'Login ulang gagal ($code). Akun tidak dihapus.',
+};
+
 String authErrorMessage(String code) => switch (code) {
   'email-already-in-use' => 'Email ini sudah terdaftar. Masuk saja.',
   'weak-password' => 'Password terlalu lemah. Pakai minimal 8 karakter.',
@@ -106,6 +191,6 @@ String authErrorMessage(String code) => switch (code) {
   'invalid-email' => 'Format email belum benar.',
   'network-request-failed' => 'Tidak ada koneksi internet.',
   'too-many-requests' => 'Terlalu banyak percobaan. Coba lagi nanti.',
-  'requires-recent-login' => 'Demi keamanan, keluar lalu masuk lagi sebelum menghapus akun.',
+  'requires-recent-login' => 'Demi keamanan, masuk ulang dulu lalu coba lagi.',
   _ => 'Terjadi kesalahan ($code).',
 };

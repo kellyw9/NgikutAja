@@ -17,7 +17,7 @@ class _ReviewBody extends StatelessWidget {
     children: [
       Row(
         children: [
-          Avatar(r.name, size: 36, tint: r.tint),
+          Avatar(r.name, size: 36, tint: r.tint, uid: r.uid),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -301,7 +301,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Avatar(c.name, size: 36, tint: c.tint),
+                Avatar(c.name, size: 36, tint: c.tint, uid: c.uid),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -421,7 +421,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
               padding: const EdgeInsets.fromLTRB(kMargin, 10, 12, 10),
               child: Row(
                 children: [
-                  Avatar(app.me.name, size: 32, tint: app.me.tint, photo: app.me.photo),
+                  Avatar(app.me.name, size: 32, tint: app.me.tint, photo: app.me.photo, uid: app.uid),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Container(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../service/data_service.dart' show tintOf;
+import '../service/trip_notices.dart' show TripNotices;
 import '../explore/creator_profile_page.dart';
 import '../explore/post_page.dart';
 import '../explore/reviews_page.dart';
@@ -123,6 +124,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
         push(context, const PurchaseHistoryPage());
       case 'trip_removed' || 'trip_deleted' || 'trip_no_access':
         showNgSnack(context, 'Trip ini sudah tidak bisa kamu buka.');
+      case 'trip_owner_changed' || 'trip_owner_left':
+        final id = TripNotices.tripOfOwnerNotice(a.id);
+        final t = app.trips.where((x) => x.id == id).firstOrNull;
+        if (t == null) return showNgSnack(context, 'Trip ini sudah tidak bisa kamu buka.');
+        push(context, TripDetailPage(trip: t));
     }
   }
 
@@ -268,7 +274,7 @@ class _FriendRequestRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10),
         child: Row(
           children: [
-            Avatar(r.from.name, size: 44, tint: r.from.tint),
+            Avatar(r.from.name, size: 44, tint: r.from.tint, uid: r.from.id),
             const SizedBox(width: 12),
             Expanded(
               child: Text.rich(
@@ -318,6 +324,10 @@ class _ActivityRow extends StatelessWidget {
       'trip_removed' => (a.actorName.isEmpty ? 'Pemilik trip' : a.actorName, ' mengeluarkanmu dari trip "${a.text ?? ''}".'),
       'trip_no_access' => ('Kamu', ' tidak lagi punya akses ke trip "${a.text ?? ''}".'),
       'trip_deleted' => ('Trip "${a.text ?? ''}"', ' dihapus pemiliknya.'),
+      'trip_owner_changed' || 'trip_owner_left' => (
+        a.actorId == app.uid ? 'Kamu' : (a.actorName.isEmpty ? 'Anggota lain' : a.actorName),
+        ' sekarang pemilik trip "${a.text ?? ''}".${a.kind == 'trip_owner_left' ? ' Pemilik sebelumnya sudah tidak ada di trip ini (akunnya dihapus atau keluar).' : ''}',
+      ),
       _ => (a.actorName, ''),
     };
 
@@ -334,20 +344,20 @@ class _ActivityRow extends StatelessWidget {
         dimension: 44,
         child: Stack(
           children: [
-            Avatar(g.items[1].actorName, size: 32, tint: tintOf(g.items[1].actorId)),
+            Avatar(g.items[1].actorName, size: 32, tint: tintOf(g.items[1].actorId), uid: g.items[1].actorId),
             Positioned(
               right: 0,
               bottom: 0,
               child: DecoratedBox(
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: fresh ? AppColors.surface : AppColors.ground, width: 2)),
-                child: Avatar(a.actorName, size: 32, tint: tintOf(a.actorId)),
+                child: Avatar(a.actorName, size: 32, tint: tintOf(a.actorId), uid: a.actorId),
               ),
             ),
           ],
         ),
       );
     } else {
-      leading = Avatar(a.actorName, size: 44, tint: tintOf(a.actorId));
+      leading = Avatar(a.actorName, size: 44, tint: tintOf(a.actorId), uid: a.actorId);
     }
 
     Widget? trailing;

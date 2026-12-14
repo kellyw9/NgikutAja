@@ -293,7 +293,7 @@ class PostCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(kMargin, 6, kMargin, 8),
               child: Row(
                 children: [
-                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo),
+                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo, uid: c.id),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(

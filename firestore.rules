@@ -19,6 +19,13 @@ service cloud.firestore {
       return ['adopted', 'likes', 'views', 'ratingSum', 'ratingCount'];
     }
 
+    // Akun yang dihapus: profiles/{uid}.deleted == true (lihat lib/features/service/account_deletion.dart).
+    // Akun tanpa dokumen profil (akun lama) dianggap belum dihapus.
+    function notDeleted(uid) {
+      let p = /databases/$(database)/documents/profiles/$(uid);
+      return !exists(p) || get(p).data.get('deleted', false) != true;
+    }
+
     function onlyCountersChanged() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(counters());
     }
@@ -91,13 +98,16 @@ service cloud.firestore {
 
       // Follow: jumlahnya dibaca akun lain (profil creator).
       // users/{A}/following/{B} ditulis A; users/{B}/followers/{A} juga ditulis A, dalam satu batch.
+      // Akun yang sudah dihapus tidak bisa diikuti lagi; berhenti mengikuti tetap boleh.
       match /following/{target} {
         allow read: if signedIn();
-        allow write: if isUser(uid);
+        allow create, update: if isUser(uid) && notDeleted(target);
+        allow delete: if isUser(uid);
       }
       match /followers/{follower} {
         allow read: if signedIn();
-        allow write: if isUser(follower);
+        allow create, update: if isUser(follower) && notDeleted(uid);
+        allow delete: if isUser(follower);
       }
 
       // Notifikasi aktivitas (suka, komentar, pengikut baru, pembayaran): dibuat backend lewat
@@ -245,12 +255,22 @@ service cloud.firestore {
 
     // ---------- Teman dan chat ----------
     // Profil publik untuk pencarian akun. Tanpa email: users/{uid} tetap privat.
+    // photo: foto profil dari Cloudinary. Akun yang dihapus (AccountDeletion): profil TIDAK dihapus, jadi
+    // tanda deleted == true (nama tetap, tanpa username, bio kosong, tanpa foto). Tanda itu tidak bisa dicabut.
+    function profileShapeOk(d) {
+      return d.keys().hasOnly(['name', 'handle', 'handleLower', 'bio', 'photo', 'deleted', 'deletedAt'])
+        && (!('photo' in d) || (d.photo is string && d.photo.matches('https://res[.]cloudinary[.]com/.+')))
+        && (d.get('deleted', false) == true
+          ? !d.keys().hasAny(['handle', 'handleLower', 'photo']) && d.get('bio', '') == ''
+          : (d.handle is string && d.handleLower == d.handle.lower()));
+    }
+
     match /profiles/{uid} {
       allow read: if signedIn();
-      allow create, update: if isUser(uid)
-        && request.resource.data.keys().hasOnly(['name', 'handle', 'handleLower', 'bio'])
-        && request.resource.data.handleLower == request.resource.data.handle.lower();
-      // Ikut dihapus bersama akun (UserService.deleteProfile).
+      allow create: if isUser(uid) && profileShapeOk(request.resource.data);
+      allow update: if isUser(uid)
+        && profileShapeOk(request.resource.data)
+        && (resource.data.get('deleted', false) != true || request.resource.data.get('deleted', false) == true);
       allow delete: if isUser(uid);
     }
 
@@ -303,6 +323,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.from == request.auth.uid
         && request.resource.data.to != request.auth.uid
+        && notDeleted(request.resource.data.to)
         && id == request.resource.data.from + '_' + request.resource.data.to
         && request.resource.data.keys().hasOnly(['from', 'to', 'fromName', 'fromHandle', 'at']);
       allow delete: if signedIn() && request.auth.uid in [resource.data.from, resource.data.to];
@@ -313,6 +334,11 @@ service cloud.firestore {
     // terakhir, kapan terakhir dilihat (seen), dan tanda mengetik (typing).
     function pairOf(id) {
       return id.split('_');
+    }
+
+    // Akun lain di pasangan {a}_{b}.
+    function otherOf(id) {
+      return pairOf(id)[0] == request.auth.uid ? pairOf(id)[1] : pairOf(id)[0];
     }
 
     // Di peta seen dan typing, setiap akun hanya boleh mengubah kuncinya sendiri.
@@ -327,6 +353,7 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.members
         && id == request.resource.data.members[0] + '_' + request.resource.data.members[1]
         && request.resource.data.members[0] < request.resource.data.members[1]
+        && notDeleted(otherOf(id))
         && exists(/databases/$(database)/documents/friendRequests/$(
           (request.resource.data.members[0] == request.auth.uid ? request.resource.data.members[1] : request.resource.data.members[0])
           + '_' + request.auth.uid));
@@ -349,6 +376,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.auth.uid in pairOf(id)
         && exists(/databases/$(database)/documents/friendships/$(id))
+        && notDeleted(otherOf(id))
         && request.resource.data.keys().hasOnly(['from', 'text', 'at', 'photo', 'audio', 'duration', 'replyTo', 'itinerary'])
         && request.resource.data.from == request.auth.uid
         && request.resource.data.at == request.time
@@ -610,6 +638,34 @@ service cloud.firestore {
       }
       allow update: if signedIn() && leaveSelf();
 
+      // Pindah pemilik: HANYA oleh pemilik sekarang, ke uid yang sudah ada di memberIds. Isi trip tidak berubah;
+      // peran yang berubah hanya pemilik lama dan baru. Pemilik lama jadi editor ("Jadikan pemilik" di halaman
+      // Anggota) atau ikut keluar dari trip dalam tulisan yang sama (hapus akun, lihat AccountDeletion).
+      function transferOwner() {
+        let me = request.auth.uid;
+        let d = request.resource.data;
+        let to = d.ownerId;
+        let stays = me in d.memberIds;
+        return resource.data.ownerId == me
+          && to is string
+          && to != me
+          && to in resource.data.memberIds
+          && validMembers(d)
+          && d.diff(resource.data).affectedKeys().hasOnly(['ownerId', 'memberIds', 'roles', 'memberInfo', 'version', 'updatedAt'])
+          && d.roles.diff(resource.data.roles).affectedKeys().hasOnly([me, to])
+          && d.get('memberInfo', {}).diff(resource.data.get('memberInfo', {})).affectedKeys().hasOnly([me])
+          && (stays
+            ? d.roles[me] == 'editor'
+              && d.memberIds.toSet() == resource.data.memberIds.toSet()
+              && d.memberIds.size() == resource.data.memberIds.size()
+            : d.memberIds.toSet() == resource.data.memberIds.toSet().difference([me].toSet())
+              && d.memberIds.size() == resource.data.memberIds.size() - 1
+              && !(me in d.get('memberInfo', {})))
+          && d.version == resource.data.get('version', 0) + 1
+          && d.updatedAt == request.time;
+      }
+      allow update: if signedIn() && transferOwner();
+
       // Viewer: tidak ada izin tulis.
 
       allow delete: if signedIn()
@@ -773,6 +829,7 @@ service cloud.firestore {
           && id == d.tripId + '_' + d.toUid
           && d.fromUid == request.auth.uid
           && d.toUid != request.auth.uid
+          && notDeleted(d.toUid)
           && d.status == 'pending'
           && d.role in ['editor', 'viewer']
           && d.createdAt == request.time

@@ -10,6 +10,7 @@ import '../../core/colors.dart';
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
+import '../../data/profile_directory.dart';
 import 'doc_size.dart';
 import 'payment_api.dart';
 import 'photo_codec.dart';
@@ -432,7 +433,9 @@ class DataService {
   Future<({String bio, int followers, int following})> profileOf(String user) async {
     final profile = _db.collection('profiles').doc(user).get();
     final followers = _count(user, 'followers'), following = _count(user, 'following');
-    final bio = (await profile).data()?['bio'];
+    final data = (await profile).data();
+    Profiles.instance.put(user, ProfileInfo.fromMap(data));
+    final bio = data?['bio'];
     return (bio: bio is String ? bio : '', followers: await followers, following: await following);
   }
 

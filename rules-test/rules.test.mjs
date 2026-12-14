@@ -883,3 +883,196 @@ describe('Split budget', () => {
   });
 });
 
+
+// ============================================================ PINDAH PEMILIK DAN AKUN DIHAPUS
+
+// TripStore.transferOwner / AccountDeletion: data anggota lengkap ditulis ulang, version +1.
+// leave = true: pemilik lama ikut keluar (hapus akun); selain itu jadi editor ("Jadikan pemilik").
+function transferUpdate(trip, from, to, { leave = false } = {}) {
+  const ids = [to, ...trip.memberIds.filter((u) => u !== to && !(leave && u === from))];
+  const roles = { ...trip.roles, [to]: 'owner' };
+  const memberInfo = { ...trip.memberInfo };
+  if (leave) {
+    delete roles[from];
+    delete memberInfo[from];
+  } else {
+    roles[from] = 'editor';
+  }
+  return { ownerId: to, memberIds: ids, roles, memberInfo, version: trip.version + 1, updatedAt: serverTimestamp() };
+}
+
+describe('Pindah pemilik trip', () => {
+  const trip = tripDoc({ alice: 'owner', bob: 'editor', vera: 'viewer' });
+  beforeEach(() => seed((s) => setDoc(doc(s, 'trips/t1'), trip)));
+
+  it('BOLEH: pemilik menjadikan anggota lain pemilik (pemilik lama jadi editor)', async () => {
+    await assertSucceeds(updateDoc(doc(db('alice'), 'trips/t1'), transferUpdate(trip, 'alice', 'vera')));
+    const after = (await getDoc(doc(db('vera'), 'trips/t1'))).data();
+    assert.equal(after.ownerId, 'vera');
+    assert.deepEqual(after.memberIds, ['vera', 'alice', 'bob']);
+    assert.equal(after.roles.alice, 'editor');
+  });
+
+  it('BOLEH: pemilik yang menghapus akun memindahkan trip lalu ikut keluar dalam satu tulisan', async () => {
+    await assertSucceeds(updateDoc(doc(db('alice'), 'trips/t1'), transferUpdate(trip, 'alice', 'bob', { leave: true })));
+    await assertFails(getDoc(doc(db('alice'), 'trips/t1')));
+  });
+
+  it('BOLEH: bentuk tulisan Dart (TripStore.transferOwner dan AccountDeletion, per kunci roles)', async () => {
+    // TripStore.transferOwner: pemilik lama jadi editor.
+    await assertSucceeds(
+      updateDoc(doc(db('alice'), 'trips/t1'), {
+        ownerId: 'vera',
+        memberIds: ['vera', 'alice', 'bob'],
+        'roles.alice': 'editor',
+        'roles.vera': 'owner',
+        version: trip.version + 1,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    // AccountDeletion: pemilik (sekarang vera) menghapus akun, trip pindah ke editor paling lama (alice, sebelum bob).
+    await assertSucceeds(
+      updateDoc(doc(db('vera'), 'trips/t1'), {
+        ownerId: 'alice',
+        memberIds: ['alice', 'bob'],
+        'roles.vera': deleteField(),
+        'roles.alice': 'owner',
+        'memberInfo.vera': deleteField(),
+        version: trip.version + 2,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('DITOLAK: editor memindahkan pemilik (ke dirinya atau anggota lain)', async () => {
+    await assertFails(updateDoc(doc(db('bob'), 'trips/t1'), transferUpdate(trip, 'alice', 'bob')));
+    await assertFails(updateDoc(doc(db('bob'), 'trips/t1'), transferUpdate(trip, 'alice', 'vera')));
+  });
+
+  it('DITOLAK: viewer memindahkan pemilik', async () => {
+    await assertFails(updateDoc(doc(db('vera'), 'trips/t1'), transferUpdate(trip, 'alice', 'vera')));
+  });
+
+  it('DITOLAK: ke akun yang bukan anggota', async () => {
+    const t = transferUpdate(trip, 'alice', 'bob');
+    await assertFails(
+      updateDoc(doc(db('alice'), 'trips/t1'), {
+        ...t,
+        ownerId: 'mallory',
+        memberIds: ['mallory', 'alice', 'bob', 'vera'],
+        roles: { mallory: 'owner', alice: 'editor', bob: 'editor', vera: 'viewer' },
+      }),
+    );
+  });
+
+  it('DITOLAK: version tidak naik, peran lain ikut diubah, atau isi trip ikut diubah', async () => {
+    const t = transferUpdate(trip, 'alice', 'bob');
+    await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { ...t, version: trip.version }));
+    await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { ...t, roles: { ...t.roles, vera: 'editor' } }));
+    await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { ...t, title: 'Diganti' }));
+    // Pemilik lama tetap anggota tapi tidak jadi editor.
+    await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { ...t, roles: { ...t.roles, alice: 'viewer' } }));
+  });
+
+  it('DITOLAK: pemilik biasa tidak bisa mengganti ownerId lewat update isi', async () => {
+    await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { ...changes('Baru'), ownerId: 'bob', version: increment(1), updatedAt: serverTimestamp() }));
+  });
+});
+
+describe('Akun dihapus', () => {
+  const deletedProfile = { name: 'Budi', bio: '', deleted: true, deletedAt: serverTimestamp() };
+
+  it('BOLEH: tandai profil dihapus + lepas username dalam satu transaksi (users.handle dihapus)', async () => {
+    await seed(async (s) => {
+      await setDoc(doc(s, 'users/budi'), usersDoc('@budi'));
+      await setDoc(doc(s, 'profiles/budi'), { ...profileDoc('@budi'), photo: 'https://res.cloudinary.com/x/a.jpg' });
+      await setDoc(doc(s, 'handles/budi'), { uid: 'budi' });
+    });
+    const d = db('budi');
+    await assertSucceeds(
+      runTransaction(d, async (tx) => {
+        await tx.get(doc(d, 'handles/budi'));
+        tx.set(doc(d, 'users/budi'), { handle: deleteField(), deleting: true }, { merge: true });
+        tx.delete(doc(d, 'handles/budi'));
+        tx.set(doc(d, 'profiles/budi'), deletedProfile);
+      }),
+    );
+    // Bersihkan data privat lalu users/{uid}.
+    await assertSucceeds(deleteDoc(doc(d, 'users/budi')));
+  });
+
+  it('DITOLAK: profil dihapus masih memuat username, foto, atau bio; tanda dihapus dicabut', async () => {
+    await seed((s) => setDoc(doc(s, 'profiles/budi'), { name: 'Budi', bio: '', deleted: true }));
+    const d = db('budi');
+    await assertFails(setDoc(doc(d, 'profiles/budi'), { ...deletedProfile, handle: '@budi', handleLower: '@budi' }));
+    await assertFails(setDoc(doc(d, 'profiles/budi'), { ...deletedProfile, photo: 'https://res.cloudinary.com/x/a.jpg' }));
+    await assertFails(setDoc(doc(d, 'profiles/budi'), { ...deletedProfile, bio: 'halo' }));
+    await assertFails(setDoc(doc(d, 'profiles/budi'), profileDoc('@budi')));
+  });
+
+  it('foto profil: hanya alamat Cloudinary', async () => {
+    const d = db('budi');
+    await assertSucceeds(setDoc(doc(d, 'profiles/budi'), { ...profileDoc('@budi'), photo: 'https://res.cloudinary.com/x/a.jpg' }));
+    await assertFails(setDoc(doc(d, 'profiles/budi'), { ...profileDoc('@budi'), photo: 'data:image/png;base64,AAAA' }));
+  });
+
+  describe('akun dihapus tidak bisa diikuti, diajak berteman, di-chat, atau diundang', () => {
+    beforeEach(() =>
+      seed(async (s) => {
+        await setDoc(doc(s, 'profiles/budi'), { name: 'Budi', bio: '', deleted: true });
+        await setDoc(doc(s, 'profiles/carol'), profileDoc('@carol'));
+        await setDoc(doc(s, 'trips/t1'), tripDoc());
+        // Pertemanan lama yang belum sempat dihapus.
+        await setDoc(doc(s, 'friendships/alice_budi'), { members: ['alice', 'budi'] });
+        await setDoc(doc(s, 'friendships/alice_carol'), { members: ['alice', 'carol'] });
+        await setDoc(doc(s, 'friendRequests/budi_alice'), { from: 'budi', to: 'alice', fromName: 'Budi', fromHandle: '', at: Timestamp.now() });
+      }),
+    );
+
+    it('DITOLAK: ikuti akun dihapus', async () => {
+      const d = db('alice');
+      const b = writeBatch(d);
+      b.set(doc(d, 'users/alice/following/budi'), { name: 'Budi', handle: '', createdAt: serverTimestamp() });
+      b.set(doc(d, 'users/budi/followers/alice'), { name: 'Alice', handle: '@alice', createdAt: serverTimestamp() });
+      await assertFails(b.commit());
+      await assertFails(setDoc(doc(d, 'users/alice/following/budi'), { name: 'Budi' }));
+      await assertFails(setDoc(doc(d, 'users/budi/followers/alice'), { name: 'Alice' }));
+    });
+
+    it('BOLEH: berhenti mengikuti akun dihapus; ikuti akun biasa tetap bisa', async () => {
+      await seed(async (s) => {
+        await setDoc(doc(s, 'users/alice/following/budi'), { name: 'Budi' });
+        await setDoc(doc(s, 'users/budi/followers/alice'), { name: 'Alice' });
+      });
+      const d = db('alice');
+      await assertSucceeds(deleteDoc(doc(d, 'users/alice/following/budi')));
+      await assertSucceeds(deleteDoc(doc(d, 'users/budi/followers/alice')));
+      await assertSucceeds(setDoc(doc(d, 'users/alice/following/carol'), { name: 'Carol' }));
+    });
+
+    it('DITOLAK: kirim permintaan pertemanan ke akun dihapus', async () => {
+      await assertFails(
+        setDoc(doc(db('alice'), 'friendRequests/alice_budi'), { from: 'alice', to: 'budi', fromName: 'Alice', fromHandle: '@alice', at: serverTimestamp() }),
+      );
+      await assertSucceeds(
+        setDoc(doc(db('alice'), 'friendRequests/alice_carol'), { from: 'alice', to: 'carol', fromName: 'Alice', fromHandle: '@alice', at: serverTimestamp() }),
+      );
+    });
+
+    it('DITOLAK: menerima permintaan lama dari akun dihapus', async () => {
+      await seed((s) => deleteDoc(doc(s, 'friendships/alice_budi')));
+      await assertFails(setDoc(doc(db('alice'), 'friendships/alice_budi'), { members: ['alice', 'budi'], since: serverTimestamp() }));
+    });
+
+    it('DITOLAK: chat ke akun dihapus', async () => {
+      const msg = { from: 'alice', text: 'halo', at: serverTimestamp() };
+      await assertFails(setDoc(doc(db('alice'), 'chats/alice_budi/messages/m1'), msg));
+      await assertSucceeds(setDoc(doc(db('alice'), 'chats/alice_carol/messages/m1'), msg));
+    });
+
+    it('DITOLAK: undang akun dihapus ke trip', async () => {
+      await assertFails(setDoc(doc(db('alice'), 'invites/t1_budi'), inviteDoc('t1', 'budi')));
+      await assertSucceeds(setDoc(doc(db('alice'), 'invites/t1_carol'), inviteDoc('t1', 'carol')));
+    });
+  });
+});

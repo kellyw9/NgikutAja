@@ -313,7 +313,7 @@ class _BalanceRow extends StatelessWidget {
     final settled = book.settledNet[p.id] ?? 0;
     return Row(
       children: [
-        Avatar(p.name, size: 36, tint: p.tint),
+        Avatar(p.name, size: 36, tint: p.tint, uid: p.hasAccount ? p.id : null),
         const SizedBox(width: 12),
         Expanded(
           child: Column(

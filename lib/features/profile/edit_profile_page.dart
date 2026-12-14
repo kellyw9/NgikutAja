@@ -119,7 +119,25 @@ class _EditProfilePageState extends State<EditProfilePage> {
       if (!mounted) return;
     }
 
-    me.photo = photo;
+    // Foto profil: diunggah ke Cloudinary dulu, lalu alamatnya disimpan di users/{uid} dan profiles/{uid}.
+    // Dulu hanya disimpan di memori HP, jadi hilang setiap aplikasi dibuka ulang.
+    if (photo != me.photo) {
+      setState(() => saving = true);
+      try {
+        await app.setProfilePhoto(photo);
+      } catch (e) {
+        debugPrint('Foto profil belum tersimpan: $e');
+        if (!mounted) return;
+        setState(() => saving = false);
+        showNgSnack(
+          context,
+          e is PhotoUploadException ? 'Foto profil belum terunggah. Periksa koneksi lalu coba lagi.' : 'Foto profil belum tersimpan. ${serverReason(e)}',
+          kind: SnackKind.error,
+        );
+        return;
+      }
+      if (!mounted) return;
+    }
     if (phoneChanged) app.setPhone(phone.text);
     // Ikut memperbarui profil publik (onProfileChanged -> publishProfile).
     app.updateProfile(name: newName, username: key, bio: bio.text);

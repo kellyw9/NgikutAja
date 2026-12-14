@@ -2,7 +2,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/ui.dart';
+import '../features/service/account_gate.dart';
 import '../features/service/user_service.dart';
+import '../features/auth/account_gate_page.dart';
 import '../features/shell/home_shell.dart';
 import '../features/auth/choose_username_page.dart';
 import '../features/auth/login_page.dart';
@@ -112,6 +114,11 @@ class _SignedInState extends State<_SignedIn> {
     final app = AppScope.of(context);
     // Beranda baru tampil setelah data akun ini terpasang. Sebelum itu AppState masih berisi
     // data contoh (akun demo), yang tidak boleh sempat terlihat.
+    // Belum terdaftar, sedang dihapus, atau setengah terhapus: pilih dulu (daftar, lanjutkan hapus, pulihkan, keluar).
+    final gate = app.gate;
+    if (gate != null && gate.uid == widget.user.uid) {
+      return FadeSwitch(id: 'gate', child: AccountGatePage(kind: gate.kind, account: AuthAccount.of(widget.user)));
+    }
     final ready = app.loggedIn && app.uid == widget.user.uid;
     // Username akun ini harus diganti (sudah diklaim akun lain, tidak sah, atau cadangan): wajib dipilih dulu.
     if (ready && app.needsHandle) return const FadeSwitch(id: 'handle', child: ChooseUsernamePage());

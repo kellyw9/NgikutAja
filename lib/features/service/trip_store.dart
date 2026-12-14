@@ -87,6 +87,7 @@ class TripStore {
     final local = store._prefs == null ? const <String, _Json>{} : OfflineTrips.read(store._prefs!, uid);
     // Pemberitahuan trip yang tersimpan di HP (dikeluarkan / trip dihapus), sebelum ada yang baru.
     if (store._prefs != null) app.applyTripNotices(uid, TripNotices.read(store._prefs!, uid));
+    store._owners = store._readOwners();
     app.onTripNoticesChanged = store._writeNotices;
     final failed = <Object>[];
     final drafts = await store._readDrafts(failed);
@@ -132,6 +133,10 @@ class TripStore {
         debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
       }
     }
+    for (final t in trips) {
+      store._checkOwner(t);
+    }
+    store._writeOwners();
     await store._loadChecks(trips, local);
     if (!store._current) return; // sudah logout atau ganti akun saat masih memuat
     await Future.wait([for (final t in trips) store._split.load(t, local[t.id])]);
@@ -142,6 +147,7 @@ class TripStore {
       ..onReloadTrip = store.reload
       ..onFetchTrip = store.fetch
       ..onLeaveTrip = store.leave
+      ..onTransferOwner = store.transferOwner
       ..onTripTooLarge = store.tooLarge
       ..onSplitWrite = store._split.write
       ..onWatchSplit = store._split.watch;
@@ -306,6 +312,8 @@ class TripStore {
     }
     _assign(t, _tripFromDoc(snap.id, m, app));
     _remember(t);
+    _checkOwner(t);
+    _writeOwners();
     _convertInvites(t);
     await _split.load(t, null);
   }
@@ -323,9 +331,13 @@ class TripStore {
       if (_unsent(t)) return;
       _assign(t, fresh);
       _remember(t);
+      _checkOwner(t);
+      _writeOwners();
       await _split.load(t, null);
     } else {
       _remember(fresh);
+      _checkOwner(fresh);
+      _writeOwners();
       await _loadChecks([fresh], const {});
       await _split.load(fresh, null);
       if (!_current) return;
@@ -365,6 +377,96 @@ class TripStore {
         .doc(TripInvite.docId(t.id, uid))
         .delete()
         .catchError((Object e) => debugPrint('Undangan trip ${t.id} tidak dihapus: $e'));
+  }
+
+  /// "Jadikan pemilik": pindahkan kepemilikan [t] ke anggota [to] dalam satu transaksi dengan cek version.
+  /// Pemilik lama (akun ini) jadi editor; isi trip tidak berubah. Rules: hanya pemilik sekarang, ke uid yang
+  /// sudah ada di memberIds, version +1. Ditolak: [FeatureNotActiveException]; trip berubah: [TripConflictException].
+  Future<void> transferOwner(Trip t, String to) async {
+    if (app.roleOf(t) != MemberRole.owner || to == uid) throw StateError('Hanya pemilik yang bisa memindahkan kepemilikan.');
+    // Isi yang masih antre dikirim dulu, supaya version di HP sama dengan server.
+    await (_writing[t.id] ?? Future<void>.value()).catchError((_) {});
+    final ref = _trips.doc(t.id);
+    final int next;
+    try {
+      next = await _db
+          .runTransaction((tx) async {
+            final m = (await tx.get(ref)).data();
+            if (m == null || m['ownerId'] != uid) throw const TripConflictException();
+            final v = (m['version'] as num?)?.toInt() ?? 0;
+            final ids = _strings(m['memberIds']);
+            if (v != t.version || !ids.contains(to)) throw const TripConflictException();
+            tx.update(ref, {
+              'ownerId': to,
+              'memberIds': [to, for (final x in ids) if (x != to) x],
+              'roles.$uid': MemberRole.editor.name,
+              'roles.$to': MemberRole.owner.name,
+              'version': v + 1,
+              'updatedAt': fs.FieldValue.serverTimestamp(),
+            });
+            return v + 1;
+          })
+          .timeout(const Duration(seconds: 15));
+    } on fs.FirebaseException catch (e) {
+      if (isPermissionDenied(e)) throw const FeatureNotActiveException();
+      rethrow;
+    }
+    AppState.moveOwner(t, from: uid, to: to);
+    t.version = next;
+    _owned.remove(t.id);
+    _remember(t);
+    _owners[t.id] = to;
+    _writeOwners();
+    app.touch();
+  }
+
+  /// Pemilik terakhir yang diketahui per trip (disimpan di HP per akun), untuk pemberitahuan pergantian pemilik.
+  Map<String, String> _owners = {};
+
+  String get _ownersKey => 'tripOwners_$uid';
+
+  Map<String, String> _readOwners() {
+    final raw = _prefs?.getString(_ownersKey);
+    if (raw == null) return {};
+    try {
+      return Map<String, String>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  void _writeOwners() {
+    final prefs = _prefs;
+    if (prefs == null || !_current) return;
+    prefs.setString(_ownersKey, jsonEncode(_owners)).catchError((Object e) {
+      debugPrint('Pemilik trip belum tersimpan di HP: $e');
+      return false;
+    });
+  }
+
+  /// Pemilik [t] berbeda dari yang terakhir diketahui di HP ini: catat pemberitahuan di halaman Notifikasi
+  /// (pemilik lama menghapus akunnya atau keluar = [TripNotices.kindOwnerLeft]). Yang memindahkan sendiri
+  /// sudah mencatat pemilik barunya, jadi tidak diberi tahu.
+  void _checkOwner(Trip t) {
+    final now = t.ownerId;
+    if (now == null) return;
+    final before = _owners[t.id];
+    _owners[t.id] = now;
+    if (before == null || before == now) return;
+    final owner = t.members.where((m) => m.uid == now).firstOrNull;
+    final list = TripNotices.addOwnerChange(
+      app.tripNotices,
+      tripId: t.id,
+      version: t.version,
+      title: t.title,
+      ownerId: now,
+      ownerName: owner?.name ?? '',
+      previousLeft: !t.members.any((m) => m.uid == before),
+      at: DateTime.now(),
+    );
+    if (list == null) return;
+    app.applyTripNotices(uid, list);
+    _writeNotices(list);
   }
 
   /// Hasil query trip terakhir dari server, bukan dari cache (lihat start).

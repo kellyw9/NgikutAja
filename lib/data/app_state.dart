@@ -9,11 +9,32 @@ import '../core/format.dart';
 import 'models.dart';
 import 'itinerary_repository.dart';
 import 'places.dart';
+import 'profile_directory.dart';
 import 'seed.dart';
 import 'services.dart';
 
 
 /// Gagal menyimpan karena perangkat offline (simulasi panggilan ke server).
+/// Akun Firebase yang belum boleh masuk ke beranda (lihat [AppState.gate]).
+enum AccountGateKind {
+  /// Akun Auth baru (mis. masuk Google pertama kali) yang belum mendaftar di NgikutAja.
+  unregistered,
+
+  /// Penghapusan akun sudah dimulai tapi belum selesai.
+  deleting,
+
+  /// Data akun hilang sebagian (profil dan username terhapus, akun Auth masih ada).
+  broken,
+}
+
+/// Foto belum bisa diunggah (offline atau Cloudinary belum diatur di backend).
+class PhotoUploadException implements Exception {
+  const PhotoUploadException();
+
+  @override
+  String toString() => 'Foto belum bisa diunggah';
+}
+
 class OfflineException implements Exception {
   const OfflineException();
 }
@@ -270,15 +291,20 @@ class AppState extends ChangeNotifier {
 
   /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
   /// Dipanggil setelah login lewat Firebase berhasil.
-  void signInExternal({String? uid, String? name, String? handle, String? bio, Set<String>? interests}) {
+  void signInExternal({String? uid, String? name, String? handle, String? bio, Set<String>? interests, String? photo}) {
     if (guest) {
       guest = false;
       _prefs?.setBool('guest', false);
     }
     if (uid != null && uid != _uid) _resetForUser(uid);
+    if (uid != null && gate?.uid == uid) gate = null;
     if (name != null && name.trim().isNotEmpty) me.name = name.trim();
     if (handle != null && handle.isNotEmpty) me.handle = handle;
     if (bio != null) me.bio = bio;
+    if (photo != null && photo.startsWith('https://')) {
+      me.photo = photo;
+      Profiles.instance.put(me.id, ProfileInfo(photo: photo));
+    }
     if (interests != null && interests.isNotEmpty) {
       this.interests = interests;
       _prefs?.setStringList('interests', interests.toList());
@@ -292,7 +318,26 @@ class AppState extends ChangeNotifier {
   /// Layanan milik akun [uid] boleh menulis ke server: akun itu masih masuk dan bukan tamu.
   /// Hook layanan tetap terpasang setelah keluar akun (lalu jadi tamu), jadi setiap tulisan dicek di sini dulu.
   /// [_uid] null = akun contoh di memori (tes), yang tidak membedakan uid.
-  bool writesAs(String uid) => uid.isNotEmpty && loggedIn && !guest && (_uid ?? uid) == uid;
+  bool writesAs(String uid) => uid.isNotEmpty && loggedIn && !guest && !closing && (_uid ?? uid) == uid;
+
+  /// Akun ini sedang dihapus (lihat AccountDeletion): layanan berhenti menulis atas namanya, supaya
+  /// dokumen yang sedang dibersihkan (mis. users/{uid}) tidak dibuat ulang oleh tulisan lain.
+  bool closing = false;
+
+  /// Akun Firebase yang belum boleh masuk ke beranda: belum terdaftar, sedang dihapus, atau setengah
+  /// terhapus. Diisi saat login (lihat account_gate.dart); AuthWrapper lalu menampilkan AccountGatePage.
+  ({String uid, AccountGateKind kind})? gate;
+
+  void setGate(String uid, AccountGateKind kind) {
+    gate = (uid: uid, kind: kind);
+    notifyListeners();
+  }
+
+  void clearGate() {
+    if (gate == null) return;
+    gate = null;
+    notifyListeners();
+  }
 
   /// Akun ini harus memilih username baru: username lamanya sudah diklaim akun lain, tidak sah menurut
   /// aturan baru, atau termasuk cadangan. Diisi UserService.claimOnLogin; halaman Pilih username menyusul.
@@ -384,6 +429,7 @@ class AppState extends ChangeNotifier {
   void _resetForUser(String uid) {
     _uid = uid;
     needsHandle = false;
+    closing = false;
     me = Creator(id: uid, name: 'Pengguna', handle: '@user${uid.substring(0, 5)}', tint: 0, bio: '', followers: 0, following: 0);
     itineraries.removeWhere((x) => _remoteIds.contains(x.id) || x.creator == seed.me);
     _remoteIds.clear();
@@ -481,6 +527,33 @@ class AppState extends ChangeNotifier {
       ..handle = '@${username.trim()}'
       ..bio = bio.trim();
     onProfileChanged?.call(me);
+    notifyListeners();
+  }
+
+  /// Diisi PhotoUploader: unggah foto pilihan pengguna (kunci `mem:`) ke Cloudinary. Null = gagal.
+  Future<String?> Function(String key)? onUploadPhoto;
+
+  /// Diisi saat login: simpan alamat foto profil di users/{uid} (null = foto dihapus).
+  Future<void> Function(String? url)? onProfilePhotoChanged;
+
+  /// Foto profil baru: foto dari galeri/kamera (`mem:`) diunggah dulu ke Cloudinary, lalu alamatnya
+  /// disimpan di users/{uid} dan profiles/{uid} (lewat [onProfileChanged]), supaya foto tetap ada
+  /// setelah aplikasi ditutup dan terlihat di HP lain. Null = hapus foto.
+  /// Gagal diunggah: melempar [PhotoUploadException], foto lama tetap.
+  /// Tanpa pengunggah (tes, akun contoh) foto hanya disimpan di memori seperti sebelumnya.
+  Future<void> setProfilePhoto(String? photo) async {
+    var url = photo;
+    final upload = onUploadPhoto;
+    if (photo != null && photo.startsWith('mem:') && upload != null) {
+      url = await upload(photo);
+      if (url == null) throw const PhotoUploadException();
+    }
+    me.photo = url;
+    if (url == null || url.startsWith('https://')) {
+      Profiles.instance.put(me.id, ProfileInfo(photo: url));
+      await onProfilePhotoChanged?.call(url);
+      onProfileChanged?.call(me);
+    }
     notifyListeners();
   }
 
@@ -678,6 +751,8 @@ class AppState extends ChangeNotifier {
   void toggleFollow(Creator c) {
     if (c.id == me.id) return;
     final on = !following.contains(c.id);
+    // Akun yang sudah dihapus tidak bisa diikuti lagi (berhenti mengikuti tetap boleh).
+    if (on && Profiles.instance.isDeleted(c.id)) return;
     if (on) {
       following.add(c.id);
       if (c.followers >= 0) c.followers++;
@@ -1055,6 +1130,7 @@ class AppState extends ChangeNotifier {
   /// Hasil: (berhasil, pesan untuk snack). Gagal di server: keadaan tombol dikembalikan.
   Future<(bool, String)> sendFriendRequest(Person to) async {
     if (to.id.isEmpty || to.id == me.id) return (false, 'Ini akunmu sendiri.');
+    if (Profiles.instance.isDeleted(to.id)) return (false, 'Akun ini sudah dihapus.');
     final incoming = requestsIn.where((r) => r.from.id == to.id).firstOrNull;
     if (incoming != null) return answerFriend(incoming, accept: true);
     if (friendState(to.id) != FriendState.none || _friendBusy.contains(to.id)) return (true, 'Permintaan ke ${to.name} sudah terkirim.');
@@ -1509,6 +1585,49 @@ class AppState extends ChangeNotifier {
     trips.remove(t);
     tripInvites.remove(t.id);
     notifyListeners();
+  }
+
+  /// Diisi TripStore: pindahkan kepemilikan [t] ke anggota [to] (uid) di server; pemilik lama jadi editor.
+  /// Melempar [TripConflictException] kalau trip sudah berubah di server.
+  Future<void> Function(Trip t, String to)? onTransferOwner;
+
+  /// "Jadikan pemilik" (halaman Anggota): hanya pemilik, ke anggota yang sudah bergabung (punya UID).
+  /// Berhasil: pemilik lama jadi editor. Offline atau ditolak: melempar error, tidak ada yang berubah.
+  Future<void> transferOwner(Trip t, Member m) async {
+    final to = m.uid;
+    if (!isOwner(t) || to == null || to == _uid) throw StateError('Hanya pemilik yang bisa memindahkan kepemilikan.');
+    final transfer = onTransferOwner;
+    if (transfer != null) {
+      if (!online) throw const OfflineException();
+      await transfer(t, to);
+    } else {
+      moveOwner(t, from: t.ownerId ?? _uid ?? '', to: to);
+    }
+    notifyListeners();
+  }
+
+  /// Pindahkan pemilik di data [t] di HP: [to] jadi pemilik (anggota pertama), [from] jadi editor,
+  /// atau dikeluarkan kalau [fromLeaves] (akun pemilik dihapus).
+  static void moveOwner(Trip t, {required String from, required String to, bool fromLeaves = false}) {
+    t.ownerId = to;
+    final next = t.members.where((m) => m.uid == to).firstOrNull;
+    if (next != null) next.role = MemberRole.owner;
+    if (fromLeaves) {
+      t.members.removeWhere((m) => m.uid == from);
+    } else {
+      // Pemilik lama bisa tersimpan tanpa UID (data lama): diberi UID-nya supaya tetap anggota, bukan anggota lama.
+      t.members = [
+        for (final m in t.members)
+          m.uid == from || (m.uid == null && m.invitedUid == null && m.role == MemberRole.owner)
+              ? Member(uid: from, name: m.name, handle: m.handle, role: MemberRole.editor, tint: m.tint, joined: m.joined)
+              : m,
+      ];
+    }
+    if (next != null) {
+      t.members
+        ..remove(next)
+        ..insert(0, next);
+    }
   }
 
   /// Diisi InviteService: anggota (punya UID) dikeluarkan pemilik; undangannya ikut dihapus.

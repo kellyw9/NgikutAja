@@ -502,7 +502,7 @@ class CreatorRow extends StatelessWidget {
               radius: 6,
               child: Row(
                 children: [
-                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo),
+                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo, uid: c.id),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -542,8 +542,11 @@ class CreatorRow extends StatelessWidget {
 
 /// Kepala profil: avatar 64 kiri, angka statistik sebaris di kanan, bio, aksi.
 class ProfileHead extends StatelessWidget {
-  const ProfileHead({super.key, required this.p, required this.itins, required this.action, this.onFollowers, this.onFollowing});
+  const ProfileHead({super.key, required this.p, required this.itins, required this.action, this.onFollowers, this.onFollowing, this.deleted = false});
   final Creator p;
+
+  /// Akun sudah dihapus: tanpa username dan bio, diberi label "Akun dihapus".
+  final bool deleted;
   final int itins;
   final Widget action;
   final VoidCallback? onFollowers;
@@ -573,7 +576,7 @@ class ProfileHead extends StatelessWidget {
         children: [
           Row(
             children: [
-              Avatar(p.name, size: 64, tint: p.tint, photo: p.photo),
+              Avatar(p.name, size: 64, tint: p.tint, photo: p.photo, uid: p.id),
               const SizedBox(width: 16),
               Expanded(
                 child: Row(
@@ -591,9 +594,9 @@ class ProfileHead extends StatelessWidget {
           const SizedBox(height: 14),
           Text(p.name, style: AppText.h1),
           const SizedBox(height: 2),
-          Text(p.handle, style: AppText.body.muted),
+          if (deleted) const Pill('Akun dihapus', kind: PillKind.neutral) else Text(p.handle, style: AppText.body.muted),
           // Bio kosong tidak menyisakan ruang kosong di bawah username.
-          if (p.bio.trim().isNotEmpty) ...[const SizedBox(height: 14), Text(p.bio, style: AppText.body)],
+          if (!deleted && p.bio.trim().isNotEmpty) ...[const SizedBox(height: 14), Text(p.bio, style: AppText.body)],
           const SizedBox(height: 14),
           action,
         ],

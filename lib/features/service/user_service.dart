@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' show CollectionReference, DocumentReference, FieldValue, FirebaseFirestore, SetOptions;
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, User;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
 
 import '../../core/profile_rules.dart';
 import '../../data/app_state.dart';
 import '../../data/models.dart' show Creator;
 import '../../data/user_profile.dart';
+import 'account_gate.dart';
+import 'auth_service.dart';
 import 'data_service.dart';
 import 'friend_service.dart';
 import 'invite_service.dart';
@@ -106,7 +109,7 @@ class UserService {
   /// CREATE kalau belum ada, lalu kembalikan profilnya (READ).
   Future<UserProfile> ensureProfile(User user, {String? name, Set<String>? interests}) async {
     final existing = await getProfile(user.uid);
-    if (existing != null) return existing;
+    if (existing != null && existing.handle.isNotEmpty) return existing;
 
     final email = user.email ?? '';
     // Nama dari form Daftar sudah dicek validateName; nama dari akun Google dirapikan dulu
@@ -131,6 +134,32 @@ class UserService {
       await _doc(user.uid).set({...data, 'handle': handle});
     }
     return UserProfile(uid: user.uid, name: data['name'] as String, email: email, handle: handle, bio: '', interests: interests);
+  }
+
+  /// Daftar dengan username pilihan (Lengkapi pendaftaran setelah masuk Google, atau pulihkan akun yang
+  /// setengah terhapus): users/{uid}, profiles/{uid}, dan handles/{username} dalam satu transaksi.
+  /// users/{uid} lama (tanpa nama, sisa tulisan lain) ditimpa. Username sudah dipakai akun lain:
+  /// [UsernameTakenException]. [username] harus sudah lolos [validateUsername].
+  Future<UserProfile> register(String uid, {required String name, required String email, required String username, Set<String>? interests}) {
+    final key = usernameKey(username);
+    if (validateUsername(key) != null) throw ArgumentError.value(username, 'username', 'username tidak sah');
+    final handle = '@$key';
+    final clean = normalizeName(name);
+    return _db.runTransaction((tx) async {
+      final h = await tx.get(_handles.doc(key));
+      if (h.exists && h.data()?['uid'] != uid) throw const UsernameTakenException();
+      tx.set(_doc(uid), {
+        'name': clean,
+        'email': email,
+        'bio': '',
+        'handle': handle,
+        if (interests != null) 'interests': interests.toList(),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(_profile(uid), {'name': clean, 'handle': handle, 'handleLower': handle.toLowerCase(), 'bio': ''});
+      if (!h.exists) tx.set(_handles.doc(key), {'uid': uid});
+      return UserProfile(uid: uid, name: clean, email: email, handle: handle, bio: '', interests: interests);
+    });
   }
 
   /// Akun baru dalam satu transaksi: users/{uid}, profiles/{uid}, dan handles/{username} untuk usulan
@@ -175,9 +204,19 @@ class UserService {
     }
     final handle = d?['handle'];
     if (d == null || handle is! String) return;
+    final photo = d['photo'];
     friends
         .publishProfile(
-          Creator(id: uid, name: d['name'] as String? ?? app.me.name, handle: handle, tint: 0, bio: d['bio'] as String? ?? '', followers: 0, following: 0),
+          Creator(
+            id: uid,
+            name: d['name'] as String? ?? app.me.name,
+            handle: handle,
+            tint: 0,
+            bio: d['bio'] as String? ?? '',
+            followers: 0,
+            following: 0,
+            photo: photo is String && photo.startsWith('https://') ? photo : null,
+          ),
         )
         .catchError((Object e) => debugPrint('Gagal menyimpan profil publik: $e'));
 
@@ -266,34 +305,47 @@ class UserService {
     await _doc(uid).update(data);
   }
 
-  /// DELETE dokumen profil. Klaim username di handles/{username} dan profil publik profiles/{uid} ikut
-  /// dihapus dalam transaksi yang sama. Kalau ditolak (rules Rilis 1 belum dipasang), cukup users/{uid}
-  /// seperti dulu, diam-diam.
-  Future<void> deleteProfile(String uid) async {
-    try {
-      await _db.runTransaction((tx) async {
-        final handle = (await tx.get(_doc(uid))).data()?['handle'];
-        final key = handle is String ? usernameKey(handle) : '';
-        if (validateUsername(key) == null) {
-          final h = await tx.get(_handles.doc(key));
-          if (h.exists && h.data()?['uid'] == uid) tx.delete(h.reference);
-        }
-        tx.delete(_profile(uid));
-        tx.delete(_doc(uid));
-      });
-    } catch (e) {
-      debugPrint('Username dan profil publik tidak ikut dihapus: $e');
-      await _doc(uid).delete();
-    }
+  /// Foto profil di users/{uid} (null = dihapus). Profil publik diperbarui lewat FriendService.publishProfile.
+  Future<void> savePhoto(String uid, String? url) =>
+      _doc(uid).set({'photo': url ?? FieldValue.delete()}, SetOptions(merge: true));
+
+  /// Status akun saat login (lihat [accountGateOf]). Null = sudah terdaftar dan boleh masuk.
+  Future<AccountGateKind?> gateOf(AuthAccount a) => accountGateOf(_db, a);
+}
+
+/// Akun yang sedang mendaftar lewat formulir Daftar (email): profilnya dibuat [syncAccount], jadi
+/// AuthWrapper tidak memeriksa gerbang akun untuk uid ini.
+final Set<String> registering = {};
+
+/// Pemeriksa gerbang akun (diganti di tes). Gagal dibaca (offline): dianggap terdaftar, supaya sesi lama
+/// tetap bisa dibuka tanpa sinyal; tulisan apa pun baru terjadi setelah profil dimuat.
+@visibleForTesting
+Future<AccountGateKind?> Function(AuthAccount a) gateCheck = (a) => UserService().gateOf(a);
+
+Future<AccountGateKind?> _gate(AuthAccount a) async {
+  try {
+    return await gateCheck(a);
+  } catch (e) {
+    debugPrint('Status akun belum bisa dicek: $e');
+    return null;
   }
 }
 
 /// Dipanggil setelah Daftar / Login: buat profil kalau belum ada, lalu isi AppState.
-Future<void> syncAccount(AppState app, User user, {String? name}) async {
+/// Tanpa [name] (Login): akun yang belum terdaftar, sedang dihapus, atau setengah terhapus TIDAK dibuatkan
+/// profil; [AppState.gate] diisi dan hasilnya jenis gerbangnya (null = masuk seperti biasa).
+Future<AccountGateKind?> syncAccount(AppState app, User user, {String? name}) async {
+  if (name == null) {
+    final kind = await _gate(AuthAccount.of(user));
+    if (kind != null) {
+      app.setGate(user.uid, kind);
+      return kind;
+    }
+  }
   try {
     final service = UserService();
     final p = await service.ensureProfile(user, name: name, interests: app.interests);
-    app.signInExternal(uid: user.uid, name: p.name, handle: p.handle, bio: p.bio, interests: p.interests);
+    app.signInExternal(uid: user.uid, name: p.name, handle: p.handle, bio: p.bio, interests: p.interests, photo: p.photo);
     // Akun lama yang belum punya minat di server: kirim minat yang ada di HP ini.
     if (p.interests == null) {
       service.updateProfile(user.uid, interests: app.interests).catchError((Object e) => debugPrint('Gagal menyimpan minat: $e'));
@@ -303,6 +355,38 @@ Future<void> syncAccount(AppState app, User user, {String? name}) async {
     app.signInExternal(uid: user.uid, name: name ?? _googleName(user));
   }
   _syncData(app, user.uid);
+  return null;
+}
+
+/// Hasil masuk Google: ke mana selanjutnya, akun Auth-nya, dan pesan (dibatalkan/gagal).
+typedef GoogleOutcome = ({GoogleNext next, AuthAccount? account, String? message});
+
+/// Masuk Google dari halaman Login ([fromRegister] false) atau Daftar. Profil hanya dimuat/dibuat untuk akun
+/// yang sudah terdaftar; akun baru, sedang dihapus, atau setengah terhapus mengisi [AppState.gate] tanpa
+/// menulis apa pun. Diganti di tes.
+Future<GoogleOutcome> Function(AppState app, {required bool fromRegister}) googleEntry = _googleEntry;
+
+Future<GoogleOutcome> _googleEntry(AppState app, {required bool fromRegister}) async {
+  final r = await AuthService().loginWithGoogle();
+  final user = r.user;
+  if (user == null) {
+    return (next: GoogleNext.stay, account: null, message: r.canceled ? 'Login dibatalkan' : 'Login Google gagal (${r.code}). Coba lagi.');
+  }
+  final a = AuthAccount.of(user);
+  final kind = await _gate(a);
+  final next = googleNext(kind, fromRegister: fromRegister);
+  if (kind == null) {
+    await syncAccount(app, user);
+  } else {
+    app.setGate(user.uid, kind);
+  }
+  return (next: next, account: a, message: null);
+}
+
+/// Profil yang sudah dibuat [UserService.register] (Lengkapi pendaftaran): isi AppState lalu sambungkan data.
+void enterRegistered(AppState app, String uid, UserProfile p) {
+  app.signInExternal(uid: uid, name: p.name, handle: p.handle, bio: p.bio, interests: p.interests, photo: p.photo);
+  _syncData(app, uid);
 }
 
 /// Akun yang datanya sudah disambungkan. Login dari halaman Login memanggil syncAccount,
@@ -325,6 +409,9 @@ void _syncData(AppState app, String uid) {
   app.onInterestsChanged = (picked) {
     if (!app.writesAs(uid)) return;
     UserService().updateProfile(uid, interests: picked).catchError((Object e) => debugPrint('Gagal menyimpan minat: $e'));
+  };
+  app.onProfilePhotoChanged = (url) async {
+    if (app.writesAs(uid)) await UserService().savePhoto(uid, url);
   };
   final data = DataService(uid)..connect(app);
   final social = SocialService(uid)..connect(app);
@@ -360,12 +447,21 @@ void startGuest(AppState app) {
 
 /// Dipanggil saat aplikasi dibuka dengan sesi lama: hanya membaca, tidak menulis.
 Future<void> loadAccount(AppState app, User user) async {
+  // Formulir Daftar sedang membuat profil akun ini (syncAccount): tidak perlu dicek.
+  if (registering.contains(user.uid)) return;
+  // Belum terdaftar (masuk Google pertama kali), sedang dihapus, atau setengah terhapus: jangan muat dan
+  // jangan tulis apa pun; AuthWrapper menampilkan AccountGatePage.
+  final kind = await _gate(AuthAccount.of(user));
+  if (kind != null) {
+    app.setGate(user.uid, kind);
+    return;
+  }
   UserProfile? p;
   try {
     // Sinyal jelek: jangan tertahan di layar pembuka; profil lengkap menyusul dari sinkronisasi.
     p = await UserService().getProfile(user.uid).timeout(const Duration(seconds: 6));
   } catch (_) {}
-  app.signInExternal(uid: user.uid, name: p?.name ?? _googleName(user), handle: p?.handle, bio: p?.bio, interests: p?.interests);
+  app.signInExternal(uid: user.uid, name: p?.name ?? _googleName(user), handle: p?.handle, bio: p?.bio, interests: p?.interests, photo: p?.photo);
   _syncData(app, user.uid);
 }
 

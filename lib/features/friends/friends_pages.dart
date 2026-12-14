@@ -30,7 +30,7 @@ class PersonRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 8),
         child: Row(
           children: [
-            OnlineAvatar(p.name, size: 40, tint: p.tint, online: online),
+            OnlineAvatar(p.name, size: 40, tint: p.tint, online: online, uid: p.id),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -87,11 +87,16 @@ class FriendButton extends StatelessWidget {
   final bool expand;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Profiles.instance, builder: (context, _) => _button(context));
+
+  Widget _button(BuildContext context) {
     final app = AppScope.of(context);
     void guard(VoidCallback f) {
       if (requireLogin(context)) f();
     }
+
+    // Akun yang sudah dihapus tidak bisa diajak berteman (rules juga menolak).
+    if (Profiles.instance.isDeleted(p.id)) return const SizedBox.shrink();
 
     return switch (app.friendState(p.id)) {
       FriendState.none => NgButton(
@@ -548,7 +553,7 @@ class _InboxRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10),
             child: Row(
               children: [
-                OnlineAvatar(p.name, size: 52, tint: p.tint, online: online),
+                OnlineAvatar(p.name, size: 52, tint: p.tint, online: online, uid: p.id),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(

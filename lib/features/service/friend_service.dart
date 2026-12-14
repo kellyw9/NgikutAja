@@ -12,6 +12,7 @@ import '../../data/services.dart' show PhotoStore;
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
+import '../../data/profile_directory.dart';
 import '../../core/profile_rules.dart' show usernameKey, validateUsername;
 import 'data_service.dart' show isPermissionDenied, serverReason, showSyncMessage, tintOf;
 
@@ -111,6 +112,9 @@ class FriendService {
     app.onMatchContacts = matchContacts;
     app.onPhoneChanged = (phone) => _run(() => savePhone(phone));
     app.onProfileChanged = (me) => _run(() => publishProfile(me));
+    // Foto profil dan tanda "akun dihapus" untuk semua avatar (lihat Profiles).
+    // Hanya selama akun ini masih masuk (tamu tidak boleh membaca profiles/, lihat firestore.rules).
+    Profiles.instance.loader = (id) async => _live ? ProfileInfo.fromMap((await _profiles.doc(id).get()).data()) : null;
   }
 
   /// Akun yang hook-nya dipasang [connect] atau [startPresence].
@@ -152,12 +156,18 @@ class FriendService {
   }
 
   /// Profil publik untuk pencarian akun. Dipanggil setiap login dan setiap profil diubah.
-  Future<void> publishProfile(Creator me) => _profiles.doc(uid).set({
-    'name': me.name,
-    'handle': me.handle,
-    'handleLower': me.handle.toLowerCase(),
-    'bio': me.bio,
-  });
+  /// Foto hanya alamat Cloudinary (foto yang belum terunggah tidak ditulis).
+  Future<void> publishProfile(Creator me) {
+    final photo = me.photo;
+    final url = photo != null && photo.startsWith('https://res.cloudinary.com/') ? photo : null;
+    return _profiles.doc(uid).set({
+      'name': me.name,
+      'handle': me.handle,
+      'handleLower': me.handle.toLowerCase(),
+      'bio': me.bio,
+      'photo': ?url,
+    });
+  }
 
   Person _person(String id, Map<String, dynamic>? m) =>
       Person(m?['name'] as String? ?? 'Pengguna', m?['handle'] as String? ?? '', tintOf(id), id);

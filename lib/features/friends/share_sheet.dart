@@ -179,7 +179,7 @@ class _FriendPick extends StatelessWidget {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  OnlineAvatar(p.name, size: 56, tint: p.tint, online: online && !picked),
+                  OnlineAvatar(p.name, size: 56, tint: p.tint, online: online && !picked, uid: p.id),
                   if (picked)
                     Positioned(
                       right: -2,

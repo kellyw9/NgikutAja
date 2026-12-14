@@ -28,7 +28,41 @@ class TripNotices {
   static const kindNoAccess = 'trip_no_access';
   static const kindRemoved = 'trip_removed';
 
+  /// Pemilik trip berganti ("Jadikan pemilik", atau pemilik menghapus akunnya). [kindOwnerLeft]: pemilik
+  /// lama sudah bukan anggota (akunnya dihapus atau keluar).
+  static const kindOwnerChanged = 'trip_owner_changed';
+  static const kindOwnerLeft = 'trip_owner_left';
+
   static String idFor(String tripId, int version) => 'trip_gone_${tripId}_v$version';
+
+  static String ownerIdFor(String tripId, int version) => 'trip_owner_${tripId}_v$version';
+
+  /// Id trip dari id pemberitahuan pergantian pemilik ([ownerIdFor]). Null untuk jenis lain.
+  static String? tripOfOwnerNotice(String id) {
+    if (!id.startsWith('trip_owner_')) return null;
+    final rest = id.substring('trip_owner_'.length);
+    final v = rest.lastIndexOf('_v');
+    return v <= 0 ? null : rest.substring(0, v);
+  }
+
+  /// [list] dengan pemberitahuan pemilik baru [ownerId] di depan, atau null kalau sudah ada.
+  static List<Activity>? addOwnerChange(
+    List<Activity> list, {
+    required String tripId,
+    required int version,
+    required String title,
+    required String ownerId,
+    required String ownerName,
+    required bool previousLeft,
+    required DateTime at,
+  }) {
+    final id = ownerIdFor(tripId, version);
+    if (list.any((a) => a.id == id)) return null;
+    return [
+      Activity(id: id, kind: previousLeft ? kindOwnerLeft : kindOwnerChanged, at: at, actorId: ownerId, actorName: ownerName, text: title),
+      ...list,
+    ].take(max).toList();
+  }
 
   static List<Activity> read(SharedPreferences prefs, String uid) {
     final raw = prefs.getString(_key(uid));

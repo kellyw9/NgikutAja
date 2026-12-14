@@ -825,7 +825,7 @@ class _PersonResult extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 8),
       child: Row(
         children: [
-          Avatar(p.name, size: 48, tint: p.tint),
+          Avatar(p.name, size: 48, tint: p.tint, uid: p.id),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

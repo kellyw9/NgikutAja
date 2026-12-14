@@ -83,7 +83,7 @@ class _AdoptPageState extends State<AdoptPage> {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      Avatar(it.creator.name, size: 36, tint: it.creator.tint),
+                      Avatar(it.creator.name, size: 36, tint: it.creator.tint, photo: it.creator.photo, uid: it.creator.id),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(

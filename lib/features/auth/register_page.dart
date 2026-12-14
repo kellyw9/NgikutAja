@@ -2,7 +2,10 @@ import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import '../../core/profile_rules.dart';
+import '../service/account_gate.dart';
 import '../service/auth_service.dart';
+import '../shell/home_shell.dart';
+import 'account_gate_page.dart';
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import 'login_page.dart';
@@ -70,7 +73,13 @@ class _RegisterPageState extends State<RegisterPage> {
     try {
       final user = await AuthService().registerWithEmail(normalizeName(name.text), email.text.trim(), pass.text);
       if (user != null && mounted) {
-        await syncAccount(AppScope.read(context), user, name: normalizeName(name.text));
+        // Profilnya dibuat di sini; AuthWrapper tidak perlu memeriksa gerbang akun ini.
+        registering.add(user.uid);
+        try {
+          await syncAccount(AppScope.read(context), user, name: normalizeName(name.text));
+        } finally {
+          registering.remove(user.uid);
+        }
       }
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
@@ -87,6 +96,37 @@ class _RegisterPageState extends State<RegisterPage> {
     }
   }
   
+  bool googleLoading = false;
+
+  /// Daftar dengan Google. Akun belum terdaftar: Lengkapi pendaftaran (username + Syarat & Ketentuan).
+  /// Sudah terdaftar: langsung masuk, dengan pesan. Sedang dihapus / setengah terhapus: AccountGatePage.
+  Future<void> _google() async {
+    if (googleLoading) return;
+    setState(() => googleLoading = true);
+    final app = AppScope.read(context);
+    final o = await googleEntry(app, fromRegister: true);
+    if (!mounted) return;
+    setState(() => googleLoading = false);
+    final a = o.account;
+    switch (o.next) {
+      case GoogleNext.stay:
+        final m = o.message;
+        if (m != null) showNgSnack(context, m, kind: m == 'Login dibatalkan' ? SnackKind.neutral : SnackKind.error);
+      case GoogleNext.home:
+        // Pesan dulu (ScaffoldMessenger aplikasi), baru pindah halaman: context halaman ini hilang setelahnya.
+        showNgSnack(context, 'Akun Google ini sudah terdaftar. Kamu langsung masuk.', kind: SnackKind.success);
+        if (widget.popOnSuccess) {
+          Navigator.pop(context);
+        } else {
+          resetTo(context, const HomeShell());
+        }
+      case GoogleNext.signup when a != null:
+        resetTo(context, GoogleSignupPage(account: a));
+      case GoogleNext.signup || GoogleNext.notRegistered || GoogleNext.gate:
+        resetTo(context, AccountGatePage(kind: app.gate?.kind ?? AccountGateKind.unregistered, account: a));
+    }
+  }
+
   @override
   void dispose() {
     for (final c in [name, email, pass, confirm]) {
@@ -226,6 +266,8 @@ class _RegisterPageState extends State<RegisterPage> {
                       const SizedBox(height: 20),
                       // Selalu bisa ditekan: menekan saat isian belum lengkap menampilkan error di setiap kolom.
                       NgButton('Buat akun', expand: true, loading: loading, onPressed: loading ? null : _submit),
+                      const SizedBox(height: 12),
+                      GoogleButton(label: googleLoading ? 'Sedang mendaftar...' : 'Daftar dengan Google', onTap: _google),
                       const SizedBox(height: 12),
                       Center(
                         child: Wrap(

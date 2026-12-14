@@ -32,6 +32,39 @@ class MembersPage extends StatelessWidget {
     }
   }
 
+  /// Pindahkan kepemilikan ke [m] (dengan konfirmasi). Pemilik lama (akun ini) jadi editor.
+  Future<void> _makeOwner(BuildContext context, Member m) async {
+    final app = AppScope.read(context);
+    final r = await showNgDialog(
+      context,
+      icon: 'key',
+      title: 'Jadikan ${m.first} pemilik?',
+      body: '${m.first} jadi pemilik "${trip.title}" dan bisa mengelola anggota. Kamu tetap di trip ini dengan akses "Bisa edit".',
+      actions: const [
+        DialogAction('Jadikan pemilik', value: true),
+        DialogAction('Batal'),
+      ],
+    );
+    if (r != true || !context.mounted) return;
+    try {
+      await app.transferOwner(trip, m);
+    } catch (e) {
+      if (!context.mounted) return;
+      showNgSnack(
+        context,
+        switch (e) {
+          FeatureNotActiveException() => FeatureNotActiveException.message,
+          OfflineException() => 'Tidak ada koneksi. Kepemilikan belum dipindahkan.',
+          TripConflictException() => 'Trip baru saja diubah anggota lain. Muat ulang lalu coba lagi.',
+          _ => 'Kepemilikan belum bisa dipindahkan. Coba lagi.',
+        },
+        kind: SnackKind.error,
+      );
+      return;
+    }
+    if (context.mounted) showNgSnack(context, '${m.first} sekarang pemilik trip ini.', kind: SnackKind.success);
+  }
+
   void _detail(BuildContext context, Member m) {
     final app = AppScope.read(context);
     showNgSheet<void>(
@@ -42,7 +75,7 @@ class MembersPage extends StatelessWidget {
           children: [
             Row(
               children: [
-                Avatar(m.name, size: 52, tint: m.tint),
+                Avatar(m.name, size: 52, tint: m.tint, uid: m.uid),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -68,6 +101,18 @@ class MembersPage extends StatelessWidget {
                 RadioRow(title: 'Edit', selected: m.role == MemberRole.editor, onTap: () => set(() => app.setRole(m, MemberRole.editor))),
               ],
             ),
+            // Hanya anggota yang sudah bergabung (punya akun) yang bisa jadi pemilik.
+            if (m.uid != null)
+              NgButton(
+                'Jadikan pemilik',
+                kind: BtnKind.secondary,
+                icon: 'key',
+                expand: true,
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _makeOwner(context, m);
+                },
+              ),
             NgButton(
               'Hapus dari trip',
               kind: BtnKind.dangerText,
@@ -250,7 +295,7 @@ class MembersPage extends StatelessWidget {
                       padding: const EdgeInsets.only(left: 14, right: 12),
                       child: Row(
                         children: [
-                          Avatar(trip.members[i].name, size: 36, tint: trip.members[i].tint),
+                          Avatar(trip.members[i].name, size: 36, tint: trip.members[i].tint, uid: trip.members[i].uid ?? trip.members[i].invitedUid),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -291,7 +336,7 @@ class MembersPage extends StatelessWidget {
                     padding: const EdgeInsets.only(left: 14, right: 4),
                     child: Row(
                       children: [
-                        Avatar(inv.toName, size: 36, tint: inv.toTint),
+                        Avatar(inv.toName, size: 36, tint: inv.toTint, uid: inv.toUid),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(

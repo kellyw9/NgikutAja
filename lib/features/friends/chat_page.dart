@@ -303,7 +303,9 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Profiles.instance, builder: (context, _) => _page(context));
+
+  Widget _page(BuildContext context) {
     final app = AppScope.of(context);
     final friend = app.isFriend(f.id);
     final all = app.chatWith(f.id);
@@ -392,6 +394,13 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _composer(AppState app, bool friend) {
     final bottom = MediaQuery.paddingOf(context).bottom;
+    // Akun yang sudah dihapus tidak bisa di-chat (rules juga menolak).
+    if (Profiles.instance.isDeleted(f.id)) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(kMargin, 12, kMargin, 12 + bottom),
+        child: Text('Akun ini sudah dihapus. Pesan tidak bisa dikirim.', style: AppText.body.muted),
+      );
+    }
     if (!friend) {
       return Padding(
         padding: EdgeInsets.fromLTRB(kMargin, 12, kMargin, 12 + bottom),
@@ -529,7 +538,7 @@ class _Header extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        OnlineAvatar(friend.name, size: 44, tint: friend.tint, online: online),
+                        OnlineAvatar(friend.name, size: 44, tint: friend.tint, online: online, uid: friend.id),
                         const SizedBox(height: 4),
                         Text(friend.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                         if (status != null) Text(status!, style: AppText.small.c(typing ? AppColors.primaryStrong : AppColors.muted), maxLines: 1),

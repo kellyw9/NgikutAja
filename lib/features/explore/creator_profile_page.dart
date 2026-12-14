@@ -21,7 +21,10 @@ class _CreatorProfilePageState extends State<CreatorProfilePage> {
   void initState() {
     super.initState();
     // Dibuka dari pencarian atau notifikasi (angka -1): bio dan angka dimuat di latar belakang.
-    AppScope.read(context).completeProfile(c);
+    final app = AppScope.read(context);
+    app.completeProfile(c);
+    // Foto dan tanda "akun dihapus" terbaru dari profiles/{uid}.
+    if (!app.seed.creators.containsKey(c.id) && c.id != app.me.id) Profiles.instance.refresh(c.id);
   }
 
   /// Daftar pengikut atau mengikuti akun ini. Tamu diminta masuk dulu.
@@ -34,15 +37,20 @@ class _CreatorProfilePageState extends State<CreatorProfilePage> {
   void _demoOnly() => showNgSnack(context, 'Daftar pengikut hanya tersedia untuk akun asli.');
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Profiles.instance, builder: (context, _) => _page(context));
+
+  Widget _page(BuildContext context) {
     final app = AppScope.of(context);
     final all = app.byCreator(c).where((x) => !x.isDraft).toList();
     final following = app.isFollowing(c);
+    // Akun yang dihapus: itinerary-nya tetap bisa dilihat dan diadopsi, tapi tidak bisa diikuti atau diajak berteman.
+    final deleted = c != app.me && Profiles.instance.isDeleted(c.id);
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
         actions: [
-          IconBtn('share', label: 'Bagikan profil', onTap: () => shareText('${c.name} (${c.handle}) menulis ${all.length} itinerary di NgikutAja.')),
+          if (!deleted)
+            IconBtn('share', label: 'Bagikan profil', onTap: () => shareText('${c.name} (${c.handle}) menulis ${all.length} itinerary di NgikutAja.')),
         ],
       ),
       body: ListView(
@@ -50,12 +58,17 @@ class _CreatorProfilePageState extends State<CreatorProfilePage> {
         children: [
           ProfileHead(
             p: c,
+            deleted: deleted,
             itins: all.length,
             // Creator contoh (tidak ada di server): angkanya bawaan seed, diketuk hanya memberi pesan.
             onFollowers: app.seed.creators.containsKey(c.id) ? _demoOnly : () => _people(true),
             onFollowing: app.seed.creators.containsKey(c.id) ? _demoOnly : () => _people(false),
             action: c == app.me
                 ? const SizedBox()
+                : deleted
+                ? (following
+                      ? NgButton('Berhenti mengikuti', kind: BtnKind.ghost, size: BtnSize.md, expand: true, onPressed: () => app.toggleFollow(c))
+                      : const SizedBox())
                 : Row(
                     children: [
                       Expanded(
