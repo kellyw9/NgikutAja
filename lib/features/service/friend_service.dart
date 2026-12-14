@@ -91,33 +91,44 @@ class FriendService {
       _db.collection('chats').doc(pairId(uid, friendId)).collection('messages');
 
   void connect(AppState app) {
-    app.onFriendRequest = (to) => _attempt('Permintaan pertemanan gagal dikirim', request(app.me, to));
+    _app = app;
+    app.onFriendRequest = (to) => _attempt('Permintaan pertemanan gagal dikirim', () => request(app.me, to));
     app.onFriendRequestCanceled = (to) {
       _asked.remove(to.id);
-      return _attempt('Permintaan pertemanan gagal dibatalkan', _request(uid, to.id).delete());
+      return _attempt('Permintaan pertemanan gagal dibatalkan', () => _request(uid, to.id).delete());
     };
-    app.onFriendAnswered = (r, accept) => _attempt('Permintaan pertemanan gagal dijawab', answer(app.me, r, accept: accept));
-    app.onUnfriend = (p) => _run(_friendships.doc(pairId(uid, p.id)).delete());
+    app.onFriendAnswered = (r, accept) => _attempt('Permintaan pertemanan gagal dijawab', () => answer(app.me, r, accept: accept));
+    app.onUnfriend = (p) => _run(() => _friendships.doc(pairId(uid, p.id)).delete());
     app.onMessageSent = (to, m) => _deliver(app, to, m);
-    app.onReact = (to, m, emoji) => _run(react(to.id, m.id, emoji));
-    app.onDeleteMessage = (to, m, last) => _run(deleteMessage(to.id, m, last));
-    app.onTyping = (to, typing) => _run(setTyping(to.id, typing));
-    app.onSeen = (id) => _run(markSeen(app, id));
-    app.onActivityVisibility = (visible) => _run(visible ? publishPresence(online: true) : _db.collection('presence').doc(uid).delete());
+    app.onReact = (to, m, emoji) => _run(() => react(to.id, m.id, emoji));
+    app.onDeleteMessage = (to, m, last) => _run(() => deleteMessage(to.id, m, last));
+    app.onTyping = (to, typing) => _run(() => setTyping(to.id, typing));
+    app.onSeen = (id) => _run(() => markSeen(app, id));
+    app.onActivityVisibility = (visible) => _run(() => visible ? publishPresence(online: true) : _db.collection('presence').doc(uid).delete());
     app.onWatchChat = messages;
     app.onSearchPeople = search;
     app.onFindByHandle = findByHandle;
     app.onMatchContacts = matchContacts;
-    app.onPhoneChanged = (phone) => _run(savePhone(phone));
-    app.onProfileChanged = (me) => _run(publishProfile(me));
+    app.onPhoneChanged = (phone) => _run(() => savePhone(phone));
+    app.onProfileChanged = (me) => _run(() => publishProfile(me));
   }
 
-  void _run(Future<void> job) => job.catchError((Object e) => debugPrint('Gagal menyimpan data teman: $e'));
+  /// Akun yang hook-nya dipasang [connect] atau [startPresence].
+  AppState? _app;
 
-  /// Tunggu [job]. Null = berhasil; gagal = alasan singkat untuk pengguna (detailnya hanya di log).
-  Future<String?> _attempt(String what, Future<void> job) async {
+  /// Akun ini masih masuk (bukan tamu, belum keluar): hanya saat itu layanan ini menulis.
+  bool get _live => _app?.writesAs(uid) ?? false;
+
+  /// Tulisan baru dibuat kalau akun ini masih masuk: setelah keluar (atau jadi tamu) hook lama tidak mengirim apa pun.
+  void _run(Future<void> Function() write) {
+    if (_live) write().catchError((Object e) => debugPrint('Gagal menyimpan data teman: $e'));
+  }
+
+  /// Jalankan [job]. Null = berhasil; gagal = alasan singkat untuk pengguna (detailnya hanya di log).
+  Future<String?> _attempt(String what, Future<void> Function() job) async {
+    if (!_live) return 'Masuk dulu untuk memakai fitur teman.';
     try {
-      await job;
+      await job();
       return null;
     } catch (e) {
       debugPrint('$what: $e');
@@ -129,6 +140,7 @@ class FriendService {
   /// permintaan baru muncul setelah berteman) dihapus. Dua arah boleh dihapus: rules mengizinkan
   /// pengirim maupun penerima. Hanya dokumen yang memang terlihat ada yang dihapus.
   void _tidy() {
+    if (!_live) return;
     final stale = [
       for (final id in _outIds.intersection(_friendIds)) '${uid}_$id',
       for (final id in _inIds.intersection(_friendIds)) '${id}_$uid',
@@ -152,6 +164,7 @@ class FriendService {
 
   /// Pantau teman dan permintaan secara langsung, supaya permintaan baru langsung terlihat.
   void watch(AppState app) {
+    _app = app;
     for (final w in _watchers) {
       w.cancel();
     }
@@ -300,6 +313,7 @@ class FriendService {
 
   /// Unggah foto atau suara kalau ada, simpan pesan, lalu minta backend mengabari teman.
   void _deliver(AppState app, Person to, ChatMessage m) {
+    if (!_live) return app.markSendState(to.id, m.id, SendState.failed);
     sendMessage(to.id, m, upload: app.onUploadMedia).then((_) {
       app.markSendState(to.id, m.id, SendState.sent);
       app.onPushEvent?.call({'kind': 'chat', 'friendId': to.id, 'messageId': m.id});
@@ -379,22 +393,23 @@ class FriendService {
   void startPresence(AppState app) {
     _life?.dispose();
     _beat?.cancel();
-    // Setelah keluar akun (atau ganti akun) penanda berhenti, supaya tidak menulis atas nama akun lama.
-    bool active() => app.uid == uid && app.settings['activity'] != false;
+    _app = app;
+    // Setelah keluar akun (atau ganti akun, atau jadi tamu) penanda berhenti, supaya tidak menulis atas nama akun lama.
+    bool active() => app.writesAs(uid) && app.settings['activity'] != false;
 
     void online() {
       if (!active()) return;
-      _run(publishPresence(online: true));
+      _run(() => publishPresence(online: true));
       _beat?.cancel();
       _beat = Timer.periodic(const Duration(minutes: 1), (t) {
-        if (app.uid != uid) return t.cancel();
-        if (active()) _run(publishPresence(online: true));
+        if (!app.writesAs(uid)) return t.cancel();
+        if (active()) _run(() => publishPresence(online: true));
       });
     }
 
     void offline() {
       _beat?.cancel();
-      if (active()) _run(publishPresence(online: false));
+      if (active()) _run(() => publishPresence(online: false));
     }
 
     _life = AppLifecycleListener(

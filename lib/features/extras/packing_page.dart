@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 
-/// 7.2 Packing List: centang, ubah nama, geser untuk hapus, tambah barang.
+/// 7.2 Packing List.
+/// - Semua anggota (termasuk viewer) mencentang. Centangnya PRIBADI ([Trip.packChecked]): A mencentang,
+///   B tidak ikut tercentang. Disimpan TripStore di trips/{tripId}/packChecks/{uid}.
+/// - Pemilik dan editor: tambah, ubah nama, geser untuk hapus barang; ubah nama dan hapus grup.
 class PackingPage extends StatefulWidget {
   const PackingPage({super.key, required this.trip});
   final Trip trip;
@@ -13,6 +16,9 @@ class PackingPage extends StatefulWidget {
 
 class _PackingPageState extends State<PackingPage> {
   final input = TextEditingController();
+
+  /// Grup tujuan barang baru. Grup yang belum ada dibuat saat barang pertamanya ditambahkan.
+  String _group = 'Lainnya';
 
   @override
   void dispose() {
@@ -25,14 +31,94 @@ class _PackingPageState extends State<PackingPage> {
     if (v.isEmpty) return;
     final t = widget.trip;
     AppScope.read(context).updateTrip(t, () {
-      var g = t.packing.where((g) => g.name == 'Lainnya').firstOrNull;
+      var g = t.packing.where((g) => g.name == _group).firstOrNull;
       if (g == null) {
-        g = PackGroup('Lainnya', []);
+        g = PackGroup(_group, []);
         t.packing.add(g);
       }
       g.items.add(PackItem(v));
     });
     input.clear();
+  }
+
+  Future<void> _pickGroup() async {
+    final c = TextEditingController();
+    final names = {'Lainnya', for (final g in widget.trip.packing) g.name};
+    final r = await showNgSheet<String>(
+      context,
+      title: 'Masukkan ke grup',
+      dispose: [c],
+      scroll: true,
+      builder: (ctx) => Gap(
+        16,
+        children: [
+          BoxList(
+            children: [
+              for (final n in names)
+                Tap(
+                  onTap: () => Navigator.pop(ctx, n),
+                  child: SizedBox(
+                    height: 48,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(n, style: AppText.body)),
+                          if (n == _group) const AppIcon('check', size: 18, color: AppColors.primaryStrong),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          NgField(label: 'Grup baru', hint: 'Mis. Perlengkapan mandi', controller: c),
+          NgButton('Pakai grup baru', kind: BtnKind.secondary, expand: true, onPressed: () => Navigator.pop(ctx, c.text.trim())),
+        ],
+      ),
+    );
+    if (r == null || r.isEmpty || !mounted) return;
+    setState(() => _group = r);
+  }
+
+  Future<void> _editGroup(PackGroup g) async {
+    final c = TextEditingController(text: g.name);
+    final r = await showNgSheet<String>(
+      context,
+      title: 'Ubah grup',
+      sub: '${g.items.length} barang',
+      dispose: [c],
+      builder: (ctx) => Gap(
+        16,
+        children: [
+          NgField(label: 'Nama grup', controller: c, autofocus: true),
+          NgButton('Simpan', expand: true, onPressed: () => Navigator.pop(ctx, c.text.trim())),
+          NgButton('Hapus grup beserta isinya', kind: BtnKind.dangerText, icon: 'delete', expand: true, onPressed: () => Navigator.pop(ctx, '')),
+        ],
+      ),
+    );
+    if (r == null || !mounted) return;
+    final app = AppScope.read(context);
+    final t = widget.trip;
+    if (r.isEmpty) {
+      final i = t.packing.indexOf(g);
+      if (!app.updateTrip(t, () => t.packing.remove(g))) return;
+      showNgSnack(
+        context,
+        'Grup ${g.name} dihapus.',
+        action: 'Urungkan',
+        onAction: () => app.updateTrip(t, () => t.packing.insert(i.clamp(0, t.packing.length), g)),
+      );
+      return;
+    }
+    if (r == g.name) return;
+    if (t.packing.any((x) => x != g && x.name == r)) {
+      showNgSnack(context, 'Grup $r sudah ada.', kind: SnackKind.error);
+      return;
+    }
+    final old = g.name;
+    app.updateTrip(t, () => g.name = r);
+    if (_group == old) setState(() => _group = r);
   }
 
   Future<void> _edit(PackGroup g, PackItem it) async {
@@ -54,6 +140,7 @@ class _PackingPageState extends State<PackingPage> {
     if (r.isEmpty) {
       _remove(g, it);
     } else {
+      // Id barang tetap, jadi centang semua anggota ikut pada nama barunya.
       AppScope.read(context).updateTrip(widget.trip, () => it.name = r);
     }
   }
@@ -73,9 +160,9 @@ class _PackingPageState extends State<PackingPage> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final t = widget.trip;
-    final all = t.packing.expand((g) => g.items).toList();
-    final done = all.where((x) => x.done).length;
-    // Viewer (Hanya lihat): daftar hanya dibaca.
+    final all = t.packCount;
+    final done = t.packedCount;
+    // Viewer (Hanya lihat): daftar hanya dibaca, tapi tetap bisa mencentang miliknya sendiri.
     final canEdit = app.canEdit(t);
     return Scaffold(
       backgroundColor: AppColors.ground,
@@ -87,23 +174,34 @@ class _PackingPageState extends State<PackingPage> {
             16,
             children: [
               Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text('$done dari ${all.length} barang siap', style: AppText.bodyStrong)),
-                      Text('${all.length - done} barang tersisa', style: AppText.small.muted),
+                      Expanded(child: Text('$done dari $all barang siap', style: AppText.bodyStrong)),
+                      Text('${all - done} barang tersisa', style: AppText.small.muted),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  Progress(all.isEmpty ? 0 : done / all.length),
+                  Progress(all == 0 ? 0 : done / all),
+                  if (app.isShared(t)) ...[
+                    const SizedBox(height: 6),
+                    Text('Centang hanya untukmu. Anggota lain mencentang bawaannya sendiri.', style: AppText.small.muted),
+                  ],
                 ],
               ),
-              if (all.isEmpty) Text(canEdit ? 'Belum ada barang. Tambahkan di kolom bawah.' : 'Belum ada barang.', style: AppText.body.muted),
+              if (all == 0) Text(canEdit ? 'Belum ada barang. Tambahkan di kolom bawah.' : 'Belum ada barang.', style: AppText.body.muted),
               for (final g in t.packing.where((g) => g.items.isNotEmpty))
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(g.name, style: AppText.bodyStrong),
+                    Row(
+                      children: [
+                        Expanded(child: Text(g.name, style: AppText.bodyStrong)),
+                        if (canEdit)
+                          IconBtn('edit', label: 'Ubah grup ${g.name}', size: 36, iconSize: 16, color: AppColors.muted, onTap: () => _editGroup(g)),
+                      ],
+                    ),
                     const SizedBox(height: 6),
                     BoxList(
                       inset: 42,
@@ -111,7 +209,7 @@ class _PackingPageState extends State<PackingPage> {
                       children: [
                         for (final it in g.items)
                           Dismissible(
-                            key: ObjectKey(it),
+                            key: ValueKey(it.id),
                             direction: canEdit ? DismissDirection.endToStart : DismissDirection.none,
                             background: Container(
                               color: AppColors.negative,
@@ -128,18 +226,18 @@ class _PackingPageState extends State<PackingPage> {
                             ),
                             onDismissed: (_) => _remove(g, it),
                             child: Semantics(
-                              checked: it.done,
+                              checked: t.isPacked(it),
                               child: Tap(
-                                onTap: canEdit ? () => app.updateTrip(t, () => it.done = !it.done) : null,
+                                onTap: () => app.togglePacked(t, it),
                                 child: SizedBox(
                                   height: 48,
                                   child: Padding(
                                     padding: const EdgeInsets.only(left: 12),
                                     child: Row(
                                       children: [
-                                        CheckMark(it.done),
+                                        CheckMark(t.isPacked(it)),
                                         const SizedBox(width: 10),
-                                        Expanded(child: Text(it.name, style: AppText.body.c(it.done ? AppColors.muted : AppColors.ink))),
+                                        Expanded(child: Text(it.name, style: AppText.body.c(t.isPacked(it) ? AppColors.muted : AppColors.ink))),
                                         if (canEdit)
                                           IconBtn(
                                             'edit',
@@ -148,7 +246,9 @@ class _PackingPageState extends State<PackingPage> {
                                             iconSize: 18,
                                             color: AppColors.muted,
                                             onTap: () => _edit(g, it),
-                                          ),
+                                          )
+                                        else
+                                          const SizedBox(width: 12),
                                       ],
                                     ),
                                   ),
@@ -161,22 +261,29 @@ class _PackingPageState extends State<PackingPage> {
                   ],
                 ),
               if (canEdit)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: NgField(
-                      controller: input,
-                      hint: 'Tambah barang bawaan...',
-                      icon: 'add',
-                      onSubmitted: (_) => _add(),
-                      textInputAction: TextInputAction.done,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextLink('Masuk ke grup: $_group', icon: 'keyboard_arrow_down', onTap: _pickGroup),
+                    const SizedBox(height: 8),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: NgField(
+                            controller: input,
+                            hint: 'Tambah barang bawaan...',
+                            icon: 'add',
+                            onSubmitted: (_) => _add(),
+                            textInputAction: TextInputAction.done,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconBtn('check', label: 'Tambahkan barang', bg: AppColors.ink, color: AppColors.white, size: 48, onTap: _add),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconBtn('check', label: 'Tambahkan barang', bg: AppColors.ink, color: AppColors.white, size: 48, onTap: _add),
-                ],
-              ),
+                  ],
+                ),
             ],
           ),
         ],

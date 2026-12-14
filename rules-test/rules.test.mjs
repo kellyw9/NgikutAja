@@ -614,3 +614,80 @@ describe('DITOLAK', () => {
     });
   });
 });
+
+// ------------------------------------------------------------------ centang packing per anggota
+// TripStore._checks (trip_store.dart): trips/{tripId}/packChecks/{uid} = { ids, updatedAt }.
+describe('Centang packing (packChecks)', () => {
+  const checks = (ids = ['p1']) => ({ ids, updatedAt: serverTimestamp() });
+  const mine = (uid, tripId = 'trip1') => doc(db(uid), `trips/${tripId}/packChecks/${uid}`);
+
+  beforeEach(() =>
+    seed(async (s) => {
+      await setDoc(doc(s, 'trips/trip1'), tripDoc({ alice: 'owner', bob: 'editor', vera: 'viewer' }));
+      await setDoc(doc(s, 'trips/trip1/packChecks/alice'), { ids: ['p1'], updatedAt: Timestamp.now() });
+      await setDoc(doc(s, 'trips/trip1/packChecks/vera'), { ids: ['p2'], updatedAt: Timestamp.now() });
+      await setDoc(doc(s, 'trips/solo'), tripDoc({ alice: 'owner' }));
+    }),
+  );
+
+  it('BOLEH: viewer mencentang miliknya sendiri', async () => {
+    await assertSucceeds(setDoc(mine('vera'), checks(['p1', 'p3'])));
+  });
+
+  it('BOLEH: pemilik trip pribadi (tanpa anggota lain) mencentang', async () => {
+    await assertSucceeds(setDoc(mine('alice', 'solo'), checks()));
+  });
+
+  it('BOLEH: anggota membaca centang anggota lain di trip yang sama', async () => {
+    await assertSucceeds(getDoc(doc(db('bob'), 'trips/trip1/packChecks/vera')));
+  });
+
+  it('BOLEH: keluar dari trip dan menghapus centang sendiri dalam satu batch', async () => {
+    const d = db('vera');
+    const batch = writeBatch(d);
+    batch.delete(doc(d, 'trips/trip1/packChecks/vera'));
+    batch.update(doc(d, 'trips/trip1'), leaveUpdate('vera'));
+    await assertSucceeds(batch.commit());
+  });
+
+  it('DITOLAK: menulis centang milik orang lain', async () => {
+    await assertFails(setDoc(doc(db('vera'), 'trips/trip1/packChecks/alice'), checks()));
+  });
+
+  it('DITOLAK: menghapus centang milik orang lain (pemilik trip pun tidak)', async () => {
+    await assertFails(deleteDoc(doc(db('alice'), 'trips/trip1/packChecks/vera')));
+  });
+
+  it('DITOLAK: bukan anggota membaca atau menulis', async () => {
+    await assertFails(getDoc(doc(db('mallory'), 'trips/trip1/packChecks/alice')));
+    await assertFails(setDoc(mine('mallory'), checks()));
+  });
+
+  it('DITOLAK: mantan anggota menulis, membaca, atau menghapus centangnya', async () => {
+    await assertSucceeds(updateDoc(doc(db('vera'), 'trips/trip1'), leaveUpdate('vera')));
+    await assertFails(setDoc(mine('vera'), checks()));
+    await assertFails(getDoc(mine('vera')));
+    await assertFails(deleteDoc(mine('vera')));
+  });
+
+  it('DITOLAK: trip sudah dihapus', async () => {
+    await assertSucceeds(deleteDoc(doc(db('alice'), 'trips/trip1')));
+    await assertFails(getDoc(mine('alice')));
+    await assertFails(setDoc(mine('alice'), checks()));
+  });
+
+  it('DITOLAK: kunci tambahan atau ids bukan list', async () => {
+    await assertFails(setDoc(mine('vera'), { ...checks(), done: true }));
+    await assertFails(setDoc(mine('vera'), { ids: 'p1', updatedAt: serverTimestamp() }));
+  });
+
+  it('DITOLAK: viewer mengubah daftar barang di dokumen trip', async () => {
+    await assertFails(
+      updateDoc(doc(db('vera'), 'trips/trip1'), {
+        packing: [{ name: 'Pakaian', items: [{ id: 'p1', name: 'Kaos kaki', done: false }] }],
+        version: increment(1),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+});

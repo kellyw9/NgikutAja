@@ -84,16 +84,17 @@ class DataService {
 
   /// Simpan setiap aksi pengguna di aplikasi ke Firestore.
   void connect(AppState app) {
+    _app = app;
     app.onPublished = (it) => _publishAndReport(app, it);
-    app.onVideoUploaded = (it) => _run(_db.collection('itineraries').doc(it.id).update({'video': it.video, 'cover': it.cover}));
-    app.onFollowChanged = (c, on) => _run(
+    app.onVideoUploaded = (it) => _run(() => _db.collection('itineraries').doc(it.id).update({'video': it.video, 'cover': it.cover}));
+    app.onFollowChanged = (c, on) => _run(() =>
       setFollow(app.me, c, on).then((_) {
         if (on) app.onPushEvent?.call({'kind': 'follow', 'targetUid': c.id});
       }),
     );
-    app.onWishChanged = (id, on) => _run(setWish(id, on));
-    app.onPaymentChanged = (tx) => _run(savePayment(tx));
-    app.onAdopted = (it, sample) => _run(addAdoption(it.id, sample));
+    app.onWishChanged = (id, on) => _run(() => setWish(id, on));
+    app.onPaymentChanged = (tx) => _run(() => savePayment(tx));
+    app.onAdopted = (it, sample) => _run(() => addAdoption(it.id, sample));
     app.onRefreshFeed = () => refreshFeed(app);
     app.onFetchItinerary = (id) => fetchItinerary(app, id);
     app.onLoadPeople = (id, {required followers}) => peopleOf(id, followers: followers);
@@ -106,9 +107,15 @@ class DataService {
     }
   }
 
+  /// Akun yang hook-nya dipasang [connect].
+  AppState? _app;
+
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
-  void _run(Future<void> job) {
-    job.catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
+  /// Tulisan baru dibuat kalau akun ini masih masuk: setelah keluar (atau jadi tamu) hook lama tidak mengirim apa pun.
+  void _run(Future<void> Function() write) {
+    final app = _app;
+    if (app == null || !app.writesAs(uid)) return;
+    write().catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
   }
 
   void _notify(String message) => showSyncMessage(message);
@@ -244,6 +251,7 @@ class DataService {
   /// Ubah itinerary: foto dan video baru diunggah dulu (sama seperti publish), lalu disimpan.
   /// Melempar kalau gagal, supaya layar tetap di editor dan perubahan tidak hilang.
   Future<void> _saveEdit(AppState app, Itinerary copy) async {
+    if (!app.writesAs(uid)) throw StateError('Masuk dulu untuk menyimpan perubahan itinerary.');
     final prepare = app.onPreparePhotos;
     if (prepare != null) {
       final localVideo = copy.video?.startsWith('vid:') ?? false;
@@ -257,6 +265,7 @@ class DataService {
 
   /// Publish memberi kabar di layar, supaya kegagalan tidak diam-diam.
   Future<void> _publishAndReport(AppState app, Itinerary it) async {
+    if (!app.writesAs(uid)) return;
     // Foto diunggah dulu (Cloudinary), supaya dokumen publik menyimpan alamat foto, bukan isinya.
     // Paling lama satu menit; foto yang belum selesai disimpan dengan cara lama.
     final prepare = app.onPreparePhotos;
@@ -277,7 +286,7 @@ class DataService {
       _notify('Itinerary tersimpan di server.');
     } on TimeoutException {
       _notify('Itinerary belum terkirim ke server. Cek koneksi internet.');
-      _run(job);
+      _run(() => job);
     } catch (e) {
       showSyncMessage('Itinerary belum terkirim ke server. ${serverReason(e)}', error: e);
     }

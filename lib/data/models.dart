@@ -433,15 +433,37 @@ class Expense {
   String? receipt;
 }
 
+/// Barang di packing list. [id] tetap selama barang ada (tidak berubah saat diganti nama atau diurutkan ulang),
+/// karena centang setiap anggota disimpan per id di trips/{tripId}/packChecks/{uid}.
 class PackItem {
-  PackItem(this.name, [this.done = false]);
+  /// [legacyDone]: centang format lama (field 'done' di dokumen trip, satu centang untuk semua anggota).
+  /// Hanya dibaca untuk dipindah ke centang pemilik; centang baru ada di [Trip.packChecked].
+  PackItem(this.name, [this.legacyDone = false, String? id]) : id = id ?? newPackId();
+  final String id;
   String name;
-  bool done;
+  bool legacyDone;
+}
+
+int _packSeq = 0;
+
+/// Id barang baru: waktu + urutan di HP ini, supaya dua barang yang dibuat bersamaan tetap beda.
+String newPackId() => 'p${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${(_packSeq++).toRadixString(36)}';
+
+/// Id tetap untuk barang lama yang tersimpan tanpa id. Dihitung dari nama grup, nama barang, dan urutan
+/// kemunculan nama yang sama di grup itu (bukan posisi), jadi semua HP yang memuat dokumen yang sama
+/// mendapat id yang sama, sebelum ada yang menyimpan ulang daftar dengan id.
+String legacyPackId(String group, String name, int occurrence) {
+  // FNV-1a 32-bit: String.hashCode Dart tidak dijamin sama antar-proses.
+  var h = 0x811c9dc5;
+  for (final c in utf8.encode('$group\u0000$name\u0000$occurrence')) {
+    h = ((h ^ c) * 0x01000193) & 0xffffffff;
+  }
+  return 'l${h.toRadixString(36)}';
 }
 
 class PackGroup {
   PackGroup(this.name, this.items);
-  final String name;
+  String name;
   final List<PackItem> items;
 }
 
@@ -549,6 +571,7 @@ class Trip {
     List<Member>? members,
     List<Expense>? expenses,
     List<PackGroup>? packing,
+    Set<String>? packChecked,
     Map<String, String>? checkins,
     List<TripPhoto>? photos,
     Map<int, JournalEntry>? journal,
@@ -569,6 +592,8 @@ class Trip {
        members = members ?? [],
        expenses = expenses ?? [],
        packing = packing ?? [],
+       // Belum ada centang pribadi: pakai centang format lama (lihat [PackItem.legacyDone]).
+       packChecked = packChecked ?? {for (final g in packing ?? const <PackGroup>[]) for (final i in g.items) if (i.legacyDone) i.id},
        checkins = checkins ?? {},
        photos = photos ?? [],
        journal = journal ?? {};
@@ -599,6 +624,16 @@ class Trip {
   List<Member> members;
   List<Expense> expenses;
   List<PackGroup> packing;
+
+  /// Centang packing list milik akun yang sedang masuk (id barang). Bukan bagian isi trip: setiap anggota,
+  /// termasuk viewer, punya centangnya sendiri di trips/{tripId}/packChecks/{uid}. Id barang yang sudah
+  /// dihapus diabaikan saat menghitung.
+  final Set<String> packChecked;
+
+  bool isPacked(PackItem i) => packChecked.contains(i.id);
+  Iterable<PackItem> get packItems => packing.expand((g) => g.items);
+  int get packCount => packItems.length;
+  int get packedCount => packItems.where(isPacked).length;
 
   /// Kunci "hari-indeks" -> jam check-in, misalnya "0-1": "09.42".
   Map<String, String> checkins;

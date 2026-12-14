@@ -614,6 +614,27 @@ service cloud.firestore {
 
       allow delete: if signedIn()
                     && resource.data.ownerId == request.auth.uid;
+
+      // Centang packing list per anggota: trips/{tripId}/packChecks/{uid} berisi ids (id barang) dan updatedAt.
+      // Terpisah dari dokumen trip, jadi mencentang tidak menaikkan version trip. Dibaca anggota trip; ditulis
+      // dan dihapus hanya oleh pemiliknya sendiri selama masih anggota (termasuk viewer).
+      // Keanggotaan dibaca dari dokumen trip SEBELUM tulisan ini (get), jadi dalam satu batch dengan keluar
+      // dari trip, centang sendiri masih boleh dihapus. Trip dihapus atau sudah bukan anggota: ditolak.
+      match /packChecks/{uid} {
+        function tripMember() {
+          let trip = /databases/$(database)/documents/trips/$(tripId);
+          return exists(trip) && request.auth.uid in get(trip).data.memberIds;
+        }
+        allow read: if signedIn() && tripMember();
+        allow create, update: if signedIn()
+                              && request.auth.uid == uid
+                              && tripMember()
+                              && request.resource.data.keys().hasOnly(['ids', 'updatedAt'])
+                              && request.resource.data.ids is list
+                              && request.resource.data.ids.size() <= 500
+                              && request.resource.data.updatedAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == uid && tripMember();
+      }
     }
 
     // ---------- Undangan trip bersama ----------

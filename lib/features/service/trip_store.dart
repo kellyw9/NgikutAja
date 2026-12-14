@@ -108,8 +108,10 @@ class TripStore {
         debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
       }
     }
+    await store._loadChecks(trips, local);
     if (!store._current) return; // sudah logout atau ganti akun saat masih memuat
     app
+      ..onPackChecked = store.savePackChecks
       ..onSaveTripNow = store.saveNow
       ..onReloadTrip = store.reload
       ..onFetchTrip = store.fetch
@@ -294,6 +296,8 @@ class TripStore {
       _remember(t);
     } else {
       _remember(fresh);
+      await _loadChecks([fresh], const {});
+      if (!_current) return;
       app.trips.insert(0, fresh);
     }
     app.touch();
@@ -307,6 +311,9 @@ class TripStore {
     if (t.ownerId == null || t.ownerId == uid) throw StateError('Pemilik tidak bisa keluar dari tripnya sendiri.');
     // Tulisan yang masih antre untuk trip ini diselesaikan dulu (hasilnya tidak penting lagi).
     await (_writing[t.id] ?? Future<void>.value()).catchError((_) {});
+    // Centang packing sendiri dihapus selagi masih anggota (sesudahnya rules menolak). Terpisah dari batch keluar,
+    // supaya keluar tetap bisa walau rules packChecks belum aktif di server.
+    await _checks(t.id).delete().timeout(const Duration(seconds: 10)).catchError((Object e) => debugPrint('Centang packing ${t.id} tidak dihapus: $e'));
     try {
       final batch = _db.batch()
         ..update(_trips.doc(t.id), {
@@ -443,6 +450,67 @@ class TripStore {
     }
   }
 
+  // ---------------------------------------------------------------- CENTANG PACKING
+
+  /// Centang packing list akun ini: trips/{tripId}/packChecks/{uid} berisi `ids` (id barang) dan updatedAt.
+  /// Terpisah dari dokumen trip, jadi mencentang tidak menaikkan version dan tidak bentrok dengan simpanan editor.
+  fs.DocumentReference<_Json> _checks(String tripId) => _trips.doc(tripId).collection('packChecks').doc(uid);
+
+  Future<void> _loadChecks(List<Trip> trips, Map<String, _Json> local) =>
+      Future.wait([for (final t in trips) _loadChecksOf(t, local[t.id])]);
+
+  /// Urutan sumber: dokumen packChecks (server atau cache Firestore), salinan offline di HP, lalu centang
+  /// format lama (hanya pemilik; sudah terisi dari dokumen trip). Kalau server memastikan dokumennya belum ada,
+  /// centang yang dipakai ditulis sekali; centang format lama milik pemilik dianggap sudah dipindah.
+  Future<void> _loadChecksOf(Trip t, _Json? local) async {
+    fs.DocumentSnapshot<_Json>? snap;
+    try {
+      snap = await _checks(t.id).get().timeout(const Duration(seconds: 10));
+    } catch (e) {
+      debugPrint('Centang packing ${t.id} belum bisa dimuat: $e');
+    }
+    final ids = snap?.data()?['ids'];
+    if (ids is List) {
+      t.packChecked
+        ..clear()
+        ..addAll(ids.whereType<String>());
+      return;
+    }
+    final saved = local?['packChecked'];
+    if (saved is List) {
+      t.packChecked
+        ..clear()
+        ..addAll(saved.whereType<String>());
+    }
+    final absent = snap != null && !snap.exists && !snap.metadata.isFromCache;
+    if (!absent || t.packChecked.isEmpty || !_current) return;
+    try {
+      await _checks(t.id).set(_checksDoc(t)).timeout(const Duration(seconds: 10));
+      // Pindah selesai: 'done' lama tidak dibaca lagi dan ditulis false pada simpan trip berikutnya.
+      if (t.ownerId == null || t.ownerId == uid) {
+        for (final i in t.packItems) {
+          i.legacyDone = false;
+        }
+      }
+    } catch (e) {
+      debugPrint('Centang packing ${t.id} belum dipindah: $e');
+    }
+  }
+
+  _Json _checksDoc(Trip t) => {'ids': t.packChecked.toList()..sort(), 'updatedAt': fs.FieldValue.serverTimestamp()};
+
+  /// Simpan centang akun ini (semua peran, termasuk viewer). Trip yang belum pernah ditulis ke server menunggu
+  /// tulisan pertamanya, karena rules memeriksa keanggotaan dari dokumen trip. Offline: diantre SDK Firestore,
+  /// dan centangnya tetap ada di HP serta salinan offline. Ditolak (mis. rules belum aktif): hanya dicatat.
+  void savePackChecks(Trip t) {
+    if (!_current) return;
+    final doc = _checksDoc(t);
+    Future<void> write() => _checks(t.id).set(doc);
+    final first = _existing.contains(t.id) ? null : _writing[t.id];
+    (first == null ? write() : first.catchError((_) {}).then((_) => write()))
+        .catchError((Object e) => debugPrint('Centang packing ${t.id} belum tersimpan: $e'));
+  }
+
   // ---------------------------------------------------------------- SIMPAN
 
   /// Isi yang akan ditulis akun ini, sebagai teks pembanding. Null = akun ini tidak menulis (viewer).
@@ -511,6 +579,9 @@ class TripStore {
         if (app.itineraries.any((x) => x.id == id)) continue;
         _run(key, _userCol('drafts').doc(id).delete());
       } else if (_owned.remove(id)) {
+        // Centang sendiri dihapus dulu (rules memeriksa keanggotaan dari dokumen trip, jadi harus sebelum tripnya).
+        // Centang anggota lain tidak bisa dihapus dari HP ini: tertinggal tanpa trip dan tidak bisa dibaca siapa pun.
+        _checks(id).delete().catchError((Object e) => debugPrint('Centang packing $id tidak dihapus: $e'));
         _run(key, _trips.doc(id).delete());
       }
     }
@@ -523,7 +594,8 @@ class TripStore {
     final prefs = _prefs;
     if (prefs == null) return;
     final copy = {
-      for (final t in app.trips.where((t) => t.offline)) t.id: {..._tripContent(t), ..._membership(t), 'version': t.version},
+      for (final t in app.trips.where((t) => t.offline))
+        t.id: {..._tripContent(t), ..._membership(t), 'version': t.version, 'packChecked': t.packChecked.toList()..sort()},
     };
     final text = jsonEncode(_sorted(copy));
     if (text == _offlineSaved) return;
@@ -748,11 +820,27 @@ class TripStore {
   }
 }
 
+/// Grup packing list. Barang lama tanpa id diberi [legacyPackId], yang sama di semua HP.
+PackGroup _packGroupFrom(_Json g) {
+  final name = g['name'] as String;
+  final seen = <String, int>{};
+  return PackGroup(name, [
+    for (final i in _maps(g['items']))
+      PackItem(
+        i['name'] as String,
+        i['done'] as bool? ?? false,
+        i['id'] as String? ?? legacyPackId(name, i['name'] as String, seen.update(i['name'] as String, (n) => n + 1, ifAbsent: () => 0)),
+      ),
+  ]);
+}
+
 /// Trip dari dokumen trips/{id} (format baru).
 Trip _tripFromDoc(String id, _Json m, AppState app) {
   final t = _tripFrom(id, m, app)
     ..ownerId = m['ownerId'] as String?
     ..version = (m['version'] as num?)?.toInt() ?? 0;
+  // Centang format lama milik pemilik trip, bukan milik anggota lain.
+  if (t.ownerId != null && t.ownerId != app.uid) t.packChecked.clear();
   final roles = Map<String, dynamic>.from(m['roles'] as Map? ?? const {});
   final info = Map<String, dynamic>.from(m['memberInfo'] as Map? ?? const {});
   t.members = [
@@ -915,7 +1003,8 @@ _Json _tripContent(Trip t) => _withPhotos((photos) => {
       {
         'name': g.name,
         'items': [
-          for (final i in g.items) {'name': i.name, 'done': i.done},
+          // 'done' tetap ditulis (centang format lama) supaya HP dengan kode lama masih bisa membaca trip ini.
+          for (final i in g.items) {'id': i.id, 'name': i.name, 'done': i.legacyDone},
         ],
       },
   ],
@@ -1025,7 +1114,7 @@ Trip _tripFrom(String id, _Json m, AppState app) {
     ],
     packing: [
       for (final g in _maps(m['packing']))
-        PackGroup(g['name'] as String, [for (final i in _maps(g['items'])) PackItem(i['name'] as String, i['done'] as bool)]),
+        _packGroupFrom(g),
     ],
     checkins: Map<String, String>.from(m['checkins'] as Map? ?? const {}),
     photos: [

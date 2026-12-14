@@ -29,14 +29,19 @@ class InviteService {
   fs.CollectionReference<_Json> get _invites => _db.collection('invites');
 
   void connect(AppState app) {
+    // Setelah keluar akun (atau jadi tamu) hook lama tidak menulis apa pun.
+    const out = 'Masuk dulu untuk mengatur undangan trip.';
     app
-      ..onSendInvite = send
-      ..onCancelInvite = ((i) => _invites.doc(i.id).delete().timeout(const Duration(seconds: 15)))
-      ..onAnswerTripInvite = ((i, accept) => accept ? acceptInvite(app, i) : declineInvite(i))
-      ..onMemberRemoved = ((t, m) => _invites
-          .doc(TripInvite.docId(t.id, m.uid!))
-          .delete()
-          .catchError((Object e) => debugPrint('Undangan anggota yang dikeluarkan tidak dihapus: $e')));
+      ..onSendInvite = ((i) => app.writesAs(uid) ? send(i) : Future.error(StateError(out)))
+      ..onCancelInvite = ((i) => app.writesAs(uid) ? _invites.doc(i.id).delete().timeout(const Duration(seconds: 15)) : Future.error(StateError(out)))
+      ..onAnswerTripInvite = ((i, accept) async => !app.writesAs(uid) ? out : accept ? acceptInvite(app, i) : declineInvite(i))
+      ..onMemberRemoved = ((t, m) {
+        if (!app.writesAs(uid)) return;
+        _invites
+            .doc(TripInvite.docId(t.id, m.uid!))
+            .delete()
+            .catchError((Object e) => debugPrint('Undangan anggota yang dikeluarkan tidak dihapus: $e'));
+      });
   }
 
   /// Tulis undangan pending. Mengundang ulang orang yang pernah menolak menimpa dokumen yang sama.

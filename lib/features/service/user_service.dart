@@ -323,7 +323,7 @@ void _syncData(AppState app, String uid) {
 
   app.addListener(onChange);
   app.onInterestsChanged = (picked) {
-    if (app.uid != uid) return;
+    if (!app.writesAs(uid)) return;
     UserService().updateProfile(uid, interests: picked).catchError((Object e) => debugPrint('Gagal menyimpan minat: $e'));
   };
   final data = DataService(uid)..connect(app);

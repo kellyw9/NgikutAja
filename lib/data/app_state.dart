@@ -289,6 +289,11 @@ class AppState extends ChangeNotifier {
   String? _uid;
   String? get uid => _uid;
 
+  /// Layanan milik akun [uid] boleh menulis ke server: akun itu masih masuk dan bukan tamu.
+  /// Hook layanan tetap terpasang setelah keluar akun (lalu jadi tamu), jadi setiap tulisan dicek di sini dulu.
+  /// [_uid] null = akun contoh di memori (tes), yang tidak membedakan uid.
+  bool writesAs(String uid) => uid.isNotEmpty && loggedIn && !guest && (_uid ?? uid) == uid;
+
   /// Akun ini harus memilih username baru: username lamanya sudah diklaim akun lain, tidak sah menurut
   /// aturan baru, atau termasuk cadangan. Diisi UserService.claimOnLogin; halaman Pilih username menyusul.
   bool needsHandle = false;
@@ -1542,6 +1547,18 @@ class AppState extends ChangeNotifier {
     change();
     notifyListeners();
     return true;
+  }
+
+  /// Disambungkan TripStore: simpan centang packing list akun ini (trips/{tripId}/packChecks/{uid}).
+  void Function(Trip t)? onPackChecked;
+
+  /// Centang atau batalkan [i] untuk akun ini saja. Semua anggota boleh, termasuk viewer: centang bukan isi
+  /// trip, jadi tidak lewat [updateTrip] dan tidak mengubah dokumen trip maupun version-nya.
+  void togglePacked(Trip t, PackItem i) {
+    if (!t.packChecked.remove(i.id)) t.packChecked.add(i.id);
+    // Pendengar dulu: trip yang baru dibuat di sesi ini masuk antrean tulis, lalu centangnya menunggu di belakangnya.
+    notifyListeners();
+    onPackChecked?.call(t);
   }
 
   void checkIn(Trip t, int day, int i) {

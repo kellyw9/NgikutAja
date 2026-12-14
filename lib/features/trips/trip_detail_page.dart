@@ -264,9 +264,8 @@ class _TripDetailPageState extends State<TripDetailPage> {
     String toolSub(String key) => switch (key) {
       'split' => t.expenses.isEmpty ? 'Belum ada pengeluaran' : '${t.expenses.length} pengeluaran, ${rp(t.expenseTotal)}',
       'pack' =>
-        t.packing.isEmpty
-            ? 'Belum ada barang'
-            : '${t.packing.fold(0, (a, g) => a + g.items.where((x) => x.done).length)} dari ${t.packing.fold(0, (a, g) => a + g.items.length)} barang siap',
+        // Centang milik akun ini saja (lihat Trip.packChecked).
+        t.packCount == 0 ? 'Belum ada barang' : '${t.packedCount} dari ${t.packCount} barang siap',
       'tips' => tips.isEmpty ? 'Belum ada tips untuk ${t.city}' : '${tips.length} tips untuk ${t.city}',
       'journal' => t.journal.isEmpty ? 'Ditulis saat trip berjalan' : '${t.journal.length} catatan harian',
       'photo' => t.photos.isEmpty ? 'Belum ada foto' : '${t.photos.length} foto',

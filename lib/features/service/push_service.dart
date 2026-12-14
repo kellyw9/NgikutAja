@@ -58,9 +58,12 @@ class PushService {
   /// Sambungkan hook AppState lalu daftarkan HP ini. Kegagalan FCM tidak mengganggu aplikasi.
   void connect(AppState app) {
     app.onSettingChanged = (key, _) {
+      if (!app.writesAs(uid)) return;
       if (key == 'social' || key == 'chat' || key == 'payments') savePrefs(app).catchError((Object e) => debugPrint('Gagal menyimpan pilihan notifikasi: $e'));
     };
-    app.onPushEvent = (event) => sendEvent(event);
+    app.onPushEvent = (event) {
+      if (app.writesAs(uid)) sendEvent(event);
+    };
     app.onSigningOut = removeToken;
     _openChat = () => app.openChatWith;
     if (api.isEmpty || kIsWeb) return;
@@ -76,6 +79,8 @@ class PushService {
       await _local
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
           ?.createNotificationChannel(_channel);
+      // Dialog izin bisa lama terbuka: akun sudah keluar = tidak ada yang ditulis.
+      if (!app.writesAs(uid)) return;
       await savePrefs(app);
       if (perm.authorizationStatus == AuthorizationStatus.denied) return;
       // getToken dan onTokenRefresh ditandai usang di firebase_messaging 17 (diganti register dan
@@ -83,10 +88,13 @@ class PushService {
       // ke token pendaftaran, jadi yang dipakai tetap token biasa.
       // ignore: deprecated_member_use
       final token = await m.getToken();
-      if (token != null) await saveToken(token);
+      if (token != null && app.writesAs(uid)) await saveToken(token);
       await _refreshSub?.cancel();
       // ignore: deprecated_member_use
-      _refreshSub = m.onTokenRefresh.listen((t) => saveToken(t).catchError((Object e) => debugPrint('Gagal menyimpan token FCM: $e')));
+      // Token baru setelah keluar akun (atau jadi tamu) tidak ditulis ke dokumen akun lama.
+      _refreshSub = m.onTokenRefresh.listen((t) {
+        if (app.writesAs(uid)) saveToken(t).catchError((Object e) => debugPrint('Gagal menyimpan token FCM: $e'));
+      });
       await _foregroundSub?.cancel();
       // Saat aplikasi terbuka, Android tidak menampilkan push sendiri: ditampilkan lewat notifikasi lokal.
       _foregroundSub = FirebaseMessaging.onMessage.listen(_showForeground);
