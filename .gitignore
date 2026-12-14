@@ -46,6 +46,8 @@ app.*.map.json
 
 # Pengaturan build lokal (alamat backend, client id Jamendo). Jangan di-commit.
 dart_defines.json
+# Kunci akun layanan Firebase Admin untuk skrip impor (scripts/import_trips.js). Jangan di-commit.
+serviceAccountKey*.json
 
 # Arsip zip di folder utama. Jangan di-commit.
 /*.zip
