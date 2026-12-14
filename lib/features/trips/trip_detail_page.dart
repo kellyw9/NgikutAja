@@ -60,8 +60,10 @@ class _TripDetailPageState extends State<TripDetailPage> {
         final c = await showNgDialog(
           context,
           icon: 'sync',
-          title: 'Jadwal trip berbeda',
-          body: 'Itinerary asalnya milikmu sendiri, dan jadwal trip ini berbeda darinya. Pakai jadwal mana untuk diubah?',
+          title: 'Perbarui itinerary aslimu?',
+          body: 'Trip ini diadopsi dari itinerary milikmu sendiri, jadi yang diterbitkan adalah pembaruan itinerary itu, '
+              'bukan itinerary baru. Jadwal trip ini (termasuk hasil Customize) berbeda dari itinerary aslinya. '
+              'Pakai jadwal yang mana?',
           actions: const [
             DialogAction('Pakai jadwal dari trip ini', kind: BtnKind.primary, value: true),
             DialogAction('Ubah itinerary asal apa adanya', value: false),
@@ -70,7 +72,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
         if (c is! bool || !mounted) return;
         useTrip = c;
       }
-      showNgSnack(context, 'Itinerary asalnya milikmu sendiri, jadi cukup diubah.');
+      showNgSnack(context, 'Kamu memperbarui itinerary aslimu. Simpan perubahan untuk menerbitkannya.');
       final copy = own.copyForEdit();
       if (useTrip) app.takeTripSchedule(copy, t);
       app.editing = copy;

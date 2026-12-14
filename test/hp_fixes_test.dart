@@ -651,6 +651,80 @@ void main() {
     });
   });
 
+  group('Draft yang sudah ada: tanya saat keluar kalau ada perubahan', () {
+    Future<Itinerary> openDraft(WidgetTester tester, AppState s, {List<bool Function()>? closed}) async {
+      final d = s.drafts.first;
+      final c = await open(tester, s, CreateItineraryPage(draft: d));
+      closed?.add(c);
+      return d;
+    }
+
+    testWidgets('Tanpa perubahan: keluar tanpa ditanya', (tester) async {
+      await phone(tester);
+      final s = newState();
+      final closed = <bool Function()>[];
+      await openDraft(tester, s, closed: closed);
+      await tester.tap(iconBtn('Kembali'));
+      await tester.pumpAndSettle();
+      expect(find.text('Simpan perubahan draft?'), findsNothing);
+      expect(closed.single(), isTrue);
+    });
+
+    testWidgets('Ubah judul lalu back HP: ditanya; Lanjut mengedit tetap; Simpan perubahan menyimpan', (tester) async {
+      await phone(tester);
+      final s = newState();
+      final closed = <bool Function()>[];
+      final d = await openDraft(tester, s, closed: closed);
+      await tester.enterText(find.byType(TextField).first, 'Judul baru draft');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Simpan perubahan draft?'), findsOneWidget);
+      expect(find.text('Simpan perubahan'), findsOneWidget);
+      expect(find.text('Lanjut mengedit'), findsOneWidget);
+      expect(find.text('Buang perubahan'), findsOneWidget);
+      await tester.tap(find.text('Lanjut mengedit'));
+      await tester.pumpAndSettle();
+      expect(closed.single(), isFalse);
+
+      await tester.tap(iconBtn('Kembali'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Simpan perubahan'));
+      await tester.pumpAndSettle();
+      expect(closed.single(), isTrue);
+      expect(d.title, 'Judul baru draft');
+      expect(s.drafts, contains(d));
+    });
+
+    testWidgets('Buang perubahan: judul dan jadwal dari editor hari kembali seperti saat dibuka', (tester) async {
+      await phone(tester);
+      final s = newState();
+      final closed = <bool Function()>[];
+      final d = await openDraft(tester, s, closed: closed);
+      final title0 = d.title, days0 = d.days, key0 = contentKey(d);
+      await tester.enterText(find.byType(TextField).first, 'Judul baru draft');
+      await tester.tap(find.widgetWithText(NgButton, 'Lanjut ke hari & stop'));
+      await tester.pumpAndSettle();
+      await tester.tap(iconBtn('Tambah hari'));
+      await tester.pumpAndSettle();
+      // Keluar dari editor hari dengan menyimpan stop (draft tersimpan otomatis).
+      await tester.tap(iconBtn('Kembali'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Simpan'));
+      await tester.pumpAndSettle();
+      expect(d.days, days0 + 1);
+
+      await tester.tap(iconBtn('Kembali'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Buang perubahan'));
+      await tester.pumpAndSettle();
+      expect(closed.single(), isTrue);
+      expect(d.title, title0);
+      expect(d.days, days0);
+      expect(contentKey(d), key0, reason: 'draft persis seperti saat dibuka');
+      expect(s.drafts, contains(d), reason: 'draft lama tidak dihapus');
+    });
+  });
+
   group('Tunas: batas waktu', () {
     testWidgets('Lewat 45 detik: pesan ramah dan Coba lagi', (tester) async {
       await phone(tester);

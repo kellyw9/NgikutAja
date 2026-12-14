@@ -42,6 +42,16 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
   /// Mode ubah: sedang menyimpan lewat "Simpan dan keluar". Selama itu back diabaikan.
   bool saving = false;
 
+  /// Draft yang sudah ada (dibuka dari Trip Saya, bukan mode ubah): isinya saat halaman dibuka, untuk
+  /// mengetahui ada perubahan dan untuk "Buang perubahan".
+  late final Itinerary? _draft0 = widget.draft != null && widget.editOf == null ? widget.draft!.copyForEdit() : null;
+
+  @override
+  void initState() {
+    super.initState();
+    _draft0; // ambil sekarang, sebelum ada perubahan
+  }
+
   bool get titleOk => title.text.trim().isNotEmpty;
 
   void _apply() {
@@ -194,8 +204,45 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     Navigator.of(context).popUntil((r) => r.settings.name == 'itinerary' || r.isFirst);
   }
 
+  /// Isi [x] seperti setelah [_apply] (judul dan deskripsi dirapikan, kota dari wilayah), supaya draft
+  /// yang belum diubah tidak dianggap berubah hanya karena cara isian langkah 1 disalin.
+  static Itinerary _asApplied(Itinerary x) => x.copyForEdit()
+    ..title = x.title.trim()
+    ..desc = x.desc.trim()
+    ..region = x.region.trim()
+    ..city = x.region.split(',').first.trim();
+
+  /// Keluar dari draft yang sudah ada. Draft disimpan otomatis selama diedit (setiap perubahan AppState
+  /// ikut ditulis TripStore), jadi "Buang perubahan" mengembalikan isinya ke [before] lalu menyimpannya lagi.
+  Future<bool> _confirmLeaveDraft(Itinerary before) async {
+    _apply();
+    final app = AppScope.read(context);
+    if (contentKey(d) == contentKey(_asApplied(before))) {
+      app.touch();
+      return true;
+    }
+    switch (await confirmLeave(
+      context,
+      title: 'Simpan perubahan draft?',
+      body: 'Draft ini sudah diubah sejak dibuka. Buang perubahan mengembalikan draft seperti semula.',
+      saveLabel: 'Simpan perubahan',
+    )) {
+      case LeaveChoice.save:
+        app.touch();
+        if (mounted) showNgSnack(context, 'Perubahan draft tersimpan.', kind: SnackKind.success);
+        return true;
+      case LeaveChoice.discard:
+        d.applyEditFrom(before);
+        app.touch();
+        return true;
+      case LeaveChoice.keep:
+        return false;
+    }
+  }
+
   Future<bool> _confirmClose() async {
     if (widget.editOf case final original?) return _confirmDiscardEdit(original);
+    if (_draft0 case final before?) return _confirmLeaveDraft(before);
     // Sampul, video, atau musik yang sudah dipilih juga dihitung, supaya tidak hilang diam-diam.
     // Jadwal dari day editor (stop di hari mana pun, atau lebih dari 1 hari) juga dihitung.
     final dirty = touched || title.text.trim() != d.title || desc.text.trim() != d.desc || d.cover != null || d.hasVideo || d.music != null
@@ -209,16 +256,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
       app.touch();
       return true;
     }
-    if (!dirty || widget.draft != null) {
-      if (widget.draft != null) {
-        _apply();
-        // Draft lama: tanpa dialog. Draft ini sudah ada di Trip Saya dan setiap perubahan (langkah 1,
-        // day editor, form aktivitas) tersimpan otomatis lewat touch() (TripStore menyimpan saat
-        // AppState berubah), jadi tidak pernah ada perubahan yang belum tersimpan untuk ditanyakan.
-        AppScope.read(context).touch();
-      }
-      return true;
-    }
+    if (!dirty) return true;
     // Draft baru: tiga pilihan sama dengan Customize; "Simpan dan keluar" = simpan sebagai draft.
     switch (await confirmLeave(
       context,

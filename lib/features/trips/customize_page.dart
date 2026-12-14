@@ -78,7 +78,8 @@ class _CustomizePageState extends State<CustomizePage> {
   /// (perubahan yang belum tersimpan dibuang, sesuai pesan bentrok).
   Future<void> _reload() async {
     try {
-      await AppScope.read(context).reloadTrip(t);
+      // Pengguna meminta versi server (pesan bentrok): perubahan di HP memang dibuang.
+      await AppScope.read(context).reloadTrip(t, discardLocal: true);
     } catch (_) {
       if (mounted) showNgSnack(context, 'Gagal memuat ulang. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
       return;

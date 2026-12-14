@@ -55,6 +55,19 @@ Map<String, dynamic> content(String title) => {
   'remindOffset': 30,
 };
 
+/// Dokumen trip pribadi milik [owner] di trips/{id}.
+Map<String, dynamic> privateTrip(String title) => {
+  ...content(title),
+  'ownerId': owner,
+  'memberIds': [owner],
+  'roles': {owner: 'owner'},
+  'memberInfo': {
+    owner: {'name': 'Pemilik Uji', 'handle': '@pemilik', 'tint': 0, 'joined': null},
+  },
+  'legacyMembers': <Object>[],
+  'version': 1,
+};
+
 /// Dokumen format lama di users/{uid}/trips: anggota tanpa UID.
 Map<String, dynamic> legacyTrip(String title) => {
   ...content(title),
@@ -89,6 +102,9 @@ class TripsDb extends FakeFirebaseFirestore {
   /// Semua transaksi ditolak permission-denied.
   bool denyTransactions = false;
 
+  /// Kode galat untuk update biasa trips/{id} (mis. 'permission-denied', 'unavailable'). Null = normal.
+  String? updateError;
+
   @override
   CollectionReference<Map<String, dynamic>> collection(String path) {
     final c = super.collection(path);
@@ -121,7 +137,7 @@ class _Trips implements CollectionReference<Map<String, dynamic>> {
     final r = Function.apply(real, i.positionalArguments, i.namedArguments);
     // Dokumen dan query hanya dibungkus kalau memang diatur (transaksi palsu butuh dokumen aslinya).
     if (r is Query<Map<String, dynamic>> && _db.list != null) return _Query(r, _db);
-    if (r is DocumentReference<Map<String, dynamic>> && _db.read != null) return _Doc(r, _db);
+    if (r is DocumentReference<Map<String, dynamic>> && (_db.read != null || _db.updateError != null)) return _Doc(r, _db);
     return r;
   }
 }
@@ -146,7 +162,11 @@ class _Doc implements DocumentReference<Map<String, dynamic>> {
   String get id => _d.id;
 
   @override
-  dynamic noSuchMethod(Invocation i) => i.memberName == #get ? _db.read!(_d) : super.noSuchMethod(i);
+  dynamic noSuchMethod(Invocation i) => switch (i.memberName) {
+    #get => _db.read != null ? _db.read!(_d) : _d.get(),
+    #update => _db.updateError != null ? Future<void>.error(firestoreError(_db.updateError!)) : Function.apply(_d.update, i.positionalArguments),
+    _ => super.noSuchMethod(i),
+  };
 }
 
 void main() {
@@ -550,6 +570,55 @@ void main() {
       expect(t.title, 'Toba offline lama');
       expect(t.offline, isTrue);
       expect(app.roleOf(t), MemberRole.owner);
+    });
+  });
+
+  group('Isi lokal trip yang belum terkirim tidak ditimpa server', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('trip pribadi: simpan otomatis ditolak server, hasil Customize TIDAK ditimpa versi server', () async {
+      final db = TripsDb();
+      await db.doc('trips/t1').set(privateTrip('Punyaku'));
+      final app = account(owner);
+      await TripStore.start(app, owner, db: db);
+      await settle();
+      final t = app.trips.single;
+      expect(app.isShared(t), isFalse);
+
+      // Customize: hapus Masjid Raya lalu Simpan perubahan, tapi server menolak tulisan ini.
+      db.updateError = 'permission-denied';
+      await app.saveTripPlan(t, copyPlan(t.plan)..first.removeLast(), ['Hari 1']);
+      await settle();
+      expect(t.plan.first.map((s) => s.name), ['Istana Maimun'], reason: 'isi lokal tetap hasil Customize');
+
+      // Server menerima lagi: isi lokal terkirim pada simpan otomatis berikutnya.
+      db.updateError = null;
+      app.touch();
+      await settle();
+      final doc = (await db.doc('trips/t1').get()).data()!;
+      expect(((doc['plan'] as List).first as Map)['stops'] as List, hasLength(1));
+    });
+
+    test('muat ulang otomatis (mis. undangan diterima) tidak menimpa isi lokal yang belum terkirim', () async {
+      final db = TripsDb();
+      await db.doc('trips/t1').set(privateTrip('Punyaku'));
+      final app = account(owner);
+      await TripStore.start(app, owner, db: db);
+      await settle();
+      final t = app.trips.single;
+
+      // Tulisan gagal (mis. jaringan putus): isi lokal belum ada di server.
+      db.updateError = 'unavailable';
+      t.plan = copyPlan(t.plan)..first.removeLast();
+      app.touch();
+      await settle();
+
+      await app.reloadTrip(t);
+      expect(t.plan.first.map((s) => s.name), ['Istana Maimun']);
+
+      // Muat ulang yang diminta pengguna untuk membuang perubahan tetap memuat versi server.
+      await app.reloadTrip(t, discardLocal: true);
+      expect(t.plan.first, hasLength(2));
     });
   });
 }

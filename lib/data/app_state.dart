@@ -1417,7 +1417,8 @@ class AppState extends ChangeNotifier {
   Future<void> Function(Trip t)? onSaveTripNow;
 
   /// Diisi TripStore: muat ulang satu trip dari server (isi [Trip] diganti di tempat).
-  Future<void> Function(Trip t)? onReloadTrip;
+  /// [discardLocal]: isi lokal yang belum terkirim boleh dibuang (pengguna memintanya).
+  Future<void> Function(Trip t, {bool discardLocal})? onReloadTrip;
 
   /// Diisi TripStore: true kalau isi [Trip] sudah melebihi batas ukuran satu dokumen Firestore.
   bool Function(Trip t)? onTripTooLarge;
@@ -1447,8 +1448,9 @@ class AppState extends ChangeNotifier {
   void Function(Trip t, Member m)? onMemberRemoved;
 
   /// Muat ulang trip ke versi terbaru di server. Tanpa Firebase tidak melakukan apa-apa.
-  Future<void> reloadTrip(Trip t) async {
-    await onReloadTrip?.call(t);
+  /// Tanpa [discardLocal], isi trip di HP yang belum terkirim ke server tidak ditimpa.
+  Future<void> reloadTrip(Trip t, {bool discardLocal = false}) async {
+    await onReloadTrip?.call(t, discardLocal: discardLocal);
     notifyListeners();
   }
 

@@ -169,7 +169,7 @@ void main() {
       final app = account(owner);
       app.trips.add(Trip(id: 't1', title: 'Medan', city: 'Medan', region: 'Medan', start: null, cover: null, plan: [[]], ownerId: owner));
       var reloads = 0;
-      app.onReloadTrip = (_) async => reloads++;
+      app.onReloadTrip = (_, {discardLocal = false}) async => reloads++;
       InviteService(owner, db: db).watchOwned(app);
       await settle();
       expect(reloads, 0, reason: 'yang sudah accepted di snapshot pertama tidak memicu muat ulang');

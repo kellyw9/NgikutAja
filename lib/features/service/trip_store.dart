@@ -244,10 +244,24 @@ class TripStore {
     text == null ? _saved.remove('trips/${t.id}') : _saved['trips/${t.id}'] = text;
   }
 
+  /// True kalau isi [t] di HP belum ada di server: masih antre dikirim, gagal dikirim, atau belum dikirim.
+  bool _unsent(Trip t) {
+    final text = _text(t, app.roleOf(t));
+    return text != null && (_writing.containsKey(t.id) || _saved['trips/${t.id}'] != text);
+  }
+
   /// Muat ulang satu trip dari server; isi [t] diganti di tempat (referensi di layar tetap berlaku).
+  /// Tulisan yang masih antre untuk trip ini ditunggu dulu. Tanpa [discardLocal], isi yang tetap belum
+  /// terkirim (mis. tulisan gagal) TIDAK ditimpa: muat ulang dilewati. [discardLocal] hanya untuk
+  /// permintaan pengguna (Customize "Muat ulang") dan bentrok trip bersama.
   /// Trip milik orang lain yang tidak lagi bisa dibaca (permission-denied) atau sudah tidak ada (not-found,
   /// bukan dari cache) dibuang dari Trip Saya lewat [_drop]. Trip milik sendiri tidak pernah dibuang.
-  Future<void> reload(Trip t) async {
+  Future<void> reload(Trip t, {bool discardLocal = false}) async {
+    await (_writing[t.id] ?? Future<void>.value()).catchError((_) {});
+    if (!discardLocal && _unsent(t)) {
+      debugPrint('Muat ulang trip ${t.id} dilewati: ada perubahan di HP yang belum terkirim.');
+      return;
+    }
     final fs.DocumentSnapshot<_Json> snap;
     try {
       snap = await _trips.doc(t.id).get();
@@ -273,6 +287,9 @@ class TripStore {
     final fresh = _tripFromDoc(id, m, app);
     final t = app.trips.where((x) => x.id == id).firstOrNull;
     if (t != null) {
+      // Sudah ada di HP: isi yang belum terkirim tidak ditimpa (sama dengan [reload]).
+      await (_writing[t.id] ?? Future<void>.value()).catchError((_) {});
+      if (_unsent(t)) return;
       _assign(t, fresh);
       _remember(t);
     } else {
@@ -640,9 +657,20 @@ class TripStore {
   /// Simpan otomatis (di luar Customize) ditolak karena bentrok: beri tahu, lalu muat versi terbaru.
   /// Termasuk ditolak permission-denied (lihat _write): muat ulang dulu, bisa jadi hanya peran yang turun.
   /// Trip dibuang hanya kalau muat ulang itu sendiri ditolak atau tripnya tidak ada ([reload]).
+  ///
+  /// Trip pribadi milik sendiri TIDAK dimuat ulang: tidak ada orang lain yang mengubahnya, jadi isi di HP
+  /// (mis. hasil Customize) adalah yang terbaru. Isinya dipertahankan dan dikirim lagi pada simpan berikutnya.
   Future<void> _onConflict(Trip t) async {
+    if (app.roleOf(t) == MemberRole.owner && !app.isShared(t)) {
+      _saved.remove('trips/${t.id}');
+      if (_keptShown.add(t.id)) {
+        _notice('Perubahan di trip "${t.title}" belum tersimpan ke server. Isinya tetap ada di HP dan dikirim lagi otomatis.');
+      }
+      return;
+    }
     try {
-      await reload(t);
+      // Trip bersama: perubahan ini memang tidak bisa dikirim tanpa menimpa anggota lain.
+      await reload(t, discardLocal: true);
       app.touch();
     } catch (e) {
       debugPrint('Gagal memuat ulang trip ${t.id}: $e');
@@ -653,6 +681,9 @@ class TripStore {
       duration: const Duration(seconds: 8),
     );
   }
+
+  /// Trip pribadi yang tulisannya ditolak dan sudah diberi tahu (sekali per trip).
+  final Set<String> _keptShown = {};
 
   void _run(String key, Future<void> job, {String? what}) {
     job.catchError((Object e) {
