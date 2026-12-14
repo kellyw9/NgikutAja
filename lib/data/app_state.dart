@@ -997,9 +997,11 @@ class AppState extends ChangeNotifier {
   final Set<String> requestsOut = {};
   late Map<String, List<ChatMessage>> chats;
 
-  void Function(Person to)? onFriendRequest;
-  void Function(Person to)? onFriendRequestCanceled;
-  void Function(FriendRequest r, bool accept)? onFriendAnswered;
+  /// Kirim, batalkan, dan jawab permintaan di server (FriendService). Hasil null = berhasil;
+  /// selain itu alasan gagal untuk pengguna, dan keadaan di HP dikembalikan.
+  Future<String?> Function(Person to)? onFriendRequest;
+  Future<String?> Function(Person to)? onFriendRequestCanceled;
+  Future<String?> Function(FriendRequest r, bool accept)? onFriendAnswered;
   void Function(Person p)? onUnfriend;
   void Function(Person to, ChatMessage m)? onMessageSent;
 
@@ -1038,24 +1040,79 @@ class AppState extends ChangeNotifier {
     return FriendState.none;
   }
 
-  void sendFriendRequest(Person to) {
-    if (to.id.isEmpty || to.id == me.id || friendState(to.id) != FriendState.none) return;
+  /// Akun yang permintaannya sedang dikirim, dibatalkan, atau dijawab (tombol tidak dobel).
+  final Set<String> _friendBusy = {};
+
+  static const _friendOffline = 'Tidak ada koneksi. Coba lagi setelah tersambung.';
+
+  /// Tambah teman. Kalau [to] sudah lebih dulu mengirim permintaan, permintaannya langsung diterima.
+  /// Hasil: (berhasil, pesan untuk snack). Gagal di server: keadaan tombol dikembalikan.
+  Future<(bool, String)> sendFriendRequest(Person to) async {
+    if (to.id.isEmpty || to.id == me.id) return (false, 'Ini akunmu sendiri.');
+    final incoming = requestsIn.where((r) => r.from.id == to.id).firstOrNull;
+    if (incoming != null) return answerFriend(incoming, accept: true);
+    if (friendState(to.id) != FriendState.none || _friendBusy.contains(to.id)) return (true, 'Permintaan ke ${to.name} sudah terkirim.');
+    final send = onFriendRequest;
+    if (send != null && !online) return (false, _friendOffline);
+    _friendBusy.add(to.id);
     requestsOut.add(to.id);
-    onFriendRequest?.call(to);
     notifyListeners();
+    try {
+      final err = send == null ? null : await send(to);
+      if (err == null) return (true, 'Permintaan pertemanan dikirim ke ${to.name}.');
+      requestsOut.remove(to.id);
+      notifyListeners();
+      return (false, 'Permintaan ke ${to.name} belum terkirim. $err');
+    } finally {
+      _friendBusy.remove(to.id);
+    }
   }
 
-  void cancelFriendRequest(Person to) {
-    if (!requestsOut.remove(to.id)) return;
-    onFriendRequestCanceled?.call(to);
+  /// Batalkan permintaan yang belum dijawab. Hasil seperti [sendFriendRequest].
+  Future<(bool, String)> cancelFriendRequest(Person to) async {
+    if (!requestsOut.contains(to.id) || _friendBusy.contains(to.id)) return (true, 'Permintaan ke ${to.name} dibatalkan.');
+    final cancel = onFriendRequestCanceled;
+    if (cancel != null && !online) return (false, _friendOffline);
+    _friendBusy.add(to.id);
+    requestsOut.remove(to.id);
     notifyListeners();
+    try {
+      final err = cancel == null ? null : await cancel(to);
+      if (err == null) return (true, 'Permintaan ke ${to.name} dibatalkan.');
+      requestsOut.add(to.id);
+      notifyListeners();
+      return (false, 'Permintaan belum dibatalkan. $err');
+    } finally {
+      _friendBusy.remove(to.id);
+    }
   }
 
-  void answerFriend(FriendRequest r, {required bool accept}) {
-    if (!requestsIn.remove(r)) return;
-    if (accept && !isFriend(r.from.id)) friends = [...friends, r.from];
-    onFriendAnswered?.call(r, accept);
+  /// Terima atau tolak permintaan masuk. Hasil seperti [sendFriendRequest].
+  Future<(bool, String)> answerFriend(FriendRequest r, {required bool accept}) async {
+    final id = r.from.id;
+    if (_friendBusy.contains(id) || !requestsIn.contains(r)) return (true, '');
+    final answer = onFriendAnswered;
+    if (answer != null && !online) return (false, _friendOffline);
+    _friendBusy.add(id);
+    final wasFriend = isFriend(id);
+    requestsIn.remove(r);
+    if (accept && !wasFriend) friends = [...friends, r.from];
     notifyListeners();
+    try {
+      final err = answer == null ? null : await answer(r, accept);
+      if (err == null) {
+        // Permintaan dua arah: permintaan dari akun ini ke orang yang sama tidak perlu lagi.
+        if (accept) requestsOut.remove(id);
+        notifyListeners();
+        return (true, accept ? 'Kamu dan ${r.from.name} sekarang berteman.' : 'Permintaan dari ${r.from.name} ditolak.');
+      }
+      if (!requestsIn.any((x) => x.from.id == id)) requestsIn = [...requestsIn, r]..sort((a, b) => b.at.compareTo(a.at));
+      if (accept && !wasFriend) friends = friends.where((p) => p.id != id).toList();
+      notifyListeners();
+      return (false, accept ? 'Permintaan ${r.from.name} belum diterima. $err' : 'Permintaan ${r.from.name} belum ditolak. $err');
+    } finally {
+      _friendBusy.remove(id);
+    }
   }
 
   void unfriend(Person p) {
@@ -1288,6 +1345,10 @@ class AppState extends ChangeNotifier {
         ..clear()
         ..addAll(outgoing);
     }
+    // Permintaan lama dari/ke orang yang sudah berteman tidak ditampilkan (dibersihkan FriendService).
+    final ids = {for (final p in this.friends) p.id};
+    if (requestsIn.any((r) => ids.contains(r.from.id))) requestsIn = requestsIn.where((r) => !ids.contains(r.from.id)).toList();
+    requestsOut.removeAll(ids);
     notifyListeners();
   }
 

@@ -5,6 +5,7 @@ import '../service/data_service.dart' show tintOf;
 import '../explore/creator_profile_page.dart';
 import '../explore/post_page.dart';
 import '../explore/reviews_page.dart';
+import '../friends/friends_pages.dart' show FriendRequestActions;
 import '../purchase/purchase_pages.dart';
 import '../trips/trip_detail_page.dart';
 import '../travel/travel_mode_page.dart';
@@ -100,6 +101,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
       app.itineraries.where((x) => x.creator.id == a.actorId).firstOrNull?.creator ??
       Creator(id: a.actorId, name: a.actorName, handle: '', tint: tintOf(a.actorId), bio: '', followers: -1, following: -1);
 
+  Creator _person(AppState app, Person p) =>
+      app.itineraries.where((x) => x.creator.id == p.id).firstOrNull?.creator ??
+      Creator(id: p.id, name: p.name, handle: p.handle, tint: p.tint, bio: '', followers: -1, following: -1);
+
   void _openActivity(BuildContext context, AppState app, ActivityGroup g) {
     final a = g.first;
     final it = a.itineraryId == null ? null : app.itineraries.where((x) => x.id == a.itineraryId).firstOrNull;
@@ -125,7 +130,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final now = DateTime.now();
     final sections = groupActivity(app.activity, now);
     final local = app.notifications;
-    final empty = sections.isEmpty && local.isEmpty;
+    final requests = app.requestsIn;
+    final empty = sections.isEmpty && local.isEmpty && requests.isEmpty;
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
@@ -138,11 +144,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
           ? const EmptyState(
               icon: 'notifications',
               title: 'Belum ada notifikasi',
-              text: 'Suka, komentar, pengikut baru, pengingat trip, dan status pembayaran muncul di sini.',
+              text: 'Suka, komentar, pengikut baru, permintaan pertemanan, pengingat trip, dan status pembayaran muncul di sini.',
             )
           : ListView(
               padding: withNavInset(context, const EdgeInsets.only(bottom: 24)),
               children: [
+                // Permintaan pertemanan dari data teman yang sudah dipantau (bukan dokumen notifikasi).
+                if (requests.isNotEmpty) ...[
+                  _group('Permintaan pertemanan'),
+                  for (final r in requests) _FriendRequestRow(r, now: now, onOpen: () => push(context, CreatorProfilePage(c: _person(app, r.from)))),
+                ],
                 if (local.isNotEmpty) ...[_group('Pengingat dan undangan'), for (final n in local) _row(context, app, n)],
                 for (final (title, groups) in sections) ...[
                   _group(title),
@@ -237,6 +248,47 @@ class _NotificationsPageState extends State<NotificationsPage> {
       ),
     );
   }
+}
+
+/// Permintaan pertemanan masuk: avatar, "Nama ingin berteman denganmu.", waktu, lalu Terima/Tolak.
+class _FriendRequestRow extends StatelessWidget {
+  const _FriendRequestRow(this.r, {required this.now, required this.onOpen});
+  final FriendRequest r;
+  final DateTime now;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: AppColors.surface,
+    child: InkWell(
+      onTap: onOpen,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10),
+        child: Row(
+          children: [
+            Avatar(r.from.name, size: 44, tint: r.from.tint),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  style: AppText.body,
+                  children: [
+                    TextSpan(text: r.from.name, style: AppText.bodyStrong),
+                    const TextSpan(text: ' ingin berteman denganmu.'),
+                    TextSpan(text: ' ${timeAgo(r.at, now)}', style: AppText.small.muted),
+                  ],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 12),
+            FriendRequestActions(r),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// Satu baris aktivitas: avatar (bertumpuk kalau beberapa orang), kalimat dengan nama tebal dan waktu,

@@ -51,6 +51,35 @@ class PersonRow extends StatelessWidget {
   );
 }
 
+/// Tampilkan hasil aksi pertemanan: gagal sebagai snack error, berteman sebagai snack sukses.
+void _friendSnack(BuildContext context, (bool, String) result, {bool friends = false}) {
+  final (ok, msg) = result;
+  if (msg.isEmpty || !context.mounted) return;
+  showNgSnack(context, msg, kind: !ok ? SnackKind.error : (friends ? SnackKind.success : SnackKind.neutral));
+}
+
+/// Terima atau tolak permintaan masuk, lalu beri tahu hasilnya (dipakai di Teman, Pesan, dan Notifikasi).
+Future<void> answerFriendRequest(BuildContext context, FriendRequest r, {required bool accept}) async {
+  final app = AppScope.read(context);
+  final result = await app.answerFriend(r, accept: accept);
+  if (context.mounted) _friendSnack(context, result, friends: accept);
+}
+
+/// Tombol Terima dan ikon Tolak untuk satu permintaan masuk.
+class FriendRequestActions extends StatelessWidget {
+  const FriendRequestActions(this.r, {super.key});
+  final FriendRequest r;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      NgButton('Terima', size: BtnSize.md, onPressed: () => answerFriendRequest(context, r, accept: true)),
+      IconBtn('close', label: 'Tolak permintaan ${r.from.name}', color: AppColors.muted, onTap: () => answerFriendRequest(context, r, accept: false)),
+    ],
+  );
+}
+
 /// Tombol pertemanan sesuai keadaan: tambah, terkirim (ketuk untuk batal), terima, atau sudah berteman.
 class FriendButton extends StatelessWidget {
   const FriendButton(this.p, {super.key, this.expand = false});
@@ -71,22 +100,49 @@ class FriendButton extends StatelessWidget {
         size: BtnSize.md,
         icon: 'person_add',
         expand: expand,
-        onPressed: () => guard(() {
-          app.sendFriendRequest(p);
-          showNgSnack(context, 'Permintaan pertemanan dikirim ke ${p.name}.');
+        onPressed: () => guard(() async {
+          // Kalau orang ini sudah lebih dulu mengirim permintaan, menambah berarti menerima.
+          final accepting = app.friendState(p.id) == FriendState.incoming;
+          final result = await app.sendFriendRequest(p);
+          if (context.mounted) _friendSnack(context, result, friends: accepting);
         }),
       ),
-      FriendState.sent => NgButton('Batalkan permintaan', kind: BtnKind.ghost, size: BtnSize.md, expand: expand, onPressed: () => app.cancelFriendRequest(p)),
+      FriendState.sent => NgButton(
+        'Permintaan terkirim',
+        kind: BtnKind.ghost,
+        size: BtnSize.md,
+        icon: 'schedule',
+        expand: expand,
+        onPressed: () => _cancelRequest(context, p),
+      ),
       FriendState.incoming => NgButton(
         'Terima pertemanan',
         size: BtnSize.md,
         icon: 'check',
         expand: expand,
-        onPressed: () => app.answerFriend(app.requestsIn.firstWhere((r) => r.from.id == p.id), accept: true),
+        onPressed: () => answerFriendRequest(context, app.requestsIn.firstWhere((r) => r.from.id == p.id), accept: true),
       ),
       FriendState.friend => NgButton('Chat', kind: BtnKind.secondary, size: BtnSize.md, icon: 'chat_bubble', expand: expand, onPressed: () => openChat(context, p)),
     };
   }
+}
+
+/// "Permintaan terkirim" diketuk: tanya dulu sebelum membatalkan.
+Future<void> _cancelRequest(BuildContext context, Person p) async {
+  final app = AppScope.read(context);
+  final r = await showNgDialog(
+    context,
+    icon: 'person_remove',
+    title: 'Batalkan permintaan ke ${p.name}?',
+    body: '${p.name} belum menjawab. Permintaannya dihapus dan bisa dikirim lagi nanti.',
+    actions: const [
+      DialogAction('Biarkan', kind: BtnKind.secondary, value: false),
+      DialogAction('Batalkan permintaan', kind: BtnKind.dangerText, value: true),
+    ],
+  );
+  if (r != true) return;
+  final result = await app.cancelFriendRequest(p);
+  if (context.mounted) _friendSnack(context, result);
 }
 
 void openChat(BuildContext context, Person p) => push(context, ChatPage(friend: p));
@@ -182,21 +238,9 @@ class _RequestRow extends StatelessWidget {
   final FriendRequest r;
 
   @override
-  Widget build(BuildContext context) {
-    final app = AppScope.read(context);
-    // Satu baris seperti kotak masuk: terima di kanan, tolak sebagai ikon di sebelahnya.
-    return PersonRow(
-      r.from,
-      sub: '${r.from.handle}, ${timeAgo(r.at, DateTime.now())}',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          NgButton('Terima', size: BtnSize.md, onPressed: () => app.answerFriend(r, accept: true)),
-          IconBtn('close', label: 'Tolak permintaan ${r.from.name}', color: AppColors.muted, onTap: () => app.answerFriend(r, accept: false)),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      // Satu baris seperti kotak masuk: terima di kanan, tolak sebagai ikon di sebelahnya.
+      PersonRow(r.from, sub: '${r.from.handle}, ${timeAgo(r.at, DateTime.now())}', trailing: FriendRequestActions(r));
 }
 
 /// Tambah teman: cari username, cari dari kontak, atau undang lewat pesan.

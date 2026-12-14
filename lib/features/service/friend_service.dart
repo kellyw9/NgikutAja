@@ -13,7 +13,7 @@ import '../../data/services.dart' show PhotoStore;
 import '../../data/app_state.dart';
 import '../../data/models.dart';
 import '../../core/profile_rules.dart' show usernameKey, validateUsername;
-import 'data_service.dart' show isPermissionDenied, tintOf;
+import 'data_service.dart' show isPermissionDenied, serverReason, showSyncMessage, tintOf;
 
 /// Nomor HP Indonesia ke bentuk 62xxxxxxxx: hanya angka, awalan 0 atau 8 diganti 62.
 /// Kosong kalau terlalu pendek untuk jadi nomor HP.
@@ -42,9 +42,31 @@ String pairId(String a, String b) => a.compareTo(b) < 0 ? '${a}_$b' : '${b}_$a';
 /// - presence/{uid}: online atau kapan terakhir aktif, hanya bisa dibaca teman.
 /// - phoneIndex/{hash}: nomor HP (hash) ke uid, untuk mencari teman dari kontak.
 class FriendService {
-  FriendService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
+  FriendService(this.uid, {fs.FirebaseFirestore? db, void Function(String message)? notify})
+    : _db = db ?? fs.FirebaseFirestore.instance,
+      _notify = notify ?? showSyncMessage;
   final String uid;
   final fs.FirebaseFirestore _db;
+
+  /// Pesan di bawah layar halaman mana pun (mis. "Ana menerima permintaan pertemananmu").
+  final void Function(String message) _notify;
+
+  /// Keadaan mentah dari server: id pengirim permintaan masuk, tujuan permintaan keluar, dan teman.
+  /// [AppState] menyembunyikan permintaan dari/ke teman; di sini dipakai untuk membersihkannya.
+  Set<String> _inIds = {}, _outIds = {}, _friendIds = {};
+
+  /// Permintaan yang sedang dihapus karena sudah berteman (tidak dihapus dua kali).
+  final Set<String> _tidying = {};
+
+  /// Tujuan permintaan yang pernah dikirim akun ini selama aplikasi terbuka. Kalau salah satunya
+  /// muncul sebagai teman baru, berarti permintaannya diterima: pengirim diberi tahu.
+  final Set<String> _asked = {};
+
+  /// Teman yang diterima dari HP ini sendiri (tidak perlu pemberitahuan "menerima permintaanmu").
+  final Set<String> _acceptedHere = {};
+
+  /// Snapshot pertemanan pertama sudah diterima.
+  bool _friendsLoaded = false;
 
   /// Pemantau teman dan permintaan. Hanya satu set yang aktif, milik akun yang sedang masuk.
   static final List<StreamSubscription<Object?>> _watchers = [];
@@ -69,9 +91,12 @@ class FriendService {
       _db.collection('chats').doc(pairId(uid, friendId)).collection('messages');
 
   void connect(AppState app) {
-    app.onFriendRequest = (to) => _run(request(app.me, to));
-    app.onFriendRequestCanceled = (to) => _run(_request(uid, to.id).delete());
-    app.onFriendAnswered = (r, accept) => _run(answer(app.me, r, accept: accept));
+    app.onFriendRequest = (to) => _attempt('Permintaan pertemanan gagal dikirim', request(app.me, to));
+    app.onFriendRequestCanceled = (to) {
+      _asked.remove(to.id);
+      return _attempt('Permintaan pertemanan gagal dibatalkan', _request(uid, to.id).delete());
+    };
+    app.onFriendAnswered = (r, accept) => _attempt('Permintaan pertemanan gagal dijawab', answer(app.me, r, accept: accept));
     app.onUnfriend = (p) => _run(_friendships.doc(pairId(uid, p.id)).delete());
     app.onMessageSent = (to, m) => _deliver(app, to, m);
     app.onReact = (to, m, emoji) => _run(react(to.id, m.id, emoji));
@@ -88,6 +113,31 @@ class FriendService {
   }
 
   void _run(Future<void> job) => job.catchError((Object e) => debugPrint('Gagal menyimpan data teman: $e'));
+
+  /// Tunggu [job]. Null = berhasil; gagal = alasan singkat untuk pengguna (detailnya hanya di log).
+  Future<String?> _attempt(String what, Future<void> job) async {
+    try {
+      await job;
+      return null;
+    } catch (e) {
+      debugPrint('$what: $e');
+      return serverReason(e);
+    }
+  }
+
+  /// Permintaan yang masih ada antara akun ini dan teman (mis. keduanya saling mengirim, atau
+  /// permintaan baru muncul setelah berteman) dihapus. Dua arah boleh dihapus: rules mengizinkan
+  /// pengirim maupun penerima. Hanya dokumen yang memang terlihat ada yang dihapus.
+  void _tidy() {
+    final stale = [
+      for (final id in _outIds.intersection(_friendIds)) '${uid}_$id',
+      for (final id in _inIds.intersection(_friendIds)) '${id}_$uid',
+    ];
+    for (final docId in stale) {
+      if (!_tidying.add(docId)) continue;
+      _requests.doc(docId).delete().catchError((Object e) => debugPrint('Permintaan lama $docId gagal dihapus: $e')).whenComplete(() => _tidying.remove(docId));
+    }
+  }
 
   /// Profil publik untuk pencarian akun. Dipanggil setiap login dan setiap profil diubah.
   Future<void> publishProfile(Creator me) => _profiles.doc(uid).set({
@@ -109,6 +159,10 @@ class FriendService {
       p.cancel();
     }
     _presence.clear();
+    _friendsLoaded = false;
+    _inIds = {};
+    _outIds = {};
+    _friendIds = {};
     _watchers
       ..clear()
       ..add(
@@ -120,12 +174,17 @@ class FriendService {
                 at: (d.data()['at'] as fs.Timestamp?)?.toDate() ?? DateTime.now(),
               ),
           ]..sort((a, b) => b.at.compareTo(a.at));
+          _inIds = {for (final r in list) r.from.id};
           app.applyFriends(uid, incoming: list);
+          _tidy();
         }, onError: (Object e) => debugPrint('Gagal memuat permintaan teman: $e')),
       )
       ..add(
         _requests.where('from', isEqualTo: uid).snapshots().listen((snap) {
-          app.applyFriends(uid, outgoing: {for (final d in snap.docs) d.data()['to'] as String? ?? ''});
+          _outIds = {for (final d in snap.docs) d.data()['to'] as String? ?? ''};
+          _asked.addAll(_outIds);
+          app.applyFriends(uid, outgoing: _outIds);
+          _tidy();
         }, onError: (Object e) => debugPrint('Gagal memuat permintaan terkirim: $e')),
       )
       ..add(
@@ -159,9 +218,23 @@ class FriendService {
               }
             }
           }
+          // Teman baru yang dulu diminta akun ini: permintaannya diterima di HP teman.
+          // Snapshot pertama hanya isi awal, bukan kejadian baru.
+          final added = {for (final p in list) p.id}.difference(_friendIds);
+          final first = !_friendsLoaded;
+          _friendsLoaded = true;
+          _friendIds = {for (final p in list) p.id};
+          if (!first) {
+            for (final p in list.where((p) => added.contains(p.id) && _asked.contains(p.id) && !_acceptedHere.contains(p.id))) {
+              _notify('${p.name} menerima permintaan pertemananmu.');
+            }
+          }
+          _asked.removeAll(added);
+          _acceptedHere.removeAll(added);
           app.applyFriends(uid, friends: list..sort((a, b) => a.name.compareTo(b.name)));
           app.applyLastChats(uid, last);
           _watchPresence(app, {for (final p in list) p.id});
+          _tidy();
         }, onError: (Object e) => debugPrint('Gagal memuat teman: $e')),
       );
     _db.collection('users').doc(uid).get().then((d) => app.applyPhone(uid, d.data()?['phone'] as String?), onError: (Object e) => debugPrint('Gagal memuat nomor HP: $e'));
@@ -176,11 +249,14 @@ class FriendService {
   });
 
   /// Terima: buat dokumen pertemanan dan hapus permintaannya dalam satu batch. Tolak: hapus permintaan saja.
-  Future<void> answer(Creator me, FriendRequest r, {required bool accept}) {
+  /// Permintaan dari akun ini ke orang yang sama (saling mengirim) dihapus terpisah setelahnya oleh [_tidy],
+  /// supaya penerimaan tidak ikut gagal kalau dokumen itu sudah dihapus di HP lain.
+  Future<void> answer(Creator me, FriendRequest r, {required bool accept}) async {
     final req = _request(r.from.id, uid);
     if (!accept) return req.delete();
+    _acceptedHere.add(r.from.id);
     final members = [uid, r.from.id]..sort();
-    return (_db.batch()
+    await (_db.batch()
           ..set(_friendships.doc(pairId(uid, r.from.id)), {
             'members': members,
             'people': {
@@ -190,7 +266,11 @@ class FriendService {
             'since': fs.FieldValue.serverTimestamp(),
           })
           ..delete(req))
-        .commit();
+        .commit()
+        .catchError((Object e) {
+          _acceptedHere.remove(r.from.id);
+          throw e;
+        });
   }
 
   Stream<List<ChatMessage>> messages(String friendId) =>

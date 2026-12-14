@@ -45,12 +45,17 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _handleGoogleLogin() async {
     if (googleLoading) return;
     setState(() => googleLoading = true);
-    final user = await _authService.loginWithGoogle();
+    final result = await _authService.loginWithGoogle();
     if (!mounted) return;
     setState(() => googleLoading = false);
 
+    final user = result.user;
     if (user == null) {
-      showNgSnack(context, 'Login gagal atau dibatalkan');
+      if (result.canceled) {
+        showNgSnack(context, 'Login dibatalkan');
+      } else {
+        showNgSnack(context, 'Login Google gagal (${result.code}). Coba lagi.', kind: SnackKind.error);
+      }
       return;
     }
 

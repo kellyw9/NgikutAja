@@ -30,6 +30,14 @@
           }
         },
         {
+          "client_id": "54651297126-m2vsee1j78jri61akhqoaf4r2ap3i7cr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.ngikutaja",
+            "certificate_hash": "135c974746bff179153f9baac0047221d50ba691"
+          }
+        },
+        {
           "client_id": "54651297126-ufnufaon605834prm3guot2n6oqvrvuc.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

@@ -1,5 +1,18 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:google_sign_in/google_sign_in.dart';
+
+/// Hasil login Google. Berhasil: [user] terisi. Ditutup pengguna: [canceled]. Gagal: [code] berisi
+/// kode singkat penyebabnya (mis. providerConfigurationError, invalid-credential) untuk snack dan laporan.
+class GoogleLoginResult {
+  const GoogleLoginResult.success(User this.user) : canceled = false, code = null;
+  const GoogleLoginResult.canceled() : user = null, canceled = true, code = null;
+  const GoogleLoginResult.failed(String this.code) : user = null, canceled = false;
+
+  final User? user;
+  final bool canceled;
+  final String? code;
+}
 
 class AuthService {
   // Instance Firebase Authentication untuk proses login/logout
@@ -8,36 +21,43 @@ class AuthService {
   // Instance Google Sign-In untuk autentikasi akun Google
   final GoogleSignIn _googleSignIn = GoogleSignIn.instance;
 
-  // Fungsi login menggunakan akun Google
-  Future<User?> loginWithGoogle() async {
+  /// GoogleSignIn.initialize() hanya boleh sekali per aplikasi: Future-nya disimpan dan dipakai ulang
+  /// oleh setiap tombol. Kalau gagal, dikosongkan lagi supaya percobaan berikutnya bisa mengulang.
+  static Future<void>? _googleReady;
+
+  Future<void> _initGoogle() => _googleReady ??= _googleSignIn.initialize().catchError((Object e) {
+    _googleReady = null;
+    throw e;
+  });
+
+  /// Login dengan akun Google. Tidak melempar error: hasilnya membedakan berhasil, dibatalkan, dan gagal.
+  Future<GoogleLoginResult> loginWithGoogle() async {
     try {
-      // Menyiapkan Google Sign-In sebelum digunakan
-      await _googleSignIn.initialize();
+      await _initGoogle();
 
       // Membuka proses login/pemilihan akun Google
       final googleAccount = await _googleSignIn.authenticate();
 
-      // Mengambil data autentikasi dari akun Google
-      final googleAuth = await googleAccount.authentication;
+      // Token Google untuk membuat credential Firebase
+      final idToken = googleAccount.authentication.idToken;
+      if (idToken == null) {
+        debugPrint('Login Google: idToken kosong');
+        return const GoogleLoginResult.failed('no-id-token');
+      }
 
-      // Membuat credential Firebase dari token Google
-      final credential = GoogleAuthProvider.credential(
-        idToken: googleAuth.idToken,
-      );
-
-      // Login ke Firebase menggunakan credential Google
-      final userCredential = await _auth.signInWithCredential(credential);
-
-      // Mengembalikan data user jika login berhasil
-      return userCredential.user;
+      final userCredential = await _auth.signInWithCredential(GoogleAuthProvider.credential(idToken: idToken));
+      final user = userCredential.user;
+      return user == null ? const GoogleLoginResult.failed('no-user') : GoogleLoginResult.success(user);
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) return const GoogleLoginResult.canceled();
+      debugPrint('Login Google gagal: ${e.code.name} ${e.description ?? ''}');
+      return GoogleLoginResult.failed(e.code.name);
     } on FirebaseAuthException catch (e) {
-      // Menangani error yang berasal dari Firebase Authentication
-      print('Firebase Auth Error: ${e.message}');
-      return null;
+      debugPrint('Login Google ke Firebase gagal: ${e.code} ${e.message ?? ''}');
+      return GoogleLoginResult.failed(e.code);
     } catch (e) {
-      // Menangani error lain atau login yang dibatalkan
-      print('Login dibatalkan atau terjadi kesalahan: $e');
-      return null;
+      debugPrint('Login Google gagal: $e');
+      return GoogleLoginResult.failed(e.runtimeType.toString());
     }
   }
 
@@ -58,13 +78,24 @@ class AuthService {
   
   Future<void> deleteAccount() async {
     await _auth.currentUser?.delete();
-    await _googleSignIn.signOut();
+    await _googleSignOut();
   }
 
   // Fungsi untuk logout dari Google dan Firebase
   Future<void> logout() async {
-    await _googleSignIn.disconnect();
+    await _googleSignOut(disconnect: true);
     await _auth.signOut();
+  }
+
+  /// Keluar dari akun Google (memakai initialize yang sama). Gagal di sini hanya dicatat di log,
+  /// supaya keluar dari Firebase tetap berjalan (mis. akun email yang tidak pernah login Google).
+  Future<void> _googleSignOut({bool disconnect = false}) async {
+    try {
+      await _initGoogle();
+      await (disconnect ? _googleSignIn.disconnect() : _googleSignIn.signOut());
+    } catch (e) {
+      debugPrint('Keluar dari Google gagal: $e');
+    }
   }
 }
 
