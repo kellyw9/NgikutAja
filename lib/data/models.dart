@@ -202,6 +202,7 @@ class Itinerary {
     this.basedOn,
     this.baseline,
     this.sourceTripId,
+    this.sourceTripKey,
   }) : dayTitles = dayTitles ?? [],
        plan = plan ?? [],
        publishedAt = publishedAt ?? DateTime(2026, 1, 1);
@@ -253,6 +254,10 @@ class Itinerary {
 
   /// Khusus draft dari trip: id trip sumbernya, supaya draft yang sama dibuka lagi.
   String? sourceTripId;
+
+  /// Khusus draft dari trip: sidik jadwal trip ([scheduleKey]) saat jadwal draft diambil dari trip.
+  /// Berbeda dengan trip sekarang (atau null, draft lama) = trip sudah berubah sejak itu.
+  String? sourceTripKey;
 
   bool get hasVideo => video != null && video!.isNotEmpty;
 
@@ -332,10 +337,31 @@ String contentKey(Itinerary it) => jsonEncode([
   [
     for (final d in it.plan)
       [
-        for (final s in d) [s.start, s.end, s.name, s.cat.name, s.cost, s.photo, s.note, s.desc, s.address, s.lat, s.lng, s.placeId],
+        for (final s in d) _stopContent(s),
       ],
   ],
 ]);
+
+List<Object?> _stopContent(Stop s) => [s.start, s.end, s.name, s.cat.name, s.cost, s.photo, s.note, s.desc, s.address, s.lat, s.lng, s.placeId];
+
+/// Sidik jadwal (jumlah hari, judul hari, isi stop) untuk membandingkan trip dengan draft atau
+/// itinerary. Jadwal kosong dihitung 1 hari kosong (seperti draft dari trip); judul kosong dan judul
+/// bawaan "Hari N" dianggap sama, karena trip memberi judul bawaan sedangkan itinerary membiarkannya kosong.
+String scheduleKey(List<List<Stop>> plan, List<String> dayTitles) {
+  final days = plan.isEmpty ? const [<Stop>[]] : plan;
+  String title(int k) {
+    final t = k < dayTitles.length ? dayTitles[k].trim() : '';
+    return t == 'Hari ${k + 1}' ? '' : t;
+  }
+
+  return jsonEncode([
+    days.length,
+    [for (var k = 0; k < days.length; k++) title(k)],
+    [
+      for (final d in days) [for (final s in d) _stopContent(s)],
+    ],
+  ]);
+}
 
 enum TripStatus {
   draft('Draft'),

@@ -200,6 +200,15 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     // Jadwal dari day editor (stop di hari mana pun, atau lebih dari 1 hari) juga dihitung.
     final dirty = touched || title.text.trim() != d.title || desc.text.trim() != d.desc || d.cover != null || d.hasVideo || d.music != null
         || d.plan.length > 1 || d.plan.any((day) => day.isNotEmpty);
+    final app = AppScope.read(context);
+    // Draft baru yang sudah masuk Trip Saya (mis. "Simpan" di dialog halaman stop): draft yang sudah ada.
+    // Dialognya tetap sama; "Simpan dan keluar" tidak membuat salinan, "Buang perubahan" menghapusnya dari Trip Saya.
+    final saved = widget.draft == null && app.drafts.contains(d);
+    if (!dirty && saved) {
+      _apply();
+      app.touch();
+      return true;
+    }
     if (!dirty || widget.draft != null) {
       if (widget.draft != null) {
         _apply();
@@ -223,6 +232,7 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
         }
         return false;
       case LeaveChoice.discard:
+        if (saved) app.deleteDraft(d);
         return true;
       case LeaveChoice.keep:
         return false;

@@ -62,15 +62,23 @@ class CityInfo {
 /// lalu berubah sesuai aksi pengguna selama aplikasi berjalan.
 /// Hasil [AppState.draftFromTrip]: tepat satu dari [draft], [own], atau [error] terisi.
 class TripAdaptation {
-  const TripAdaptation.draft(Itinerary this.draft, {this.plain = false}) : own = null, error = null;
-  const TripAdaptation.own(Itinerary this.own) : draft = null, plain = false, error = null;
-  const TripAdaptation.blocked(String this.error) : draft = null, own = null, plain = false;
+  const TripAdaptation.draft(Itinerary this.draft, {this.plain = false, this.stale = false}) : own = null, error = null, differs = false;
+  const TripAdaptation.own(Itinerary this.own, {this.differs = false}) : draft = null, plain = false, stale = false, error = null;
+  const TripAdaptation.blocked(String this.error) : draft = null, own = null, plain = false, stale = false, differs = false;
 
   /// Draft (baru atau yang sudah ada dari trip yang sama) untuk dibuka di alur Create.
   final Itinerary? draft;
 
   /// True kalau [draft] draft biasa tanpa kredit, karena itinerary asal milik sendiri sudah dihapus.
   final bool plain;
+
+  /// True kalau [draft] draft lama dan jadwal trip sudah berubah sejak jadwal draft diambil
+  /// (atau draft lama tanpa sidik). Pengguna memilih lanjutkan atau buat ulang ([AppState.redoDraftFromTrip]).
+  final bool stale;
+
+  /// True kalau jadwal trip berbeda dari [own]. Pengguna memilih memakai jadwal trip
+  /// ([AppState.takeTripSchedule] ke salinan ubah) atau mengubah itinerary asal apa adanya.
+  final bool differs;
 
   /// Itinerary asal milik akun sendiri yang masih ada: cukup diubah, bukan diterbitkan ulang.
   final Itinerary? own;
@@ -1718,49 +1726,93 @@ class AppState extends ChangeNotifier {
   /// yang belum dipublish dibuka lagi. Isi yang disalin: judul, kota, wilayah, sampul, deskripsi,
   /// judul hari, dan jadwal; check-in, pengeluaran, foto perjalanan, jurnal, packing, dan anggota tidak.
   /// Patokan pembanding dari [Trip.origin]; trip lama tanpa snapshot memakai itinerary asal yang sekarang.
+  /// Draft lama dari trip yang sama dibuka lagi; kalau jadwal trip sudah berubah sejak jadwal draft
+  /// diambil (sidik [Itinerary.sourceTripKey] berbeda, atau draft lama tanpa sidik), hasilnya [TripAdaptation.stale].
   Future<TripAdaptation> draftFromTrip(Trip t) async {
     final existing = drafts.where((d) => d.sourceTripId == t.id).firstOrNull;
-    if (existing != null) return TripAdaptation.draft(existing);
-    final o = t.origin;
-    final id = o?.itineraryId ?? t.fromId ?? t.from?.id;
-    if (id == null) return const TripAdaptation.blocked('Trip ini tidak diadopsi dari itinerary, jadi tidak bisa diterbitkan dari sini.');
-    Itinerary? src;
-    if (o == null || o.creatorId == me.id) {
-      try {
-        src = await itineraryById(id);
-      } catch (_) {
-        return const TripAdaptation.blocked('Belum bisa mengecek itinerary asal. Periksa koneksi, lalu coba lagi.');
-      }
-    }
-    final mine = (o?.creatorId ?? src?.creator.id) == me.id;
-    if (mine && src != null) return TripAdaptation.own(src);
-    if (!mine && o == null && src == null) {
-      return const TripAdaptation.blocked('Itinerary asal sudah dihapus, jadi perubahanmu tidak bisa dicek. Trip ini tidak bisa diterbitkan.');
-    }
+    if (existing != null) return TripAdaptation.draft(existing, stale: existing.sourceTripKey != scheduleKey(t.plan, t.dayTitles));
+    final o = await _tripOrigin(t);
+    if (o.error case final e?) return TripAdaptation.blocked(e);
+    if (o.own case final own?) return TripAdaptation.own(own, differs: scheduleKey(own.plan, own.dayTitles) != scheduleKey(t.plan, t.dayTitles));
     final d = newDraft()
       ..title = t.title
       ..city = t.city
       ..region = t.region
       ..cover = t.cover
       ..desc = t.desc
-      ..days = t.plan.isEmpty ? 1 : t.plan.length
-      ..plan = t.plan.isEmpty ? [[]] : copyPlan(t.plan)
-      ..dayTitles = [for (var i = 0; i < (t.plan.isEmpty ? 1 : t.plan.length); i++) i < t.dayTitles.length ? t.dayTitles[i] : '']
       ..sourceTripId = t.id;
-    if (!mine) {
-      if (o != null) {
-        d
-          ..basedOn = ItineraryCredit(itineraryId: id, title: o.title, creatorId: o.creatorId, name: o.creatorName, handle: o.creatorHandle)
-          ..baseline = [for (final day in o.days) [for (final s in day) s.key]];
-      } else if (src != null) {
-        final n = src.plan.length > src.days ? src.plan.length : src.days;
-        d
-          ..basedOn = ItineraryCredit(itineraryId: id, title: src.title, creatorId: src.creator.id, name: src.creator.name, handle: src.creator.handle)
-          ..baseline = [for (var i = 0; i < n; i++) [if (i < src.plan.length) for (final s in src.plan[i]) stopKey(s)]];
+    takeTripSchedule(d, t);
+    d
+      ..basedOn = o.basedOn
+      ..baseline = o.baseline;
+    saveDraft(d);
+    return TripAdaptation.draft(d, plain: o.mine);
+  }
+
+  /// "Buat ulang dari trip terbaru": jadwal, judul hari, jumlah hari, dan patokan pembanding draft [d]
+  /// diambil lagi dari trip [t] (patokan dihitung sama seperti saat draft dibuat, dari itinerary asal trip).
+  /// Sampul, musik, tag, dan deskripsi draft tetap. Mengembalikan alasan kalau belum bisa (draft tidak berubah).
+  Future<String?> redoDraftFromTrip(Itinerary d, Trip t) async {
+    final o = await _tripOrigin(t);
+    if (o.error case final e?) return e;
+    takeTripSchedule(d, t);
+    // Itinerary asal milik sendiri: draft biasa tanpa kredit dan patokan, sama seperti saat dibuat.
+    d
+      ..basedOn = o.basedOn
+      ..baseline = o.baseline;
+    notifyListeners();
+    return null;
+  }
+
+  /// Salin jadwal, judul hari, dan jumlah hari trip [t] ke [d] (draft, atau salinan mode ubah).
+  /// Untuk draft dari trip, sidik jadwal trip ikut dicatat ([Itinerary.sourceTripKey]).
+  void takeTripSchedule(Itinerary d, Trip t) {
+    final n = t.plan.isEmpty ? 1 : t.plan.length;
+    d
+      ..days = n
+      ..plan = t.plan.isEmpty ? [[]] : copyPlan(t.plan)
+      ..dayTitles = [for (var i = 0; i < n; i++) i < t.dayTitles.length ? t.dayTitles[i] : ''];
+    if (d.sourceTripId != null) d.sourceTripKey = scheduleKey(t.plan, t.dayTitles);
+  }
+
+  /// Itinerary asal trip [t]: [own] kalau milik sendiri dan masih ada; selain itu kredit dan patokan
+  /// pembanding untuk draft (null kalau milik sendiri yang sudah dihapus), atau [error].
+  Future<({String? error, Itinerary? own, bool mine, ItineraryCredit? basedOn, List<List<String>>? baseline})> _tripOrigin(Trip t) async {
+    final o = t.origin;
+    final id = o?.itineraryId ?? t.fromId ?? t.from?.id;
+    if (id == null) {
+      return (error: 'Trip ini tidak diadopsi dari itinerary, jadi tidak bisa diterbitkan dari sini.', own: null, mine: false, basedOn: null, baseline: null);
+    }
+    Itinerary? src;
+    if (o == null || o.creatorId == me.id) {
+      try {
+        src = await itineraryById(id);
+      } catch (_) {
+        return (error: 'Belum bisa mengecek itinerary asal. Periksa koneksi, lalu coba lagi.', own: null, mine: false, basedOn: null, baseline: null);
       }
     }
-    saveDraft(d);
-    return TripAdaptation.draft(d, plain: mine);
+    final mine = (o?.creatorId ?? src?.creator.id) == me.id;
+    if (mine) return (error: null, own: src, mine: true, basedOn: null, baseline: null);
+    if (o != null) {
+      return (
+        error: null,
+        own: null,
+        mine: false,
+        basedOn: ItineraryCredit(itineraryId: id, title: o.title, creatorId: o.creatorId, name: o.creatorName, handle: o.creatorHandle),
+        baseline: [for (final day in o.days) [for (final s in day) s.key]],
+      );
+    }
+    if (src == null) {
+      return (error: 'Itinerary asal sudah dihapus, jadi perubahanmu tidak bisa dicek. Trip ini tidak bisa diterbitkan.', own: null, mine: false, basedOn: null, baseline: null);
+    }
+    final n = src.plan.length > src.days ? src.plan.length : src.days;
+    return (
+      error: null,
+      own: null,
+      mine: false,
+      basedOn: ItineraryCredit(itineraryId: id, title: src.title, creatorId: src.creator.id, name: src.creator.name, handle: src.creator.handle),
+      baseline: [for (var i = 0; i < n; i++) [if (i < src.plan.length) for (final s in src.plan[i]) stopKey(s)]],
+    );
   }
 
   void deleteDraft(Itinerary d) {

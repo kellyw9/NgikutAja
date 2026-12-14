@@ -33,26 +33,68 @@ class _TripDetailPageState extends State<TripDetailPage> {
 
   /// "Terbitkan sebagai itinerary": buat (atau buka lagi) draft dari trip ini lalu masuk alur Create.
   /// Itinerary asal milik sendiri yang masih ada langsung dibuka di mode ubah.
+  /// Draft lama sementara trip sudah berubah: tanya lanjutkan atau buat ulang. Itinerary asal milik
+  /// sendiri yang jadwalnya berbeda dari trip: tanya pakai jadwal trip atau ubah apa adanya.
+  /// Dialog ditutup di luar tombol = batal, tidak membuka apa pun.
   Future<void> _adapt() async {
     if (_adapting) return;
     _adapting = true;
-    final app = AppScope.read(context);
-    final TripAdaptation r;
     try {
-      r = await app.draftFromTrip(widget.trip);
+      await _adaptNow();
     } finally {
       _adapting = false;
     }
+  }
+
+  Future<void> _adaptNow() async {
+    final app = AppScope.read(context);
+    final t = widget.trip;
+    final r = await app.draftFromTrip(t);
     if (!mounted) return;
     if (r.error case final e?) {
       showNgSnack(context, e, kind: SnackKind.error);
     } else if (r.own case final own?) {
       if (!app.canEditItinerary(own)) return openItinerary(context, own);
+      var useTrip = false;
+      if (r.differs) {
+        final c = await showNgDialog(
+          context,
+          icon: 'sync',
+          title: 'Jadwal trip berbeda',
+          body: 'Itinerary asalnya milikmu sendiri, dan jadwal trip ini berbeda darinya. Pakai jadwal mana untuk diubah?',
+          actions: const [
+            DialogAction('Pakai jadwal dari trip ini', kind: BtnKind.primary, value: true),
+            DialogAction('Ubah itinerary asal apa adanya', value: false),
+          ],
+        );
+        if (c is! bool || !mounted) return;
+        useTrip = c;
+      }
       showNgSnack(context, 'Itinerary asalnya milikmu sendiri, jadi cukup diubah.');
       final copy = own.copyForEdit();
+      if (useTrip) app.takeTripSchedule(copy, t);
       app.editing = copy;
       push(context, CreateItineraryPage(draft: copy, editOf: own), fullscreen: true);
     } else if (r.draft case final d?) {
+      if (r.stale) {
+        final c = await showNgDialog(
+          context,
+          icon: 'sync',
+          title: 'Trip sudah berubah',
+          body: 'Ada draft dari trip ini, tapi trip sudah diubah sejak draft dibuat.',
+          actions: const [
+            DialogAction('Lanjutkan draft lama', kind: BtnKind.primary, value: false),
+            DialogAction('Buat ulang dari trip terbaru', value: true),
+          ],
+        );
+        if (c is! bool || !mounted) return;
+        if (c) {
+          final e = await app.redoDraftFromTrip(d, t);
+          if (!mounted) return;
+          if (e != null) return showNgSnack(context, e, kind: SnackKind.error);
+          showNgSnack(context, 'Jadwal draft diambil ulang dari trip.');
+        }
+      }
       if (r.plain) showNgSnack(context, 'Itinerary asalmu sudah dihapus, jadi trip ini dibuat jadi draft biasa.');
       push(context, CreateItineraryPage(draft: d), fullscreen: true);
     }
