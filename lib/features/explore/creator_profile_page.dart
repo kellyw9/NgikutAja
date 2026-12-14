@@ -30,6 +30,9 @@ class _CreatorProfilePageState extends State<CreatorProfilePage> {
     push(context, PeoplePage(followers: followers, of: c == AppScope.read(context).me ? null : c));
   }
 
+  /// Akun contoh tidak punya daftar di server: beri tahu, jangan diam saja.
+  void _demoOnly() => showNgSnack(context, 'Daftar pengikut hanya tersedia untuk akun asli.');
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -48,9 +51,9 @@ class _CreatorProfilePageState extends State<CreatorProfilePage> {
           ProfileHead(
             p: c,
             itins: all.length,
-            // Creator contoh (tidak ada di server): angkanya tampil tapi tidak bisa diketuk.
-            onFollowers: app.seed.creators.containsKey(c.id) ? null : () => _people(true),
-            onFollowing: app.seed.creators.containsKey(c.id) ? null : () => _people(false),
+            // Creator contoh (tidak ada di server): angkanya bawaan seed, diketuk hanya memberi pesan.
+            onFollowers: app.seed.creators.containsKey(c.id) ? _demoOnly : () => _people(true),
+            onFollowing: app.seed.creators.containsKey(c.id) ? _demoOnly : () => _people(false),
             action: c == app.me
                 ? const SizedBox()
                 : Row(

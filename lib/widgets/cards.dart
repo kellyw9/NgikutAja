@@ -319,7 +319,9 @@ class DayItem {
 }
 
 /// Strip hari: kotak per hari. Hari aktif berisi tinta; hari ini diberi titik kuning.
-class DayStrip extends StatelessWidget {
+/// Dengan [onAdd]: tombol tambah hari menempel di ujung kanan (tidak ikut tergulir), dan setelah
+/// jumlah hari bertambah deretan digulir ke ujung supaya hari baru terlihat.
+class DayStrip extends StatefulWidget {
   const DayStrip({super.key, required this.days, required this.active, required this.onTap, this.today, this.onAdd});
   final List<DayItem> days;
   final int active;
@@ -328,32 +330,68 @@ class DayStrip extends StatelessWidget {
   final VoidCallback? onAdd;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    padding: const EdgeInsets.symmetric(horizontal: kMargin),
-    child: IntrinsicHeight(
+  State<DayStrip> createState() => _DayStripState();
+}
+
+class _DayStripState extends State<DayStrip> {
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(DayStrip old) {
+    super.didUpdateWidget(old);
+    if (widget.onAdd != null && widget.days.length > old.days.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final add = widget.onAdd;
+    final strip = SingleChildScrollView(
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      padding: add == null ? const EdgeInsets.symmetric(horizontal: kMargin) : const EdgeInsets.only(left: kMargin, right: 8),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < widget.days.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              _DayBox(item: widget.days[i], on: i == widget.active, today: widget.today == i, onTap: () => widget.onTap(i)),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (add == null) return strip;
+    return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var i = 0; i < days.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            _DayBox(item: days[i], on: i == active, today: today == i, onTap: () => onTap(i)),
-          ],
-          if (onAdd != null) ...[
-            const SizedBox(width: 8),
-            Tap(
-              onTap: onAdd,
-              radius: AppRadius.control,
-              label: 'Tambah hari',
-              child: const DashedBox(
-                child: SizedBox(width: 56, child: Center(child: AppIcon('add'))),
-              ),
+          Expanded(child: strip),
+          Tap(
+            onTap: add,
+            radius: AppRadius.control,
+            label: 'Tambah hari',
+            child: const DashedBox(
+              child: SizedBox(width: 56, child: Center(child: AppIcon('add'))),
             ),
-          ],
+          ),
+          const SizedBox(width: kMargin),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _DayBox extends StatelessWidget {

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
@@ -23,7 +25,98 @@ class _DayEditorPageState extends State<DayEditorPage> {
   int day = 0;
   late final dayTitle = TextEditingController(text: _title(0));
 
+  /// Deretan tab hari: digulir ke ujung setelah tambah hari supaya tab baru terlihat.
+  final _dayTabs = ScrollController();
+
+  /// Keadaan saat halaman ini dibuka, untuk "Batalkan perubahan" di dialog kembali.
+  late final _plan0 = copyPlan(d.plan);
+  late final _titles0 = [...d.dayTitles];
+  late final _days0 = d.days;
+  late final _key0 = _scheduleKey();
+
   String _title(int k) => k < d.dayTitles.length ? d.dayTitles[k] : '';
+
+  /// Isi yang diubah di halaman ini: jumlah hari, judul hari, dan stop.
+  /// Bagian jadwal diambil dari [contentKey] (elemen terakhirnya), jadi kolom stop yang dibandingkan sama.
+  String _scheduleKey() => jsonEncode([
+    d.days,
+    [for (var k = 0; k < d.plan.length; k++) _title(k).trim()],
+    (jsonDecode(contentKey(d)) as List).last,
+  ]);
+
+  @override
+  void initState() {
+    super.initState();
+    // Ambil patokan sekarang, sebelum ada perubahan (late final baru dihitung saat pertama dibaca).
+    _plan0;
+    _titles0;
+    _days0;
+    _key0;
+  }
+
+  /// Kembali (tombol back app bar atau back HP). Tanpa perubahan sejak halaman dibuka: langsung kembali.
+  /// Ada perubahan: Simpan (draft disimpan; mode ubah: perubahan tetap di salinan), Batalkan perubahan
+  /// (stop, judul hari, dan jumlah hari kembali seperti saat dibuka), atau Lanjut edit.
+  Future<bool> _confirmBack() async {
+    _saveTitle();
+    if (_scheduleKey() == _key0) {
+      _touch();
+      return true;
+    }
+    final r = await showNgDialog(
+      context,
+      title: 'Simpan perubahan stop?',
+      body: 'Ada perubahan stop yang belum disimpan.',
+      actions: const [
+        DialogAction('Simpan', kind: BtnKind.primary, value: LeaveChoice.save),
+        DialogAction('Batalkan perubahan', kind: BtnKind.dangerText, value: LeaveChoice.discard),
+        DialogAction('Lanjut edit', value: LeaveChoice.keep),
+      ],
+    );
+    if (!mounted) return false;
+    switch (r) {
+      case LeaveChoice.save:
+        // Mode ubah: salinan bukan draft dan tidak boleh masuk Trip Saya. Perubahan tetap di salinan,
+        // disimpan ke server dari halaman Ubah itinerary.
+        if (widget.editOf == null) {
+          AppScope.read(context).saveDraft(d);
+          showNgSnack(context, 'Draft tersimpan di Trip Saya.', kind: SnackKind.success);
+        }
+        _touch();
+        return true;
+      case LeaveChoice.discard:
+        setState(() {
+          d
+            ..plan = copyPlan(_plan0)
+            ..dayTitles = [..._titles0]
+            ..days = _days0;
+          day = 0;
+          dayTitle.text = _title(0);
+        });
+        _touch();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /// Tambah hari di ujung, lalu gulir deretan tab ke ujung supaya tab baru terlihat.
+  void _addDay() {
+    _saveTitle();
+    setState(() {
+      d.plan.add([]);
+      d.dayTitles.add('');
+      d.days = d.plan.length;
+      day = d.plan.length - 1;
+      dayTitle.text = '';
+    });
+    _touch();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_dayTabs.hasClients) {
+        _dayTabs.animateTo(_dayTabs.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      }
+    });
+  }
 
   void _selectDay(int k) {
     _saveTitle();
@@ -210,6 +303,7 @@ class _DayEditorPageState extends State<DayEditorPage> {
   @override
   void dispose() {
     dayTitle.dispose();
+    _dayTabs.dispose();
     super.dispose();
   }
 
@@ -232,9 +326,15 @@ class _DayEditorPageState extends State<DayEditorPage> {
     }
 
     return PopScope(
-      onPopInvokedWithResult: (didPop, _) {
-        _saveTitle();
-        _touch();
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        // Ditutup dari kode (mis. selesai publish): simpan judul hari seperti biasa, tanpa dialog.
+        if (didPop) {
+          _saveTitle();
+          _touch();
+          return;
+        }
+        if (await _confirmBack() && context.mounted) Navigator.pop(context);
       },
       child: Scaffold(
         backgroundColor: AppColors.ground,
@@ -251,62 +351,60 @@ class _DayEditorPageState extends State<DayEditorPage> {
                 padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 12),
                 child: NgBanner(kind: BannerKind.error, title: conflictMsg, text: 'Periksa kembali jadwal waktu kunjungan atau atur ulang durasi.'),
               ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: kMargin),
-              child: Row(
-                children: [
-                  for (var k = 0; k < d.plan.length; k++) ...[
-                    if (k > 0) const SizedBox(width: 8),
-                    Stack(
-                      clipBehavior: Clip.none,
+            // Tab hari bisa digulir; tombol tambah hari dan menu hari menempel di ujung kanan.
+            Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: _dayTabs,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(left: kMargin, right: 8),
+                    child: Row(
                       children: [
-                        NgChip('Hari ${k + 1}', selected: k == day, onTap: () => _selectDay(k)),
-                        if (_dayHasError(k))
-                          Positioned(
-                            right: -2,
-                            top: -2,
-                            child: Semantics(
-                              label: 'Hari ${k + 1} perlu diperbaiki',
-                              child: Container(
-                                width: 10,
-                                height: 10,
-                                decoration: BoxDecoration(
-                                  color: AppColors.negative,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: AppColors.ground, width: 2),
+                        for (var k = 0; k < d.plan.length; k++) ...[
+                          if (k > 0) const SizedBox(width: 8),
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              NgChip('Hari ${k + 1}', selected: k == day, onTap: () => _selectDay(k)),
+                              if (_dayHasError(k))
+                                Positioned(
+                                  right: -2,
+                                  top: -2,
+                                  child: Semantics(
+                                    label: 'Hari ${k + 1} perlu diperbaiki',
+                                    child: Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.negative,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(color: AppColors.ground, width: 2),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
+                            ],
                           ),
+                        ],
                       ],
                     ),
-                  ],
-                  const SizedBox(width: 8),
-                  // Tambah hari: tanpa batas atas.
-                  IconBtn(
-                    'add',
-                    label: 'Tambah hari',
-                    size: 36,
-                    iconSize: 20,
-                    stroke: AppColors.control,
-                    bg: AppColors.surface,
-                    onTap: () {
-                      _saveTitle();
-                      setState(() {
-                        d.plan.add([]);
-                        d.dayTitles.add('');
-                        d.days = d.plan.length;
-                        day = d.plan.length - 1;
-                        dayTitle.text = '';
-                      });
-                      _touch();
-                    },
                   ),
-                  // Menu hari: "Hapus Hari N". Nonaktif kalau tinggal 1 hari.
-                  IconBtn('more_vert', label: 'Menu hari', size: 36, iconSize: 20, onTap: d.plan.length > 1 ? _dayMenu : null),
-                ],
-              ),
+                ),
+                // Tambah hari: tanpa batas atas.
+                IconBtn(
+                  'add',
+                  label: 'Tambah hari',
+                  size: 36,
+                  iconSize: 20,
+                  stroke: AppColors.control,
+                  bg: AppColors.surface,
+                  onTap: _addDay,
+                ),
+                // Menu hari: "Hapus Hari N". Nonaktif kalau tinggal 1 hari.
+                IconBtn('more_vert', label: 'Menu hari', size: 36, iconSize: 20, onTap: d.plan.length > 1 ? _dayMenu : null),
+                const SizedBox(width: kMargin - 6),
+              ],
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(kMargin, 16, kMargin, 0),

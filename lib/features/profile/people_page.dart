@@ -75,7 +75,8 @@ class _PeoplePageState extends State<PeoplePage> {
           for (var i = 0; i < list.length; i++) ...[
             if (i > 0) const NgDivider(inset: kMargin + 52),
             Tap(
-              onTap: of == null ? null : () => push(context, CreatorProfilePage(c: _creator(app, list[i], unknown: true))),
+              // Akun sendiri maupun akun lain: buka profilnya (angka & bio dimuat dari server lewat uid bila belum ada).
+              onTap: () => push(context, CreatorProfilePage(c: _creator(app, list[i], unknown: true))),
               child: SizedBox(
               height: 64,
               child: Padding(
