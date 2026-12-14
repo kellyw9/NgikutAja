@@ -207,10 +207,13 @@ class _SplitBudgetPageState extends State<SplitBudgetPage> with SplitWatch {
                               tr: tr,
                               book: book,
                               waiting: book.pending.where((s) => s.from == tr.from && s.to == tr.to).fold(0, (a, s) => a + s.amount),
-                              action: tr.from == me
-                                  ? NgButton('Saya sudah transfer', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => _settle(app, book, tr, claim: true))
-                                  : manage
+                              // Utang sendiri ke anggota: "Saya sudah transfer" (menunggu konfirmasi), juga untuk
+                              // pemilik/editor. "Catat lunas" (langsung dikonfirmasi): pemilik/editor untuk utang orang
+                              // lain, atau utang sendiri ke peserta tambahan.
+                              action: app.canRecordSettlement(t, tr.from, tr.to)
                                   ? NgButton('Catat lunas', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => _settle(app, book, tr, claim: false))
+                                  : tr.from == me
+                                  ? NgButton('Saya sudah transfer', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => _settle(app, book, tr, claim: true))
                                   : null,
                             ),
                           ),

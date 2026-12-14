@@ -5,8 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/models.dart';
 
-/// Pemberitahuan trip yang dibuat di HP ini (bukan backend), disimpan per akun di SharedPreferences:
-/// akun ini dikeluarkan dari trip ('trip_removed') atau tripnya dihapus pemiliknya ('trip_deleted').
+/// Pemberitahuan trip yang dibuat di HP ini (bukan backend), disimpan per akun di SharedPreferences.
+/// Jenis ([kindDeleted], [kindNoAccess], [kindRemoved]) hanya sepasti yang diketahui HP:
+/// - 'trip_deleted': server memastikan dokumen trip tidak ada (bukan dari cache).
+/// - 'trip_no_access': ditolak (permission-denied) atau server tidak lagi mengembalikan trip. Bisa dikeluarkan,
+///   keluar dari HP lain, atau trip dihapus: kalimatnya netral.
+/// - 'trip_removed' ("X mengeluarkanmu"): tidak dibuat HP karena tidak bisa dipastikan; disiapkan untuk
+///   notifikasi dari backend.
 /// Tidak ditulis ke users/{uid}/notifications (koleksi itu dibuat backend).
 ///
 /// Id = 'trip_gone_{tripId}_v{version}': kejadian yang sama terdeteksi dua kali (mis. dari salinan offline
@@ -18,6 +23,10 @@ class TripNotices {
   static const max = 50;
 
   static String _key(String uid) => 'tripNotices_$uid';
+
+  static const kindDeleted = 'trip_deleted';
+  static const kindNoAccess = 'trip_no_access';
+  static const kindRemoved = 'trip_removed';
 
   static String idFor(String tripId, int version) => 'trip_gone_${tripId}_v$version';
 
@@ -57,7 +66,7 @@ class TripNotices {
     required String tripId,
     required int version,
     required String title,
-    required bool deleted,
+    required String kind,
     required String ownerId,
     required String ownerName,
     required DateTime at,
@@ -65,7 +74,7 @@ class TripNotices {
     final id = idFor(tripId, version);
     if (list.any((a) => a.id == id)) return null;
     return [
-      Activity(id: id, kind: deleted ? 'trip_deleted' : 'trip_removed', at: at, actorId: ownerId, actorName: ownerName, text: title),
+      Activity(id: id, kind: kind, at: at, actorId: ownerId, actorName: ownerName, text: title),
       ...list,
     ].take(max).toList();
   }

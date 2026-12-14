@@ -174,6 +174,17 @@ class SplitSync {
         final before = LegacyMark.fromMap(snap.data());
         final now = DateTime.now().millisecondsSinceEpoch;
         final conv = legacySplit(t, mark: before, by: uid, at: now);
+        // Tanda lunas lama untuk utang akun ini sendiri ke anggota tidak boleh langsung dikonfirmasi akun ini
+        // (rules selfConfirm): jadi catatan menunggu konfirmasi penerima atau pemilik/editor lain.
+        final guestIds = {...t.split.guests.keys, for (final g in conv.guests) g.id};
+        for (final s in conv.settlements) {
+          if (s.from == uid && !guestIds.contains(s.to)) {
+            s
+              ..status = SettleStatus.pending
+              ..decidedBy = null
+              ..decidedAt = null;
+          }
+        }
         final ids = {...?before?.ids, for (final e in t.expenses) e.id};
         if (before != null && before.settled && before.ids.containsAll(ids)) {
           mark = before;

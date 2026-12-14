@@ -388,14 +388,15 @@ class TripStore {
   }
 
   /// Beri tahu (snack sekali per sesi) dan catat pemberitahuan di halaman Notifikasi (disimpan di HP per akun,
-  /// tidak dobel untuk kejadian yang sama, lihat [TripNotices]).
+  /// tidak dobel untuk kejadian yang sama, lihat [TripNotices]). [deleted]: server memastikan trip sudah tidak
+  /// ada. Selain itu (ditolak, atau tidak lagi dikembalikan query) tidak pasti dikeluarkan: kalimatnya netral.
   void _gone(String id, String title, {required bool deleted, required String ownerId, required String ownerName, required int version}) {
     final list = TripNotices.add(
       app.tripNotices,
       tripId: id,
       version: version,
       title: title,
-      deleted: deleted,
+      kind: deleted ? TripNotices.kindDeleted : TripNotices.kindNoAccess,
       ownerId: ownerId,
       ownerName: ownerName,
       at: DateTime.now(),
@@ -405,7 +406,7 @@ class TripStore {
       _writeNotices(list);
     }
     if (!_goneShown.add(id)) return;
-    _notice(deleted ? 'Trip "$title" sudah dihapus pemiliknya.' : 'Kamu tidak lagi menjadi anggota trip "$title".');
+    _notice(deleted ? 'Trip "$title" sudah dihapus pemiliknya.' : 'Kamu tidak lagi punya akses ke trip "$title".');
   }
 
   void _writeNotices(List<Activity> list) {

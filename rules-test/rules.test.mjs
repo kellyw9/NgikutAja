@@ -834,6 +834,39 @@ describe('Split budget', () => {
       await assertFails(deleteDoc(ref('vera', 'settlements/p1')));
     });
 
+    it('DITOLAK: editor mengonfirmasi utangnya sendiri ke anggota (buat atau ubah status)', async () => {
+      await assertFails(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'alice', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 })));
+      await assertSucceeds(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'alice', 'pending', 'bob')));
+      await assertFails(updateDoc(ref('bob', 'settlements/s3'), { status: 'confirmed', decidedBy: 'bob', decidedAt: 2 }));
+      // Pemilik pun tidak untuk utangnya sendiri.
+      await assertFails(setDoc(ref('alice', 'settlements/s4'), settlement('alice', 'bob', 'confirmed', 'alice')));
+    });
+
+    it('BOLEH: editor mengonfirmasi utangnya sendiri ke peserta tambahan', async () => {
+      await assertSucceeds(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'g1', 'confirmed', 'bob', { decidedBy: 'bob', decidedAt: 1 })));
+    });
+
+    it('BOLEH: pemilik mengonfirmasi klaim editor; editor menerima konfirmasi dari penerimanya', async () => {
+      await assertSucceeds(setDoc(ref('bob', 'settlements/s3'), settlement('bob', 'vera', 'pending', 'bob')));
+      await assertSucceeds(updateDoc(ref('alice', 'settlements/s3'), { status: 'confirmed', decidedBy: 'alice', decidedAt: 2 }));
+      await assertSucceeds(setDoc(ref('bob', 'settlements/s4'), settlement('bob', 'vera', 'pending', 'bob')));
+      await assertSucceeds(updateDoc(ref('vera', 'settlements/s4'), { status: 'confirmed', decidedBy: 'vera', decidedAt: 2 }));
+    });
+
+    it('DITOLAK: anggota disamarkan sebagai peserta tambahan (id peserta = uid anggota)', async () => {
+      await assertFails(setDoc(ref('bob', 'guests/alice'), { name: 'Alice', createdBy: 'bob', createdAt: 1 }));
+    });
+
+    it('klaim viewer: names hanya boleh berisi kunci from dan to (atau tidak ada)', async () => {
+      await assertSucceeds(setDoc(ref('vera', 'settlements/s5'), settlement('vera', 'alice', 'pending', 'vera')));
+      const { names, ...noNames } = settlement('vera', 'alice', 'pending', 'vera');
+      assert.ok(names);
+      await assertSucceeds(setDoc(ref('vera', 'settlements/s6'), noNames));
+      await assertSucceeds(setDoc(ref('vera', 'settlements/s7'), settlement('vera', 'alice', 'pending', 'vera', { names: { vera: 'Vera' } })));
+      await assertFails(setDoc(ref('vera', 'settlements/s8'), settlement('vera', 'alice', 'pending', 'vera', { names: { vera: 'Vera', alice: 'Alice', bob: 'Penipu' } })));
+      await assertFails(setDoc(ref('vera', 'settlements/s9'), settlement('vera', 'alice', 'pending', 'vera', { names: { bob: 'Penipu' } })));
+    });
+
     it('DITOLAK: bukan anggota dan mantan anggota', async () => {
       await seed((s) => setDoc(doc(s, 'trips/trip1/settlements/p5'), settlement('bob', 'vera', 'pending', 'bob')));
       await assertFails(setDoc(ref('mallory', 'settlements/s9'), settlement('mallory', 'alice', 'pending', 'mallory')));

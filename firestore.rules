@@ -673,10 +673,13 @@ service cloud.firestore {
         allow delete: if signedIn() && splitManager();
       }
 
-      // trips/{tripId}/guests/{id}: peserta tambahan (nama saja, bukan anggota trip).
+      // trips/{tripId}/guests/{id}: peserta tambahan (nama saja, bukan anggota trip). Id tidak boleh sama
+      // dengan uid anggota (supaya pemilik/editor tidak bisa menyamarkan anggota sebagai peserta tambahan,
+      // lihat selfConfirm di settlements).
       match /guests/{id} {
         allow read: if signedIn() && splitMember();
         allow create, update: if signedIn() && splitManager()
+          && !(id in get(splitTrip()).data.memberIds)
           && request.resource.data.keys().hasOnly(['name', 'createdBy', 'createdAt'])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
@@ -696,8 +699,11 @@ service cloud.firestore {
       }
 
       // trips/{tripId}/settlements/{id}: pelunasan {from, to, amount, at, status, createdBy, decidedBy, decidedAt, names}.
-      // - Pemilik/editor: buat, ubah, hapus apa pun (bentuk tetap diperiksa).
-      // - Yang berutang (peran apa pun, termasuk viewer): hanya membuat catatan 'pending' dengan from == dirinya.
+      // - Pemilik/editor: buat, ubah, hapus (bentuk tetap diperiksa), KECUALI mengonfirmasi utangnya sendiri:
+      //   catatan 'confirmed' dengan from == dirinya hanya boleh kalau penerimanya peserta tambahan.
+      //   Utang sendiri ke anggota dikonfirmasi penerimanya atau pemilik/editor lain.
+      // - Yang berutang (peran apa pun, termasuk viewer): hanya membuat catatan 'pending' dengan from == dirinya;
+      //   names (cadangan nama) hanya boleh berisi kunci from dan to.
       // - Penerima (to == dirinya): hanya mengubah status catatan 'pending' jadi 'confirmed' atau 'rejected'.
       match /settlements/{id} {
         function validSettlement(d) {
@@ -719,7 +725,18 @@ service cloud.firestore {
             && d.createdBy == request.auth.uid
             && d.status == 'pending'
             && !('decidedBy' in d)
-            && !('decidedAt' in d);
+            && !('decidedAt' in d)
+            && d.get('names', {}).keys().hasOnly([d.from, d.to]);
+        }
+        // Penerima peserta tambahan (bukan anggota). existsAfter: pemindahan data lama membuat peserta dan
+        // pelunasannya dalam satu transaksi.
+        function toGuest(d) {
+          return existsAfter(/databases/$(database)/documents/trips/$(tripId)/guests/$(d.to))
+            && !(d.to in get(splitTrip()).data.memberIds);
+        }
+        // Pemilik/editor mengonfirmasi utangnya sendiri ke anggota (dilarang).
+        function selfConfirm(d) {
+          return d.status == 'confirmed' && d.from == request.auth.uid && !toGuest(d);
         }
         function receiverDecides() {
           let d = request.resource.data;
@@ -733,10 +750,11 @@ service cloud.firestore {
         allow read: if signedIn() && splitMember();
         allow create: if signedIn()
           && validSettlement(request.resource.data)
-          && ((splitManager() && request.resource.data.createdBy == request.auth.uid) || debtorClaim());
+          && ((splitManager() && request.resource.data.createdBy == request.auth.uid && !selfConfirm(request.resource.data))
+            || debtorClaim());
         allow update: if signedIn()
           && validSettlement(request.resource.data)
-          && (splitManager() || receiverDecides());
+          && ((splitManager() && !selfConfirm(request.resource.data)) || receiverDecides());
         allow delete: if signedIn() && splitManager();
       }
     }

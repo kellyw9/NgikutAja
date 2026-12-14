@@ -121,7 +121,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         push(context, CreatorProfilePage(c: _actor(app, a)));
       case 'payment':
         push(context, const PurchaseHistoryPage());
-      case 'trip_removed' || 'trip_deleted':
+      case 'trip_removed' || 'trip_deleted' || 'trip_no_access':
         showNgSnack(context, 'Trip ini sudah tidak bisa kamu buka.');
     }
   }
@@ -314,8 +314,9 @@ class _ActivityRow extends StatelessWidget {
       'comment' => (a.actorName, ' mengomentari $title: ${a.text ?? ''}'),
       'follow' => (a.actorName, ' mulai mengikutimu.'),
       'payment' => (a.status == 'berhasil' ? 'Pembayaran berhasil. ' : 'Pembayaran tidak selesai. ', a.text ?? ''),
-      // Dibuat di HP ini (TripStore): judul trip ada di text.
+      // Pemberitahuan trip (lihat TripNotices): judul trip ada di text. 'trip_removed' hanya kalau pasti (backend).
       'trip_removed' => (a.actorName.isEmpty ? 'Pemilik trip' : a.actorName, ' mengeluarkanmu dari trip "${a.text ?? ''}".'),
+      'trip_no_access' => ('Kamu', ' tidak lagi punya akses ke trip "${a.text ?? ''}".'),
       'trip_deleted' => ('Trip "${a.text ?? ''}"', ' dihapus pemiliknya.'),
       _ => (a.actorName, ''),
     };
@@ -325,6 +326,8 @@ class _ActivityRow extends StatelessWidget {
       leading = const IconTile('local_activity', size: 44, iconSize: 22, fill: AppColors.sunk);
     } else if (a.kind == 'trip_deleted') {
       leading = const IconTile('delete', size: 44, iconSize: 22, fill: AppColors.sunk);
+    } else if (a.kind == 'trip_no_access') {
+      leading = const IconTile('lock', size: 44, iconSize: 22, fill: AppColors.sunk);
     } else if (g.items.length > 1) {
       // Dua avatar bertumpuk untuk suka dari beberapa orang.
       leading = SizedBox.square(

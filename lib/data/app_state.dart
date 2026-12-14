@@ -1657,9 +1657,17 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// Pemilik/editor mencatat pelunasan (boleh sebagian): langsung dikonfirmasi.
+  /// [id] peserta tambahan (bukan anggota): tidak punya akun untuk mengonfirmasi.
+  bool _isGuest(Trip t, String id) => SplitBook.of(t).person(id).kind == PersonKind.guest;
+
+  /// Pemilik/editor boleh mencatat pelunasan [from] -> [to] langsung dikonfirmasi, KECUALI utangnya sendiri
+  /// ke anggota (harus dikonfirmasi penerimanya atau pemilik/editor lain). Utang sendiri ke peserta tambahan
+  /// boleh. Sama dengan selfConfirm di firestore.rules.
+  bool canRecordSettlement(Trip t, String from, String to) => canManageSplit(t) && from != to && (from != splitMe || _isGuest(t, to));
+
+  /// Pemilik/editor mencatat pelunasan (boleh sebagian): langsung dikonfirmasi. Lihat [canRecordSettlement].
   Settlement? recordSettlement(Trip t, String from, String to, int amount) {
-    if (!canManageSplit(t) || amount <= 0 || from == to) return null;
+    if (!canRecordSettlement(t, from, to) || amount <= 0) return null;
     final s = _settlement(t, from, to, amount, SettleStatus.confirmed);
     t.split.settlements[s.id] = s;
     _splitWrite(t, 'settlements', s.id, s.toMap());
@@ -1678,9 +1686,10 @@ class AppState extends ChangeNotifier {
     return s;
   }
 
-  /// Boleh mengonfirmasi atau menolak [s]: masih menunggu, dan akun ini penerimanya atau pemilik/editor.
-  /// Penerima peserta tambahan (tanpa akun): hanya pemilik/editor.
-  bool canDecide(Trip t, Settlement s) => s.status == SettleStatus.pending && !s.legacy && (canManageSplit(t) || s.to == splitMe);
+  /// Boleh mengonfirmasi atau menolak [s]: masih menunggu, dan akun ini penerimanya, atau pemilik/editor yang
+  /// bukan si pengutang (kecuali utang ke peserta tambahan). Penerima peserta tambahan: hanya pemilik/editor.
+  bool canDecide(Trip t, Settlement s) =>
+      s.status == SettleStatus.pending && !s.legacy && (s.to == splitMe || canRecordSettlement(t, s.from, s.to));
 
   bool decideSettlement(Trip t, Settlement s, bool accept) {
     if (!canDecide(t, s)) return false;

@@ -193,6 +193,37 @@ void main() {
       expect((as(own)..trips.add(t)).canDecide(t, s), isTrue, reason: 'pemilik');
     });
 
+    test('editor yang berutang ke anggota tidak mengonfirmasi sendiri: klaim menunggu, pemilik mengonfirmasi', () {
+      final t = trip(role: MemberRole.editor);
+      t.split.expenses['x'] = ex('x', 300000, {own: 300000}, {own: 100000, mem: 100000, third: 100000});
+      final editor = as(mem)..trips.add(t);
+      expect(editor.canRecordSettlement(t, mem, own), isFalse);
+      expect(editor.recordSettlement(t, mem, own, 100000), isNull);
+      expect(editor.canRecordSettlement(t, third, own), isTrue, reason: 'utang orang lain boleh');
+      final s = editor.claimTransfer(t, own, 100000)!;
+      expect(s.status, SettleStatus.pending);
+      expect(editor.canDecide(t, s), isFalse);
+      expect(editor.decideSettlement(t, s, true), isFalse);
+
+      final owner = as(own)..trips.add(t);
+      expect(owner.canDecide(t, s), isTrue, reason: 'penerima sekaligus pemilik');
+      expect(owner.decideSettlement(t, s, true), isTrue);
+      expect(SplitBook.of(t).balance[mem], 0);
+    });
+
+    test('editor yang berutang ke peserta tambahan boleh mencatat langsung dikonfirmasi', () {
+      final t = trip(role: MemberRole.editor);
+      t.split.guests['g1'] = SplitGuest(id: 'g1', name: 'Pak Sopir');
+      t.split.expenses['x'] = ex('x', 20000, {'g1': 20000}, {mem: 10000, 'g1': 10000});
+      final editor = as(mem)..trips.add(t);
+      expect(editor.canRecordSettlement(t, mem, 'g1'), isTrue);
+      expect(editor.recordSettlement(t, mem, 'g1', 10000)!.status, SettleStatus.confirmed);
+      // Peserta tambahan tidak punya akun, jadi pengutang yang pemilik/editor boleh memutuskan klaimnya sendiri.
+      final pending = st('p', mem, 'g1', 1, SettleStatus.pending);
+      t.split.settlements['p'] = pending;
+      expect(editor.canDecide(t, pending), isTrue);
+    });
+
     test('viewer tidak bisa mengelola pengeluaran dan peserta tambahan', () {
       final app = as(mem);
       final t = setup(app, MemberRole.viewer);
@@ -209,6 +240,18 @@ void main() {
       expect(app.deleteGuest(t, g), contains('masih tercatat'));
       expect(SplitBook.of(t).person(g.id).label, 'peserta tambahan');
     });
+  });
+
+  test('nama tampilan dari anggota/peserta yang ada; names hanya cadangan untuk yang sudah tidak ada', () {
+    final t = trip();
+    t.split.guests['g1'] = SplitGuest(id: 'g1', name: 'Pak Sopir Baru');
+    t.split.expenses['x'] = ex('x', 30000, {own: 30000}, {own: 10000, mem: 10000, 'g1': 10000})
+      ..names.addAll({own: 'Nama Palsu', mem: 'Nama Lama', 'g1': 'Pak Sopir'});
+    t.split.settlements['s'] = st('s', mem, own, 1, SettleStatus.pending)..names.addAll({own: 'Penipu', mem: 'Penipu'});
+    final b = SplitBook.of(t);
+    expect(b.person(own).name, 'Pemilik Uji');
+    expect(b.person(mem).name, 'Anggota Uji');
+    expect(b.person('g1').name, 'Pak Sopir Baru');
   });
 
   test('mantan anggota tetap tercatat dengan namanya', () {
@@ -320,6 +363,29 @@ void main() {
       expect(SplitBook.of(ta).total, SplitBook.of(tb).total);
     });
 
+    test('tanda lunas lama untuk utang si pemindah sendiri ke anggota jadi menunggu konfirmasi', () async {
+      // Lunas lama 'Anggota>Pemilik': dipindah editor Anggota = utangnya sendiri.
+      final dbEditor = FakeFirebaseFirestore();
+      final editor = as(mem);
+      final te = old();
+      te.members[1].role = MemberRole.editor;
+      editor.trips.add(te);
+      expect(te.settled.single, 'Anggota>Pemilik');
+      await SplitSync(dbEditor, mem, editor, isCurrent: () => true, firstWrite: (_) => null, notice: (_) {}).migrate(te);
+      final s1 = (await dbEditor.collection('trips/t1/settlements').get()).docs.single.data();
+      expect(s1['status'], 'pending');
+      expect(s1.containsKey('decidedBy'), isFalse);
+      expect(SplitBook.of(te).pending, hasLength(1));
+
+      // Dipindah pemilik (penerimanya): langsung dikonfirmasi.
+      final dbOwner = FakeFirebaseFirestore();
+      final owner = as(own);
+      final to = old();
+      owner.trips.add(to);
+      await SplitSync(dbOwner, own, owner, isCurrent: () => true, firstWrite: (_) => null, notice: (_) {}).migrate(to);
+      expect((await dbOwner.collection('trips/t1/settlements').get()).docs.single.data()['status'], 'confirmed');
+    });
+
     test('viewer tidak memindahkan', () async {
       final db = FakeFirebaseFirestore();
       final app = as(mem);
@@ -429,6 +495,15 @@ void layar() {
     expect(t.split.settlements.values.single.amount, 40000);
     expect(find.text('Menunggu konfirmasi'), findsWidgets);
     expect(find.text('Konfirmasi'), findsNothing, reason: 'yang berutang tidak mengonfirmasi sendiri');
+  });
+
+  testWidgets('editor yang berutang ke anggota: "Saya sudah transfer", bukan "Catat lunas" untuk utangnya', (tester) async {
+    final app = as(mem);
+    final t = withDebt(MemberRole.editor);
+    app.trips.add(t);
+    await pump(tester, app, t);
+    expect(find.text('Saya sudah transfer'), findsOneWidget);
+    expect(find.text('Catat lunas'), findsOneWidget, reason: 'hanya untuk utang Ketiga');
   });
 
   testWidgets('pemilik: "Catat lunas" untuk setiap saran, Konfirmasi untuk yang menunggu', (tester) async {
