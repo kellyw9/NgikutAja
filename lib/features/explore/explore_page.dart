@@ -8,6 +8,7 @@ import '../shell/home_shell.dart';
 import '../friends/share_sheet.dart';
 import '../service/clip_player.dart';
 import '../stories/story_pages.dart';
+import '../tunas/tunas_chat_page.dart';
 import 'creator_profile_page.dart';
 import 'post_page.dart';
 import 'post_sound.dart';
@@ -214,6 +215,16 @@ class _ExplorePageState extends State<ExplorePage> {
         TabHeader(
           'Explore',
           actions: [
+            // Tunas kecil yang selalu bergerak: ketuk untuk bertanya ke chatbot. Seluruh kotak 46 x 48
+            // bisa diketuk dan difokus keyboard; maskotnya sendiri hanya gambar.
+            Tap(
+              label: 'Tanya Tunas, pemandu liburan',
+              radius: 24,
+              onTap: () => openTunas(context),
+              child: const ExcludeSemantics(
+                child: SizedBox(width: 46, height: 48, child: Center(child: IgnorePointer(child: Mascot(size: 30)))),
+              ),
+            ),
             Bell(
               icon: 'chat_bubble',
               label: 'Pesan',
@@ -282,13 +293,13 @@ class PostCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(kMargin, 6, kMargin, 8),
               child: Row(
                 children: [
-                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo),
+                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo, uid: c.id),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(c.handle.isEmpty ? c.name : c.handle, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        Text(handleOrName(c.id, c.handle, c.name), style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                         Text(
                           [if (it.city.isNotEmpty) it.city, timeAgo(it.publishedAt, DateTime.now())].join(', '),
                           style: AppText.small.muted,

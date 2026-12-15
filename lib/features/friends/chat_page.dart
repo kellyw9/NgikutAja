@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../widgets/ui.dart';
+import '../explore/creator_profile_page.dart';
 import '../explore/itinerary_detail_page.dart';
 
 /// Emoji untuk reaksi pesan (tekan lama atau ketuk dua kali untuk hati).
@@ -282,8 +283,29 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  /// Buka profil lawan bicara. Orang contoh di akun demo tidak punya profil di server: beri tahu.
+  void _openProfile() {
+    final app = AppScope.read(context);
+    final seed = app.seed;
+    final demo =
+        !seed.creators.containsKey(f.id) &&
+        [...seed.followers, ...seed.followingPeople, ...seed.friends, for (final r in seed.friendRequests) r.from].any((p) => p.id == f.id);
+    if (demo) {
+      showNgSnack(context, 'Profil lengkap hanya tersedia untuk akun asli.');
+      return;
+    }
+    // Sama dengan daftar pengikut: pakai creator yang sudah dimuat, atau buat dari uid (angka -1 dilengkapi profil).
+    final c =
+        app.itineraries.where((x) => x.creator.id == f.id).firstOrNull?.creator ??
+        seed.creators[f.id] ??
+        Creator(id: f.id, name: f.name, handle: f.handle, tint: f.tint, bio: '', followers: -1, following: -1);
+    push(context, CreatorProfilePage(c: c));
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Profiles.instance, builder: (context, _) => _page(context));
+
+  Widget _page(BuildContext context) {
     final app = AppScope.of(context);
     final friend = app.isFriend(f.id);
     final all = app.chatWith(f.id);
@@ -300,7 +322,7 @@ class _ChatPageState extends State<ChatPage> {
         bottom: false,
         child: Column(
           children: [
-            _Header(friend: f, online: app.isOnline(f.id), status: status, typing: typing, onMore: friend ? _more : null),
+            _Header(friend: f, online: app.isOnline(f.id), status: status, typing: typing, onMore: friend ? _more : null, onProfile: _openProfile),
             Expanded(
               child: msgs.isEmpty && !typing
                   ? Center(
@@ -372,6 +394,13 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _composer(AppState app, bool friend) {
     final bottom = MediaQuery.paddingOf(context).bottom;
+    // Akun yang sudah dihapus tidak bisa di-chat (rules juga menolak).
+    if (Profiles.instance.isDeleted(f.id)) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(kMargin, 12, kMargin, 12 + bottom),
+        child: Text('Akun ini sudah dihapus. Pesan tidak bisa dikirim.', style: AppText.body.muted),
+      );
+    }
     if (!friend) {
       return Padding(
         padding: EdgeInsets.fromLTRB(kMargin, 12, kMargin, 12 + bottom),
@@ -475,12 +504,15 @@ class _ChatPageState extends State<ChatPage> {
 
 /// Kepala chat: kembali, avatar teman dengan titik hijau kalau online, nama, dan status di tengah.
 class _Header extends StatelessWidget {
-  const _Header({required this.friend, required this.online, required this.status, required this.typing, required this.onMore});
+  const _Header({required this.friend, required this.online, required this.status, required this.typing, required this.onMore, required this.onProfile});
   final Person friend;
   final bool online;
   final String? status;
   final bool typing;
   final VoidCallback? onMore;
+
+  /// Ketuk foto atau nama: buka profil teman.
+  final VoidCallback onProfile;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -493,14 +525,27 @@ class _Header extends StatelessWidget {
           child: Semantics(
             header: true,
             label: '${friend.name}${status == null ? '' : ', $status'}',
+            // Tap di dalam ExcludeSemantics: aksi ketuk untuk pembaca layar dipasang di sini.
+            onTap: onProfile,
+            onTapHint: 'Buka profil',
             child: ExcludeSemantics(
-              child: Column(
-                children: [
-                  OnlineAvatar(friend.name, size: 44, tint: friend.tint, online: online),
-                  const SizedBox(height: 4),
-                  Text(friend.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  if (status != null) Text(status!, style: AppText.small.c(typing ? AppColors.primaryStrong : AppColors.muted), maxLines: 1),
-                ],
+              child: Center(
+                child: Tap(
+                  onTap: onProfile,
+                  radius: AppRadius.card,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OnlineAvatar(friend.name, size: 44, tint: friend.tint, online: online, uid: friend.id),
+                        const SizedBox(height: 4),
+                        Text(friend.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        if (status != null) Text(status!, style: AppText.small.c(typing ? AppColors.primaryStrong : AppColors.muted), maxLines: 1),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -888,9 +933,16 @@ class SharedItineraryCard extends StatelessWidget {
   final SharedItinerary it;
 
   @override
-  Widget build(BuildContext context) => Tap(
+  Widget build(BuildContext context) {
+    // Salinan username di pesan bisa milik akun yang sudah dihapus: kalau itinerary-nya termuat, ikuti creator-nya.
+    final c = AppScope.of(context).itineraries.where((x) => x.id == it.id).firstOrNull?.creator;
+    final by = c == null ? it.handle : handleOrName(c.id, it.handle, c.name);
+    return _card(context, by);
+  }
+
+  Widget _card(BuildContext context, String by) => Tap(
     radius: 14,
-    label: 'Itinerary ${it.title}, ${it.city}, ${it.days} hari, oleh ${it.handle}. Ketuk untuk membuka.',
+    label: 'Itinerary ${it.title}, ${it.city}, ${it.days} hari${by.isEmpty ? '' : ', oleh $by'}. Ketuk untuk membuka.',
     onTap: () {
       final app = AppScope.read(context);
       final found = app.itineraries.where((x) => x.id == it.id).firstOrNull;
@@ -922,7 +974,7 @@ class SharedItineraryCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   MetaRow([('location_on', it.city), ('schedule', '${it.days} hari')], gap: 10),
                   const SizedBox(height: 4),
-                  Text(it.handle, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  if (by.isNotEmpty) Text(by, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ],
               ),
             ),

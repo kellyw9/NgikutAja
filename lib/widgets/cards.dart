@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/text.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
+import '../data/profile_directory.dart';
 import 'basics.dart';
 
 /// Rating + jumlah adopsi. Rating hanya tampil kalau datanya ada.
@@ -310,6 +311,37 @@ class StopRow extends StatelessWidget {
   }
 }
 
+/// Isi `trailing` [StopRow] di daftar yang bisa diurutkan (editor hari dan Customize): foto stop 56 px
+/// kalau ada (StopRow menyembunyikan fotonya sendiri saat trailing diisi), lalu ikon drag untuk
+/// [ReorderableListView] dengan buildDefaultDragHandles: false.
+class StopDragHandle extends StatelessWidget {
+  const StopDragHandle(this.stop, {super.key, required this.index});
+  final Stop stop;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (stop.photo != null) Photo(stop.photo, width: 56, height: 56, radius: AppRadius.inner),
+      ReorderableDragStartListener(
+        index: index,
+        child: Semantics(
+          label: 'Geser untuk mengurutkan ${stop.name}',
+          child: const MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(child: AppIcon('drag_indicator', color: AppColors.muted)),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
 class DayItem {
   const DayItem(this.label, {this.date, this.sub, this.alert = false});
   final String label;
@@ -319,7 +351,9 @@ class DayItem {
 }
 
 /// Strip hari: kotak per hari. Hari aktif berisi tinta; hari ini diberi titik kuning.
-class DayStrip extends StatelessWidget {
+/// Dengan [onAdd]: tombol tambah hari menempel di ujung kanan (tidak ikut tergulir), dan setelah
+/// jumlah hari bertambah deretan digulir ke ujung supaya hari baru terlihat.
+class DayStrip extends StatefulWidget {
   const DayStrip({super.key, required this.days, required this.active, required this.onTap, this.today, this.onAdd});
   final List<DayItem> days;
   final int active;
@@ -328,32 +362,68 @@ class DayStrip extends StatelessWidget {
   final VoidCallback? onAdd;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    padding: const EdgeInsets.symmetric(horizontal: kMargin),
-    child: IntrinsicHeight(
+  State<DayStrip> createState() => _DayStripState();
+}
+
+class _DayStripState extends State<DayStrip> {
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(DayStrip old) {
+    super.didUpdateWidget(old);
+    if (widget.onAdd != null && widget.days.length > old.days.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final add = widget.onAdd;
+    final strip = SingleChildScrollView(
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      padding: add == null ? const EdgeInsets.symmetric(horizontal: kMargin) : const EdgeInsets.only(left: kMargin, right: 8),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < widget.days.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              _DayBox(item: widget.days[i], on: i == widget.active, today: widget.today == i, onTap: () => widget.onTap(i)),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (add == null) return strip;
+    return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var i = 0; i < days.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            _DayBox(item: days[i], on: i == active, today: today == i, onTap: () => onTap(i)),
-          ],
-          if (onAdd != null) ...[
-            const SizedBox(width: 8),
-            Tap(
-              onTap: onAdd,
-              radius: AppRadius.control,
-              label: 'Tambah hari',
-              child: const DashedBox(
-                child: SizedBox(width: 56, child: Center(child: AppIcon('add'))),
-              ),
+          Expanded(child: strip),
+          Tap(
+            onTap: add,
+            radius: AppRadius.control,
+            label: 'Tambah hari',
+            child: const DashedBox(
+              child: SizedBox(width: 56, child: Center(child: AppIcon('add'))),
             ),
-          ],
+          ),
+          const SizedBox(width: kMargin),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _DayBox extends StatelessWidget {
@@ -423,6 +493,10 @@ class CreatorRow extends StatelessWidget {
     final app = AppScope.of(context);
     final mine = c == app.me;
     final following = app.isFollowing(c);
+    // Akun yang sudah dihapus: nama saja, tanpa username dan tombol Ikuti.
+    final gone = !mine && accountDeleted(c.id);
+    final handle = gone ? '' : c.handle;
+    final sub = gone ? 'Akun dihapus' : (c.followers >= 0 ? joinHandle(handle, '${thousands(c.followers)} pengikut') : handle);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
@@ -433,7 +507,7 @@ class CreatorRow extends StatelessWidget {
               radius: 6,
               child: Row(
                 children: [
-                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo),
+                  Avatar(c.name, size: 36, tint: c.tint, photo: c.photo, uid: c.id),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -442,7 +516,7 @@ class CreatorRow extends StatelessWidget {
                         Text(c.name, style: AppText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
                         const SizedBox(height: 2),
                         Text(
-                          c.followers >= 0 ? '${c.handle}, ${thousands(c.followers)} pengikut' : c.handle,
+                          sub,
                           style: AppText.small.muted,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -454,7 +528,7 @@ class CreatorRow extends StatelessWidget {
               ),
             ),
           ),
-          if (!mine) ...[
+          if (!mine && !gone) ...[
             const SizedBox(width: 12),
             // Teks saja, tanpa bingkai: aksi ringan di samping nama, seperti di bawah postingan.
             NgButton(
@@ -473,8 +547,11 @@ class CreatorRow extends StatelessWidget {
 
 /// Kepala profil: avatar 64 kiri, angka statistik sebaris di kanan, bio, aksi.
 class ProfileHead extends StatelessWidget {
-  const ProfileHead({super.key, required this.p, required this.itins, required this.action, this.onFollowers, this.onFollowing});
+  const ProfileHead({super.key, required this.p, required this.itins, required this.action, this.onFollowers, this.onFollowing, this.deleted = false});
   final Creator p;
+
+  /// Akun sudah dihapus: tanpa username dan bio, diberi label "Akun dihapus".
+  final bool deleted;
   final int itins;
   final Widget action;
   final VoidCallback? onFollowers;
@@ -504,7 +581,7 @@ class ProfileHead extends StatelessWidget {
         children: [
           Row(
             children: [
-              Avatar(p.name, size: 64, tint: p.tint, photo: p.photo),
+              Avatar(p.name, size: 64, tint: p.tint, photo: p.photo, uid: p.id),
               const SizedBox(width: 16),
               Expanded(
                 child: Row(
@@ -522,9 +599,9 @@ class ProfileHead extends StatelessWidget {
           const SizedBox(height: 14),
           Text(p.name, style: AppText.h1),
           const SizedBox(height: 2),
-          Text(p.handle, style: AppText.body.muted),
+          if (deleted) const Pill('Akun dihapus', kind: PillKind.neutral) else Text(p.handle, style: AppText.body.muted),
           // Bio kosong tidak menyisakan ruang kosong di bawah username.
-          if (p.bio.trim().isNotEmpty) ...[const SizedBox(height: 14), Text(p.bio, style: AppText.body)],
+          if (!deleted && p.bio.trim().isNotEmpty) ...[const SizedBox(height: 14), Text(p.bio, style: AppText.body)],
           const SizedBox(height: 14),
           action,
         ],

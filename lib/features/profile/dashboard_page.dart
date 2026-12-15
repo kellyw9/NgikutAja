@@ -17,7 +17,7 @@ class DashboardPage extends StatelessWidget {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(title: 'Creator dashboard'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
         children: [
           Gap(
             16,

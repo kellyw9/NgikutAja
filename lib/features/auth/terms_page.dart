@@ -84,7 +84,7 @@ class TermsPage extends StatelessWidget {
     backgroundColor: AppColors.ground,
     appBar: const NgAppBar(title: 'Syarat & Ketentuan'),
     body: ListView(
-      padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 32),
+      padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 32)),
       children: [
         Gap(
           20,

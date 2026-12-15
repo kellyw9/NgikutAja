@@ -2,13 +2,36 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../explore/itinerary_detail_page.dart';
+import '../service/data_service.dart' show itineraryFits;
 import '../trips/schedule_logic.dart';
 import 'create_itinerary_page.dart';
 
+/// Syarat terbit / simpan perubahan: (label, terpenuhi). Dipakai halaman Publish dan
+/// "Simpan dan keluar" di langkah 1 mode ubah, supaya syaratnya tidak ditulis dua kali.
+/// [editOf] null = terbit pertama; syarat "ada kegiatan yang diubah" hanya untuk draft dari trip hasil adopt.
+/// Syarat ukuran ([kSizeCheckLabel]) menghitung map yang sama dengan yang dikirim publish / updateItinerary
+/// (itineraryDoc, termasuk foto base64 sesuai PhotoBudget).
+List<(String, bool)> publishChecks(Itinerary d, {required AppState app, Itinerary? editOf}) {
+  final adapted = editOf == null ? d.basedOn : null;
+  return [
+    ('Judul terisi', d.title.trim().isNotEmpty),
+    ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
+    ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
+    if (adapted != null) ('Ada kegiatan yang diubah dari itinerary asal', d.baseline != null && stopsChanged(d.baseline!, d.plan)),
+    (kSizeCheckLabel, itineraryFits(d, creatorId: app.uid ?? '', creator: editOf != null ? app.me : d.creator)),
+  ];
+}
+
+/// Label syarat ukuran di [publishChecks]; gagal = tampilkan [DocumentTooLargeException.message].
+const kSizeCheckLabel = 'Ukuran itinerary muat (maks ±1 MB)';
+
 /// Langkah 5: Publish Itinerary.
 class PublishPage extends StatefulWidget {
-  const PublishPage({super.key, required this.d});
+  const PublishPage({super.key, required this.d, this.editOf});
   final Itinerary d;
+
+  /// Mode ubah (lihat CreateItineraryPage.editOf): tombol akhir "Simpan perubahan", bukan Publish.
+  final Itinerary? editOf;
 
   @override
   State<PublishPage> createState() => _PublishPageState();
@@ -16,21 +39,51 @@ class PublishPage extends StatefulWidget {
 
 class _PublishPageState extends State<PublishPage> {
   late final d = widget.d;
+  bool saving = false;
+
+  /// Mode ubah: simpan ke server dulu, lalu kembali ke detail itinerary. Gagal atau offline: tetap di sini,
+  /// perubahan masih ada di salinan dan bisa dicoba lagi.
+  Future<void> _saveEdit(Itinerary original) async {
+    if (!mounted) return;
+    setState(() => saving = true);
+    try {
+      await AppScope.read(context).saveItineraryEdit(original, d);
+    } catch (e) {
+      debugPrint('Gagal menyimpan perubahan itinerary: $e');
+      if (!mounted) return;
+      setState(() => saving = false);
+      showNgSnack(
+        context,
+        e is OfflineException
+            ? 'Tidak ada koneksi. Perubahan belum disimpan dan masih ada di layar.'
+            : e is DocumentTooLargeException
+                ? 'Perubahan belum tersimpan. ${DocumentTooLargeException.message}'
+                : 'Gagal menyimpan. Perubahanmu masih ada di layar.',
+        kind: SnackKind.error,
+        // Terlalu besar: mencoba lagi tanpa mengurangi isi tetap gagal.
+        action: e is DocumentTooLargeException ? null : 'Coba lagi',
+        onAction: e is DocumentTooLargeException ? null : () => _saveEdit(original),
+      );
+      return;
+    }
+    if (!mounted) return;
+    showNgSnack(context, 'Perubahan itinerary tersimpan.', kind: SnackKind.success);
+    Navigator.of(context).popUntil((r) => r.settings.name == 'itinerary' || r.isFirst);
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final checks = [
-      ('Judul terisi', d.title.trim().isNotEmpty),
-      ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
-      ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
-    ];
+    final adapted = widget.editOf == null ? d.basedOn : null;
+    final changed = d.baseline != null && stopsChanged(d.baseline!, d.plan);
+    final checks = publishChecks(d, app: app, editOf: widget.editOf);
     final ready = checks.every((c) => c.$2);
+    final tooLarge = checks.any((c) => c.$1 == kSizeCheckLabel && !c.$2);
     final total = d.plan.fold<int>(0, (a, x) => a + x.fold(0, (b, s) => b + s.cost));
 
     return Scaffold(
       backgroundColor: AppColors.ground,
-      appBar: const NgAppBar(title: 'Publish itinerary'),
+      appBar: NgAppBar(title: widget.editOf != null ? 'Simpan perubahan' : 'Publish itinerary'),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
         children: [
@@ -67,7 +120,19 @@ class _PublishPageState extends State<PublishPage> {
                   ],
                 ),
               ),
-              const NgBanner(kind: BannerKind.info, icon: 'info', text: 'Itinerary yang dipublish bisa dilihat dan diadopsi siapa saja secara gratis.'),
+              NgBanner(
+                kind: BannerKind.info,
+                icon: 'info',
+                text: widget.editOf != null
+                    ? 'Perubahan langsung terlihat oleh semua orang. Trip yang sudah diadopsi orang lain tidak ikut berubah.'
+                    : 'Itinerary yang dipublish bisa dilihat dan diadopsi siapa saja secara gratis.',
+              ),
+              if (adapted != null)
+                const NgBanner(
+                  kind: BannerKind.warning,
+                  icon: 'info',
+                  text: 'Catatan dan deskripsi dari trip-mu ikut terbit. Periksa dulu kalau ada catatan pribadi atau tambahan dari anggota lain. Foto boleh diganti.',
+                ),
               Text('Kesiapan itinerary', style: AppText.h2),
               BoxList(
                 inset: 14,
@@ -95,6 +160,14 @@ class _PublishPageState extends State<PublishPage> {
                     ),
                 ],
               ),
+              if (tooLarge) Text(DocumentTooLargeException.message, style: AppText.small.c(AppColors.negative)),
+              if (adapted != null && !changed)
+                Text(
+                  d.baseline == null
+                      ? 'Data itinerary asal di draft ini tidak lengkap, jadi perubahanmu tidak bisa dicek.'
+                      : 'Tambah, hapus, atau ganti minimal 1 kegiatan dibanding itinerary "${adapted.title}". Mengubah jam, biaya, catatan, atau urutan saja belum dihitung.',
+                  style: AppText.small.muted,
+                ),
             ],
           ),
         ],
@@ -105,6 +178,14 @@ class _PublishPageState extends State<PublishPage> {
           child: Gap(
             12,
             children: [
+              if (widget.editOf case final original?)
+                NgButton(
+                  saving ? 'Menyimpan...' : 'Simpan perubahan',
+                  expand: true,
+                  loading: saving,
+                  onPressed: ready && !saving && contentKey(d) != contentKey(original) ? () => _saveEdit(original) : null,
+                )
+              else ...[
               NgButton(
                 'Publish sekarang',
                 trailingIcon: 'arrow_forward',
@@ -117,6 +198,7 @@ class _PublishPageState extends State<PublishPage> {
                     : null,
               ),
               NgButton('Simpan sebagai draft', kind: BtnKind.secondary, expand: true, onPressed: () => saveDraftAndClose(context, d)),
+              ],
             ],
           ),
         ),

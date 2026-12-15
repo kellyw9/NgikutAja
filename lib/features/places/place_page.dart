@@ -137,7 +137,8 @@ class _PlacePageState extends State<PlacePage> {
       appBar: p.photo == null ? NgAppBar(title: p.city) : const HeroScrim(),
       extendBodyBehindAppBar: p.photo != null,
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+        // Tanpa tiket tidak ada bar bawah: isi terakhir harus bisa digulir sampai di atas navigasi HP.
+        padding: p.offers.isEmpty ? withNavInset(context, const EdgeInsets.only(bottom: 24)) : const EdgeInsets.only(bottom: 24),
         children: [
           if (p.photo != null) HeroPhoto(p.photo, height: 220, semantic: 'Foto ${p.name}'),
           info,
@@ -288,7 +289,7 @@ class _PlacesPageState extends State<PlacesPage> {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(title: 'Tempat wisata'),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: withNavInset(context, const EdgeInsets.only(bottom: 24)),
         children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,

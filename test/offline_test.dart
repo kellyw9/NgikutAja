@@ -74,7 +74,7 @@ void main() {
     await TripStore.start(first, uid, db: db);
     await settle();
     TripStore.stop();
-    await db.collection('users').doc(uid).collection('trips').doc('toba').update({'title': 'Toba dari server'});
+    await db.collection('trips').doc('toba').update({'title': 'Toba dari server'});
 
     final again = account();
     await TripStore.start(again, uid, db: db);
@@ -102,7 +102,7 @@ void main() {
     app.trips.single.title = 'Diubah setelah logout';
     app.touch();
     await settle();
-    final doc = await db.collection('users').doc(uid).collection('trips').doc('toba').get();
+    final doc = await db.collection('trips').doc('toba').get();
     expect(doc.data()!['title'], 'Trip toba');
   });
 

@@ -111,7 +111,8 @@ class StoryItemView extends StatelessWidget {
       case 'location':
         return _tappable(_pill('location_on', it.str('place'), fg: AppColors.primaryStrong));
       case 'mention':
-        return _tappable(_pill('alternate_email', it.str('name')));
+        // Akun yang sudah dihapus: username lamanya tidak ditampilkan.
+        return _tappable(_pill('alternate_email', accountDeleted(it.str('uid')) ? 'Akun dihapus' : it.str('name')));
       case 'hashtag':
         return _tappable(_pill('sell', it.str('tag'), fg: AppColors.primaryStrong));
       case 'time':

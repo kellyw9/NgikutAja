@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/colors.dart';
 import '../core/icons.dart';
 import '../core/text.dart';
+import '../data/profile_directory.dart';
 import '../data/services.dart';
 
 // ---------------------------------------------------------------- tombol
@@ -567,17 +568,31 @@ class MetaRow extends StatelessWidget {
 
 /// Avatar inisial (belum ada foto profil asli).
 class Avatar extends StatelessWidget {
-  const Avatar(this.name, {super.key, this.size = 32, this.tint = 0, this.photo});
+  const Avatar(this.name, {super.key, this.size = 32, this.tint = 0, this.photo, this.uid});
   final String name;
   final double size;
   final int tint;
   final String? photo;
+
+  /// Akun pemilik avatar. Tanpa [photo], foto profilnya diambil dari [Profiles] (profiles/{uid}).
+  final String? uid;
 
   static String initials(String name) =>
       name.replaceAll('@', '').split(RegExp(r'[\s.]')).where((w) => w.isNotEmpty).take(2).map((w) => w[0].toUpperCase()).join();
 
   @override
   Widget build(BuildContext context) {
+    final id = uid;
+    if (photo == null && id != null && id.isNotEmpty) {
+      return ListenableBuilder(
+        listenable: Profiles.instance,
+        builder: (context, _) => _face(Profiles.instance.photoOf(id)),
+      );
+    }
+    return _face(photo);
+  }
+
+  Widget _face(String? photo) {
     if (photo != null) {
       return ClipOval(
         child: Photo(photo, width: size, height: size, semantic: 'Foto profil $name'),

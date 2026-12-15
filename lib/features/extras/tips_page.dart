@@ -15,7 +15,7 @@ class TipsPage extends StatelessWidget {
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(title: 'Local tips', sub: trip.city == 'Samosir' ? 'Samosir dan Danau Toba' : trip.city),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16)),
         children: [
           if (tips.isEmpty)
             EmptyState(icon: 'lightbulb', title: 'Belum ada tips untuk ${trip.city}', text: 'Tips dari creator dan komunitas akan muncul di sini.')
@@ -63,7 +63,7 @@ class TipDetailPage extends StatelessWidget {
     backgroundColor: AppColors.ground,
     appBar: const NgAppBar(),
     body: ListView(
-      padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
+      padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16)),
       children: [
         Gap(
           14,
@@ -75,7 +75,7 @@ class TipDetailPage extends StatelessWidget {
                   Avatar(tip.author!.name, size: 24, tint: tip.author!.tint),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text('oleh ${tip.author!.handle}${tip.updated != null ? ', diperbarui ${tip.updated}' : ''}', style: AppText.small.muted),
+                    child: Text('oleh ${handleOrName(tip.author!.id, tip.author!.handle, tip.author!.name)}${tip.updated != null ? ', diperbarui ${tip.updated}' : ''}', style: AppText.small.muted),
                   ),
                 ],
               ),

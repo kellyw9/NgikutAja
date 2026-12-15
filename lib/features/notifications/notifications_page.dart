@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../service/data_service.dart' show tintOf;
+import '../service/trip_notices.dart' show TripNotices;
 import '../explore/creator_profile_page.dart';
 import '../explore/post_page.dart';
 import '../explore/reviews_page.dart';
+import '../friends/friends_pages.dart' show FriendRequestActions;
 import '../purchase/purchase_pages.dart';
 import '../trips/trip_detail_page.dart';
 import '../travel/travel_mode_page.dart';
@@ -65,7 +67,7 @@ class NotificationsPage extends StatefulWidget {
 
 class _NotificationsPageState extends State<NotificationsPage> {
   /// Aktivitas yang belum dibaca saat halaman dibuka: tetap disorot selama halaman ini terbuka.
-  late final Set<String> fresh = {for (final a in AppScope.read(context).activity) if (!a.read) a.id};
+  late final Set<String> fresh = {for (final a in AppScope.read(context).allActivity) if (!a.read) a.id};
 
   @override
   void initState() {
@@ -100,6 +102,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
       app.itineraries.where((x) => x.creator.id == a.actorId).firstOrNull?.creator ??
       Creator(id: a.actorId, name: a.actorName, handle: '', tint: tintOf(a.actorId), bio: '', followers: -1, following: -1);
 
+  Creator _person(AppState app, Person p) =>
+      app.itineraries.where((x) => x.creator.id == p.id).firstOrNull?.creator ??
+      Creator(id: p.id, name: p.name, handle: p.handle, tint: p.tint, bio: '', followers: -1, following: -1);
+
   void _openActivity(BuildContext context, AppState app, ActivityGroup g) {
     final a = g.first;
     final it = a.itineraryId == null ? null : app.itineraries.where((x) => x.id == a.itineraryId).firstOrNull;
@@ -116,6 +122,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
         push(context, CreatorProfilePage(c: _actor(app, a)));
       case 'payment':
         push(context, const PurchaseHistoryPage());
+      case 'trip_removed' || 'trip_deleted' || 'trip_no_access':
+        showNgSnack(context, 'Trip ini sudah tidak bisa kamu buka.');
+      case 'trip_owner_changed' || 'trip_owner_left':
+        final id = TripNotices.tripOfOwnerNotice(a.id);
+        final t = app.trips.where((x) => x.id == id).firstOrNull;
+        if (t == null) return showNgSnack(context, 'Trip ini sudah tidak bisa kamu buka.');
+        push(context, TripDetailPage(trip: t));
     }
   }
 
@@ -123,9 +136,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final now = DateTime.now();
-    final sections = groupActivity(app.activity, now);
+    final sections = groupActivity(app.allActivity, now);
     final local = app.notifications;
-    final empty = sections.isEmpty && local.isEmpty;
+    final requests = app.requestsIn;
+    final empty = sections.isEmpty && local.isEmpty && requests.isEmpty;
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: NgAppBar(
@@ -138,11 +152,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
           ? const EmptyState(
               icon: 'notifications',
               title: 'Belum ada notifikasi',
-              text: 'Suka, komentar, pengikut baru, pengingat trip, dan status pembayaran muncul di sini.',
+              text: 'Suka, komentar, pengikut baru, permintaan pertemanan, pengingat trip, dan status pembayaran muncul di sini.',
             )
           : ListView(
-              padding: const EdgeInsets.only(bottom: 24),
+              padding: withNavInset(context, const EdgeInsets.only(bottom: 24)),
               children: [
+                // Permintaan pertemanan dari data teman yang sudah dipantau (bukan dokumen notifikasi).
+                if (requests.isNotEmpty) ...[
+                  _group('Permintaan pertemanan'),
+                  for (final r in requests) _FriendRequestRow(r, now: now, onOpen: () => push(context, CreatorProfilePage(c: _person(app, r.from)))),
+                ],
                 if (local.isNotEmpty) ...[_group('Pengingat dan undangan'), for (final n in local) _row(context, app, n)],
                 for (final (title, groups) in sections) ...[
                   _group(title),
@@ -194,13 +213,21 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             NgButton(
                               'Terima',
                               size: BtnSize.md,
-                              onPressed: () {
-                                app.answerInvite(n, true);
-                                showNgSnack(context, 'Undangan diterima. Trip muncul setelah pemilik menyimpan anggotanya.', kind: SnackKind.success);
+                              onPressed: () async {
+                                final (ok, msg) = await app.respondInvite(n, true);
+                                if (msg != null && context.mounted) showNgSnack(context, msg, kind: ok ? SnackKind.success : SnackKind.error);
                               },
                             ),
                             const SizedBox(width: 8),
-                            NgButton('Tolak', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => app.answerInvite(n, false)),
+                            NgButton(
+                              'Tolak',
+                              kind: BtnKind.secondary,
+                              size: BtnSize.md,
+                              onPressed: () async {
+                                final (ok, msg) = await app.respondInvite(n, false);
+                                if (msg != null && context.mounted) showNgSnack(context, msg, kind: ok ? SnackKind.success : SnackKind.error);
+                              },
+                            ),
                           ],
                         )
                       else
@@ -231,6 +258,47 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 }
 
+/// Permintaan pertemanan masuk: avatar, "Nama ingin berteman denganmu.", waktu, lalu Terima/Tolak.
+class _FriendRequestRow extends StatelessWidget {
+  const _FriendRequestRow(this.r, {required this.now, required this.onOpen});
+  final FriendRequest r;
+  final DateTime now;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: AppColors.surface,
+    child: InkWell(
+      onTap: onOpen,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: kMargin, vertical: 10),
+        child: Row(
+          children: [
+            Avatar(r.from.name, size: 44, tint: r.from.tint, uid: r.from.id),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  style: AppText.body,
+                  children: [
+                    TextSpan(text: r.from.name, style: AppText.bodyStrong),
+                    const TextSpan(text: ' ingin berteman denganmu.'),
+                    TextSpan(text: ' ${timeAgo(r.at, now)}', style: AppText.small.muted),
+                  ],
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 12),
+            FriendRequestActions(r),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 /// Satu baris aktivitas: avatar (bertumpuk kalau beberapa orang), kalimat dengan nama tebal dan waktu,
 /// lalu sampul itinerary atau tombol Ikuti balik di kanan.
 class _ActivityRow extends StatelessWidget {
@@ -252,36 +320,49 @@ class _ActivityRow extends StatelessWidget {
       'comment' => (a.actorName, ' mengomentari $title: ${a.text ?? ''}'),
       'follow' => (a.actorName, ' mulai mengikutimu.'),
       'payment' => (a.status == 'berhasil' ? 'Pembayaran berhasil. ' : 'Pembayaran tidak selesai. ', a.text ?? ''),
+      // Pemberitahuan trip (lihat TripNotices): judul trip ada di text. 'trip_removed' hanya kalau pasti (backend).
+      'trip_removed' => (a.actorName.isEmpty ? 'Pemilik trip' : a.actorName, ' mengeluarkanmu dari trip "${a.text ?? ''}".'),
+      'trip_no_access' => ('Kamu', ' tidak lagi punya akses ke trip "${a.text ?? ''}".'),
+      'trip_deleted' => ('Trip "${a.text ?? ''}"', ' dihapus pemiliknya.'),
+      'trip_owner_changed' || 'trip_owner_left' => (
+        a.actorId == app.uid ? 'Kamu' : (a.actorName.isEmpty ? 'Anggota lain' : a.actorName),
+        ' sekarang pemilik trip "${a.text ?? ''}".${a.kind == 'trip_owner_left' ? ' Pemilik sebelumnya sudah tidak ada di trip ini (akunnya dihapus atau keluar).' : ''}',
+      ),
       _ => (a.actorName, ''),
     };
 
     Widget leading;
     if (a.kind == 'payment') {
       leading = const IconTile('local_activity', size: 44, iconSize: 22, fill: AppColors.sunk);
+    } else if (a.kind == 'trip_deleted') {
+      leading = const IconTile('delete', size: 44, iconSize: 22, fill: AppColors.sunk);
+    } else if (a.kind == 'trip_no_access') {
+      leading = const IconTile('lock', size: 44, iconSize: 22, fill: AppColors.sunk);
     } else if (g.items.length > 1) {
       // Dua avatar bertumpuk untuk suka dari beberapa orang.
       leading = SizedBox.square(
         dimension: 44,
         child: Stack(
           children: [
-            Avatar(g.items[1].actorName, size: 32, tint: tintOf(g.items[1].actorId)),
+            Avatar(g.items[1].actorName, size: 32, tint: tintOf(g.items[1].actorId), uid: g.items[1].actorId),
             Positioned(
               right: 0,
               bottom: 0,
               child: DecoratedBox(
                 decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: fresh ? AppColors.surface : AppColors.ground, width: 2)),
-                child: Avatar(a.actorName, size: 32, tint: tintOf(a.actorId)),
+                child: Avatar(a.actorName, size: 32, tint: tintOf(a.actorId), uid: a.actorId),
               ),
             ),
           ],
         ),
       );
     } else {
-      leading = Avatar(a.actorName, size: 44, tint: tintOf(a.actorId));
+      leading = Avatar(a.actorName, size: 44, tint: tintOf(a.actorId), uid: a.actorId);
     }
 
     Widget? trailing;
-    if (a.kind == 'follow') {
+    // Akun yang sudah dihapus: tanpa tombol Ikuti balik.
+    if (a.kind == 'follow' && !accountDeleted(a.actorId)) {
       final on = app.isFollowing(actor);
       trailing = NgButton(on ? 'Mengikuti' : 'Ikuti balik', kind: on ? BtnKind.ghost : BtnKind.primary, size: BtnSize.md, onPressed: () => app.toggleFollow(actor));
     } else if (a.kind == 'like' || a.kind == 'comment') {
@@ -339,7 +420,10 @@ class NotificationDetailPage extends StatelessWidget {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
+        // Tanpa trip tidak ada bar bawah: isi terakhir harus bisa digulir sampai di atas navigasi HP.
+        padding: trip == null
+            ? withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16))
+            : const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
         children: [
           Gap(
             14,

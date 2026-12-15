@@ -12,7 +12,9 @@ import '../../data/services.dart' show PhotoStore;
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
-import 'data_service.dart' show tintOf;
+import '../../data/profile_directory.dart';
+import '../../core/profile_rules.dart' show usernameKey, validateUsername;
+import 'data_service.dart' show isPermissionDenied, serverReason, showSyncMessage, tintOf;
 
 /// Nomor HP Indonesia ke bentuk 62xxxxxxxx: hanya angka, awalan 0 atau 8 diganti 62.
 /// Kosong kalau terlalu pendek untuk jadi nomor HP.
@@ -41,9 +43,31 @@ String pairId(String a, String b) => a.compareTo(b) < 0 ? '${a}_$b' : '${b}_$a';
 /// - presence/{uid}: online atau kapan terakhir aktif, hanya bisa dibaca teman.
 /// - phoneIndex/{hash}: nomor HP (hash) ke uid, untuk mencari teman dari kontak.
 class FriendService {
-  FriendService(this.uid, {fs.FirebaseFirestore? db}) : _db = db ?? fs.FirebaseFirestore.instance;
+  FriendService(this.uid, {fs.FirebaseFirestore? db, void Function(String message)? notify})
+    : _db = db ?? fs.FirebaseFirestore.instance,
+      _notify = notify ?? showSyncMessage;
   final String uid;
   final fs.FirebaseFirestore _db;
+
+  /// Pesan di bawah layar halaman mana pun (mis. "Ana menerima permintaan pertemananmu").
+  final void Function(String message) _notify;
+
+  /// Keadaan mentah dari server: id pengirim permintaan masuk, tujuan permintaan keluar, dan teman.
+  /// [AppState] menyembunyikan permintaan dari/ke teman; di sini dipakai untuk membersihkannya.
+  Set<String> _inIds = {}, _outIds = {}, _friendIds = {};
+
+  /// Permintaan yang sedang dihapus karena sudah berteman (tidak dihapus dua kali).
+  final Set<String> _tidying = {};
+
+  /// Tujuan permintaan yang pernah dikirim akun ini selama aplikasi terbuka. Kalau salah satunya
+  /// muncul sebagai teman baru, berarti permintaannya diterima: pengirim diberi tahu.
+  final Set<String> _asked = {};
+
+  /// Teman yang diterima dari HP ini sendiri (tidak perlu pemberitahuan "menerima permintaanmu").
+  final Set<String> _acceptedHere = {};
+
+  /// Snapshot pertemanan pertama sudah diterima.
+  bool _friendsLoaded = false;
 
   /// Pemantau teman dan permintaan. Hanya satu set yang aktif, milik akun yang sedang masuk.
   static final List<StreamSubscription<Object?>> _watchers = [];
@@ -68,38 +92,89 @@ class FriendService {
       _db.collection('chats').doc(pairId(uid, friendId)).collection('messages');
 
   void connect(AppState app) {
-    app.onFriendRequest = (to) => _run(request(app.me, to));
-    app.onFriendRequestCanceled = (to) => _run(_request(uid, to.id).delete());
-    app.onFriendAnswered = (r, accept) => _run(answer(app.me, r, accept: accept));
-    app.onUnfriend = (p) => _run(_friendships.doc(pairId(uid, p.id)).delete());
+    _app = app;
+    app.onFriendRequest = (to) => _attempt('Permintaan pertemanan gagal dikirim', () => request(app.me, to));
+    app.onFriendRequestCanceled = (to) {
+      _asked.remove(to.id);
+      return _attempt('Permintaan pertemanan gagal dibatalkan', () => _request(uid, to.id).delete());
+    };
+    app.onFriendAnswered = (r, accept) => _attempt('Permintaan pertemanan gagal dijawab', () => answer(app.me, r, accept: accept));
+    app.onUnfriend = (p) => _run(() => _friendships.doc(pairId(uid, p.id)).delete());
     app.onMessageSent = (to, m) => _deliver(app, to, m);
-    app.onReact = (to, m, emoji) => _run(react(to.id, m.id, emoji));
-    app.onDeleteMessage = (to, m, last) => _run(deleteMessage(to.id, m, last));
-    app.onTyping = (to, typing) => _run(setTyping(to.id, typing));
-    app.onSeen = (id) => _run(markSeen(app, id));
-    app.onActivityVisibility = (visible) => _run(visible ? publishPresence(online: true) : _db.collection('presence').doc(uid).delete());
+    app.onReact = (to, m, emoji) => _run(() => react(to.id, m.id, emoji));
+    app.onDeleteMessage = (to, m, last) => _run(() => deleteMessage(to.id, m, last));
+    app.onTyping = (to, typing) => _run(() => setTyping(to.id, typing));
+    app.onSeen = (id) => _run(() => markSeen(app, id));
+    app.onActivityVisibility = (visible) => _run(() => visible ? publishPresence(online: true) : _db.collection('presence').doc(uid).delete());
     app.onWatchChat = messages;
     app.onSearchPeople = search;
+    app.onFindByHandle = findByHandle;
     app.onMatchContacts = matchContacts;
-    app.onPhoneChanged = (phone) => _run(savePhone(phone));
-    app.onProfileChanged = (me) => _run(publishProfile(me));
+    app.onPhoneChanged = (phone) => _run(() => savePhone(phone));
+    app.onProfileChanged = (me) => _run(() => publishProfile(me));
+    // Foto profil dan tanda "akun dihapus" untuk semua avatar (lihat Profiles).
+    // Hanya selama akun ini masih masuk (tamu tidak boleh membaca profiles/, lihat firestore.rules).
+    Profiles.instance.loader = (id) async => _live ? ProfileInfo.fromMap((await _profiles.doc(id).get()).data()) : null;
   }
 
-  void _run(Future<void> job) => job.catchError((Object e) => debugPrint('Gagal menyimpan data teman: $e'));
+  /// Akun yang hook-nya dipasang [connect] atau [startPresence].
+  AppState? _app;
+
+  /// Akun ini masih masuk (bukan tamu, belum keluar): hanya saat itu layanan ini menulis.
+  bool get _live => _app?.writesAs(uid) ?? false;
+
+  /// Tulisan baru dibuat kalau akun ini masih masuk: setelah keluar (atau jadi tamu) hook lama tidak mengirim apa pun.
+  void _run(Future<void> Function() write) {
+    if (_live) write().catchError((Object e) => debugPrint('Gagal menyimpan data teman: $e'));
+  }
+
+  /// Jalankan [job]. Null = berhasil; gagal = alasan singkat untuk pengguna (detailnya hanya di log).
+  Future<String?> _attempt(String what, Future<void> Function() job) async {
+    if (!_live) return 'Masuk dulu untuk memakai fitur teman.';
+    try {
+      await job();
+      return null;
+    } catch (e) {
+      debugPrint('$what: $e');
+      return serverReason(e);
+    }
+  }
+
+  /// Permintaan yang masih ada antara akun ini dan teman (mis. keduanya saling mengirim, atau
+  /// permintaan baru muncul setelah berteman) dihapus. Dua arah boleh dihapus: rules mengizinkan
+  /// pengirim maupun penerima. Hanya dokumen yang memang terlihat ada yang dihapus.
+  void _tidy() {
+    if (!_live) return;
+    final stale = [
+      for (final id in _outIds.intersection(_friendIds)) '${uid}_$id',
+      for (final id in _inIds.intersection(_friendIds)) '${id}_$uid',
+    ];
+    for (final docId in stale) {
+      if (!_tidying.add(docId)) continue;
+      _requests.doc(docId).delete().catchError((Object e) => debugPrint('Permintaan lama $docId gagal dihapus: $e')).whenComplete(() => _tidying.remove(docId));
+    }
+  }
 
   /// Profil publik untuk pencarian akun. Dipanggil setiap login dan setiap profil diubah.
-  Future<void> publishProfile(Creator me) => _profiles.doc(uid).set({
-    'name': me.name,
-    'handle': me.handle,
-    'handleLower': me.handle.toLowerCase(),
-    'bio': me.bio,
-  });
+  /// Foto hanya alamat Cloudinary (foto yang belum terunggah tidak ditulis).
+  Future<void> publishProfile(Creator me) {
+    final photo = me.photo;
+    final url = photo != null && photo.startsWith('https://res.cloudinary.com/') ? photo : null;
+    return _profiles.doc(uid).set({
+      'name': me.name,
+      'handle': me.handle,
+      'handleLower': me.handle.toLowerCase(),
+      'bio': me.bio,
+      'photo': ?url,
+    });
+  }
 
   Person _person(String id, Map<String, dynamic>? m) =>
       Person(m?['name'] as String? ?? 'Pengguna', m?['handle'] as String? ?? '', tintOf(id), id);
 
   /// Pantau teman dan permintaan secara langsung, supaya permintaan baru langsung terlihat.
   void watch(AppState app) {
+    _app = app;
     for (final w in _watchers) {
       w.cancel();
     }
@@ -107,6 +182,10 @@ class FriendService {
       p.cancel();
     }
     _presence.clear();
+    _friendsLoaded = false;
+    _inIds = {};
+    _outIds = {};
+    _friendIds = {};
     _watchers
       ..clear()
       ..add(
@@ -118,12 +197,17 @@ class FriendService {
                 at: (d.data()['at'] as fs.Timestamp?)?.toDate() ?? DateTime.now(),
               ),
           ]..sort((a, b) => b.at.compareTo(a.at));
+          _inIds = {for (final r in list) r.from.id};
           app.applyFriends(uid, incoming: list);
+          _tidy();
         }, onError: (Object e) => debugPrint('Gagal memuat permintaan teman: $e')),
       )
       ..add(
         _requests.where('from', isEqualTo: uid).snapshots().listen((snap) {
-          app.applyFriends(uid, outgoing: {for (final d in snap.docs) d.data()['to'] as String? ?? ''});
+          _outIds = {for (final d in snap.docs) d.data()['to'] as String? ?? ''};
+          _asked.addAll(_outIds);
+          app.applyFriends(uid, outgoing: _outIds);
+          _tidy();
         }, onError: (Object e) => debugPrint('Gagal memuat permintaan terkirim: $e')),
       )
       ..add(
@@ -157,9 +241,23 @@ class FriendService {
               }
             }
           }
+          // Teman baru yang dulu diminta akun ini: permintaannya diterima di HP teman.
+          // Snapshot pertama hanya isi awal, bukan kejadian baru.
+          final added = {for (final p in list) p.id}.difference(_friendIds);
+          final first = !_friendsLoaded;
+          _friendsLoaded = true;
+          _friendIds = {for (final p in list) p.id};
+          if (!first) {
+            for (final p in list.where((p) => added.contains(p.id) && _asked.contains(p.id) && !_acceptedHere.contains(p.id))) {
+              _notify('${p.name} menerima permintaan pertemananmu.');
+            }
+          }
+          _asked.removeAll(added);
+          _acceptedHere.removeAll(added);
           app.applyFriends(uid, friends: list..sort((a, b) => a.name.compareTo(b.name)));
           app.applyLastChats(uid, last);
           _watchPresence(app, {for (final p in list) p.id});
+          _tidy();
         }, onError: (Object e) => debugPrint('Gagal memuat teman: $e')),
       );
     _db.collection('users').doc(uid).get().then((d) => app.applyPhone(uid, d.data()?['phone'] as String?), onError: (Object e) => debugPrint('Gagal memuat nomor HP: $e'));
@@ -174,11 +272,14 @@ class FriendService {
   });
 
   /// Terima: buat dokumen pertemanan dan hapus permintaannya dalam satu batch. Tolak: hapus permintaan saja.
-  Future<void> answer(Creator me, FriendRequest r, {required bool accept}) {
+  /// Permintaan dari akun ini ke orang yang sama (saling mengirim) dihapus terpisah setelahnya oleh [_tidy],
+  /// supaya penerimaan tidak ikut gagal kalau dokumen itu sudah dihapus di HP lain.
+  Future<void> answer(Creator me, FriendRequest r, {required bool accept}) async {
     final req = _request(r.from.id, uid);
     if (!accept) return req.delete();
+    _acceptedHere.add(r.from.id);
     final members = [uid, r.from.id]..sort();
-    return (_db.batch()
+    await (_db.batch()
           ..set(_friendships.doc(pairId(uid, r.from.id)), {
             'members': members,
             'people': {
@@ -188,7 +289,11 @@ class FriendService {
             'since': fs.FieldValue.serverTimestamp(),
           })
           ..delete(req))
-        .commit();
+        .commit()
+        .catchError((Object e) {
+          _acceptedHere.remove(r.from.id);
+          throw e;
+        });
   }
 
   Stream<List<ChatMessage>> messages(String friendId) =>
@@ -218,6 +323,7 @@ class FriendService {
 
   /// Unggah foto atau suara kalau ada, simpan pesan, lalu minta backend mengabari teman.
   void _deliver(AppState app, Person to, ChatMessage m) {
+    if (!_live) return app.markSendState(to.id, m.id, SendState.failed);
     sendMessage(to.id, m, upload: app.onUploadMedia).then((_) {
       app.markSendState(to.id, m.id, SendState.sent);
       app.onPushEvent?.call({'kind': 'chat', 'friendId': to.id, 'messageId': m.id});
@@ -297,22 +403,23 @@ class FriendService {
   void startPresence(AppState app) {
     _life?.dispose();
     _beat?.cancel();
-    // Setelah keluar akun (atau ganti akun) penanda berhenti, supaya tidak menulis atas nama akun lama.
-    bool active() => app.uid == uid && app.settings['activity'] != false;
+    _app = app;
+    // Setelah keluar akun (atau ganti akun, atau jadi tamu) penanda berhenti, supaya tidak menulis atas nama akun lama.
+    bool active() => app.writesAs(uid) && app.settings['activity'] != false;
 
     void online() {
       if (!active()) return;
-      _run(publishPresence(online: true));
+      _run(() => publishPresence(online: true));
       _beat?.cancel();
       _beat = Timer.periodic(const Duration(minutes: 1), (t) {
-        if (app.uid != uid) return t.cancel();
-        if (active()) _run(publishPresence(online: true));
+        if (!app.writesAs(uid)) return t.cancel();
+        if (active()) _run(() => publishPresence(online: true));
       });
     }
 
     void offline() {
       _beat?.cancel();
-      if (active()) _run(publishPresence(online: false));
+      if (active()) _run(() => publishPresence(online: false));
     }
 
     _life = AppLifecycleListener(
@@ -350,6 +457,30 @@ class FriendService {
       for (final d in snap.docs)
         if (d.id != uid) _person(d.id, d.data()),
     ];
+  }
+
+  /// Akun dengan username persis [handle] (dengan atau tanpa @, huruf besar/kecil diabaikan). Null = tidak ada.
+  /// Akun sendiri ikut dikembalikan, supaya pemanggil bisa memberi pesan "Ini akunmu sendiri".
+  /// Username unik: handles/{username} lalu profiles/{uid}. Kalau handles/ ditolak server (rules belum
+  /// dipasang) atau username itu belum diklaim, kembali ke query handleLower.
+  Future<Person?> findByHandle(String handle) async {
+    final t = handle.trim().toLowerCase().replaceFirst('@', '');
+    if (t.isEmpty) return null;
+    if (validateUsername(usernameKey(t)) == null) {
+      try {
+        final id = (await _db.collection('handles').doc(t).get()).data()?['uid'];
+        if (id is String) {
+          final p = await _profiles.doc(id).get();
+          if (p.exists) return _person(p.id, p.data());
+        }
+      } catch (e) {
+        if (!isPermissionDenied(e)) rethrow;
+      }
+    }
+    final snap = await _profiles.where('handleLower', isEqualTo: '@$t').limit(1).get();
+    if (snap.docs.isEmpty) return null;
+    final d = snap.docs.first;
+    return _person(d.id, d.data());
   }
 
   /// Nomor dari kontak HP yang terdaftar di NgikutAja. Nomor tidak dikirim, hanya hash-nya yang dicari.

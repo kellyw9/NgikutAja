@@ -22,6 +22,13 @@ class Reminder {
   int get hashCode => Object.hash(id, when, title, body);
 }
 
+/// Isi pengingat H-1, memakai centang packing list milik akun ini (bukan centang anggota lain).
+String _packNote(Trip t) {
+  final left = t.packCount - t.packedCount;
+  if (t.packCount == 0 || left == 0) return '${t.title} dimulai besok. Cek lagi packing list-mu.';
+  return '${t.title} dimulai besok. Masih ada $left barang yang belum kamu centang di packing list.';
+}
+
 /// iOS menyimpan paling banyak 64 notifikasi terjadwal per aplikasi.
 const maxReminders = 60;
 
@@ -41,7 +48,7 @@ List<Reminder> remindersFor(Iterable<Trip> trips, {required DateTime now, bool d
         _id('${t.id}|h1'),
         DateTime(start.year, start.month, start.day - 1, dayBeforeHour),
         'Besok berangkat',
-        '${t.title} dimulai besok. Cek lagi packing list-mu.',
+        _packNote(t),
       ));
     }
     if (!each || !t.remindEach) continue;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../create/create_itinerary_page.dart';
 import '../friends/share_sheet.dart';
 import '../places/place_page.dart';
 import '../trips/schedule_logic.dart';
@@ -56,6 +57,27 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
     });
   }
 
+  /// Ubah itinerary sendiri: editor bekerja pada salinan; aslinya baru berubah setelah tersimpan di server.
+  void _edit(Itinerary it) {
+    final copy = it.copyForEdit();
+    AppScope.read(context).editing = copy;
+    push(context, CreateItineraryPage(draft: copy, editOf: it), fullscreen: true);
+  }
+
+  /// Buka itinerary asal dari baris kredit. Sudah dihapus = pesan; kreditnya tetap tampil.
+  Future<void> _openSource(ItineraryCredit b) async {
+    final Itinerary? src;
+    try {
+      src = await AppScope.read(context).itineraryById(b.itineraryId);
+    } catch (_) {
+      if (mounted) showNgSnack(context, 'Itinerary asal belum bisa dibuka. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
+      return;
+    }
+    if (!mounted) return;
+    if (src == null) return showNgSnack(context, 'Itinerary asal sudah dihapus pembuatnya.');
+    openItinerary(context, src);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -80,7 +102,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                 if (!app.liked.contains(it.id)) app.toggleLike(it);
                 return true;
               },
-              child: HeroPhoto(it.cover, semantic: 'Foto sampul ${it.title}. Ketuk dua kali untuk menyukai.'),
+              child: HeroPhoto(it.cover, right: [if (app.canEditItinerary(it)) IconBtn('edit', label: 'Ubah itinerary', bg: AppColors.surface, size: 40, onTap: () => _edit(it))], semantic: 'Foto sampul ${it.title}. Ketuk dua kali untuk menyukai.'),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 4, 4, 0),
@@ -112,6 +134,7 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Meta('location_on', it.region),
+                      if (it.updatedAt != null) Meta('edit', 'Diperbarui ${dateLong(it.updatedAt!)}'),
                       if (it.rating != null)
                         Tap(
                           onTap: () => push(context, ReviewsPage(it: it)),
@@ -133,6 +156,34 @@ class _ItineraryDetailPageState extends State<ItineraryDetailPage> {
                         ),
                     ],
                   ),
+                  if (it.basedOn case final b?)
+                    Tap(
+                      onTap: () => _openSource(b),
+                      radius: 4,
+                      label: 'Diadaptasi dari ${b.title} oleh ${handleOrName(b.creatorId, b.handle, b.name)}, buka itinerary asal',
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            const AppIcon('call_split', size: 16),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text.rich(
+                                TextSpan(
+                                  style: AppText.small.muted,
+                                  children: [
+                                    const TextSpan(text: 'Diadaptasi dari '),
+                                    TextSpan(text: b.title, style: AppText.smallStrong),
+                                    const TextSpan(text: ' oleh '),
+                                    TextSpan(text: handleOrName(b.creatorId, b.handle, b.name), style: AppText.smallStrong),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (it.tags.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(it.tags.map((t) => '#${t.toLowerCase().replaceAll(' ', '')}').join('  '), style: AppText.smallStrong.c(AppColors.primaryStrong)),

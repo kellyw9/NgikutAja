@@ -23,9 +23,12 @@ class SplashPage extends StatefulWidget {
   State<SplashPage> createState() => _SplashPageState();
 }
 
-class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateMixin {
+class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   // 0-0.18 komposisi muncul, 0.18-0.72 jejak berjalan, 0.72-1 titik 3 selesai dan jejak memudar.
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
+
+  /// Tahap pertama: maskot Tunas meloncat masuk dan melambai, sebelum logo muncul.
+  late final AnimationController _intro = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
   bool _started = false;
 
   @override
@@ -34,10 +37,13 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
     if (_started) return;
     _started = true;
     if (widget.still || reduceMotion(context)) {
+      _intro.value = 1;
       _c.value = 1;
       WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
     } else {
-      _c.forward().whenComplete(_finish);
+      _intro.forward().whenComplete(() {
+        if (mounted) _c.forward().whenComplete(_finish);
+      });
     }
   }
 
@@ -49,6 +55,7 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    _intro.dispose();
     _c.dispose();
     super.dispose();
   }
@@ -65,13 +72,32 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
               Expanded(
                 child: Center(
                   child: AnimatedBuilder(
-                    animation: _c,
-                    // Muncul dari layar tinta splash bawaan: memudar dan naik 8 px.
-                    builder: (context, child) {
-                      final t = Curves.easeOut.transform((_c.value / .18).clamp(0.0, 1.0));
-                      return Opacity(
-                        opacity: t,
-                        child: Transform.translate(offset: Offset(0, 8 * (1 - t)), child: child),
+                    animation: Listenable.merge([_intro, _c]),
+                    builder: (context, logo) {
+                      // Tunas meloncat masuk (membesar dengan pantulan), lalu logo tumbuh di bawahnya.
+                      final pop = Curves.easeOutBack.transform(_intro.value);
+                      final logoIn = Curves.easeOut.transform((_c.value / .18).clamp(0.0, 1.0));
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Opacity(
+                            opacity: (_intro.value * 4).clamp(0.0, 1.0),
+                            child: Transform.scale(
+                              scale: .3 + .7 * pop,
+                              child: const Mascot(mood: MascotMood.wave, size: 120, semanticLabel: 'Tunas, maskot NgikutAja, melambai'),
+                            ),
+                          ),
+                          ClipRect(
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              heightFactor: logoIn,
+                              child: Opacity(
+                                opacity: logoIn,
+                                child: Padding(padding: const EdgeInsets.only(top: 20), child: logo),
+                              ),
+                            ),
+                          ),
+                        ],
                       );
                     },
                     child: Column(

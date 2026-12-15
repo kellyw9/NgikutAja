@@ -1028,7 +1028,7 @@ class _StoryViewerPageState extends State<StoryViewerPage> with SingleTickerProv
         padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
         child: Row(
           children: [
-            Avatar(s.name, size: 32, tint: s.tint),
+            Avatar(s.name, size: 32, tint: s.tint, uid: s.uid),
             const SizedBox(width: 10),
             Flexible(
               child: Text.rich(

@@ -42,6 +42,8 @@ class PhotoUploader {
     _active = null;
     if (api.isEmpty) return;
     app.onPreparePhotos = (it) => uploadAll(app, app.pendingPhotoKeys(it));
+    // Foto profil (Edit profil): ditunggu, supaya alamatnya bisa disimpan di profil.
+    app.onUploadPhoto = upload;
     // Foto dan pesan suara di chat.
     app.onUploadMedia = (bytes, kind) =>
         kind == 'audio' ? uploadBytes(bytes, resource: 'video', filename: 'suara.m4a') : uploadBytes(bytes);

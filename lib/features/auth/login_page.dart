@@ -3,7 +3,9 @@ import 'package:path_parsing/path_parsing.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
+import '../service/account_gate.dart';
 import '../service/auth_service.dart';
+import 'account_gate_page.dart';
 import '../shell/home_shell.dart';
 import 'register_page.dart';
 import 'reset_password_page.dart';
@@ -42,21 +44,25 @@ class _LoginPageState extends State<LoginPage> {
   late final _authService = AuthService();
   bool googleLoading = false;
 
+  /// Masuk Google. Akun yang belum terdaftar TIDAK dibuatkan profil: "Akun Google ini belum terdaftar"
+  /// (Daftar sekarang / Batal). Akun yang sedang dihapus atau setengah terhapus: AccountGatePage.
   Future<void> _handleGoogleLogin() async {
     if (googleLoading) return;
     setState(() => googleLoading = true);
-    final user = await _authService.loginWithGoogle();
+    final app = AppScope.read(context);
+    final o = await googleEntry(app, fromRegister: false);
     if (!mounted) return;
     setState(() => googleLoading = false);
 
-    if (user == null) {
-      showNgSnack(context, 'Login gagal atau dibatalkan');
+    if (o.next == GoogleNext.stay) {
+      final m = o.message;
+      if (m != null) showNgSnack(context, m, kind: m == 'Login dibatalkan' ? SnackKind.neutral : SnackKind.error);
       return;
     }
-
-    final app = AppScope.read(context);
-    await syncAccount(app, user);
-    if (!mounted) return;
+    if (o.next != GoogleNext.home) {
+      resetTo(context, AccountGatePage(kind: app.gate?.kind ?? AccountGateKind.unregistered, account: o.account));
+      return;
+    }
     FocusScope.of(context).unfocus();
     if (widget.popOnSuccess) {
       Navigator.pop(context);
@@ -77,10 +83,12 @@ class _LoginPageState extends State<LoginPage> {
     setState(() => loading = true);
 
     var ok = false, bad = false, unknown = false;
+    AccountGateKind? gate;
     try {
       final user = await _authService.loginWithEmail(email.text, pass.text);
       if (user != null && mounted) {
-        await syncAccount(AppScope.read(context), user);
+        // Akun yang sedang dihapus atau setengah terhapus: AccountGatePage, bukan beranda.
+        gate = await syncAccount(AppScope.read(context), user);
         ok = true;
       }
     } on FirebaseAuthException catch (e) {
@@ -102,6 +110,10 @@ class _LoginPageState extends State<LoginPage> {
       passErr = null;
       emailErr = unknown ? 'Email ini belum terdaftar' : null;
     });
+    if (ok && gate != null) {
+      resetTo(context, AccountGatePage(kind: gate));
+      return;
+    }
     if (ok) {
       FocusScope.of(context).unfocus();
       if (widget.popOnSuccess) {

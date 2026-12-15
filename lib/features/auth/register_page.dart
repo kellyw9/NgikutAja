@@ -1,11 +1,16 @@
 import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
+import '../../core/profile_rules.dart';
+import '../service/account_gate.dart';
 import '../service/auth_service.dart';
+import '../shell/home_shell.dart';
+import 'account_gate_page.dart';
 import '../service/user_service.dart';
 import '../../widgets/ui.dart';
 import 'login_page.dart';
 import 'interest_page.dart';
+import 'password_rules.dart';
 import 'terms_page.dart';
 
 /// 1.4 Register.
@@ -27,13 +32,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   static const _linkBlue = Color(0xFF1558B0);
 
-  (double, String, Color) get strength {
-    final p = pass.text;
-    if (p.isEmpty) return (0, 'Minimal 8 karakter', AppColors.sunk);
-    if (p.length < 8) return (.33, 'Terlalu pendek, minimal 8 karakter', AppColors.negative);
-    final mixed = RegExp(r'[A-Za-z]').hasMatch(p) && RegExp(r'\d').hasMatch(p);
-    return mixed && p.length >= 10 ? (1, 'Kuat', AppColors.positive) : (.66, 'Cukup kuat, minimal 8 karakter', AppColors.positive);
-  }
+  (double, String, Color) get strength => passwordStrength(pass.text);
 
   /// Semua email yang formatnya benar diterima (Gmail, email kampus, dan lainnya).
   String? get emailFormatErr => validateEmail(email.text.trim());
@@ -46,19 +45,41 @@ class _RegisterPageState extends State<RegisterPage> {
     return null;
   }
 
-  String? get confirmErr => confirm.text.isNotEmpty && confirm.text != pass.text ? 'Password belum sama' : null;
+  /// Error nama (aturan di core/profile_rules.dart): emoji atau nama tanpa huruf langsung ditegur,
+  /// nama kosong setelah tombol "Buat akun" ditekan.
+  String? get nameErr => tried || name.text.isNotEmpty ? validateName(name.text) : null;
+
+  /// Error password baru tampil setelah tombol "Buat akun" ditekan (aturan di password_rules.dart).
+  String? get passErr => tried ? validateNewPassword(pass.text) : null;
+
+  /// "Password belum sama" langsung saat mengetik; "Ketik ulang password" setelah tombol ditekan.
+  String? get confirmErr {
+    if (confirm.text.isEmpty && !tried) return null;
+    return validateConfirmPassword(pass.text, confirm.text);
+  }
 
   bool get valid =>
-      name.text.trim().isNotEmpty && emailFormatErr == null && emailErr == null && pass.text.length >= 8 && confirm.text == pass.text && agreed;
+      validateName(name.text) == null &&
+      emailFormatErr == null &&
+      emailErr == null &&
+      validateNewPassword(pass.text) == null &&
+      validateConfirmPassword(pass.text, confirm.text) == null &&
+      agreed;
 
     Future<void> _submit() async {
     setState(() => tried = true);
     if (!valid) return;
     setState(() => loading = true);
     try {
-      final user = await AuthService().registerWithEmail(name.text, email.text.trim(), pass.text);
+      final user = await AuthService().registerWithEmail(normalizeName(name.text), email.text.trim(), pass.text);
       if (user != null && mounted) {
-        await syncAccount(AppScope.read(context), user, name: name.text);
+        // Profilnya dibuat di sini; AuthWrapper tidak perlu memeriksa gerbang akun ini.
+        registering.add(user.uid);
+        try {
+          await syncAccount(AppScope.read(context), user, name: normalizeName(name.text));
+        } finally {
+          registering.remove(user.uid);
+        }
       }
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
@@ -69,12 +90,43 @@ class _RegisterPageState extends State<RegisterPage> {
     if (!mounted) return;
     if (widget.popOnSuccess) {
       Navigator.pop(context);
-      showNgSnack(context, 'Akun dibuat. Selamat datang, ${name.text.trim()}.', kind: SnackKind.success);
+      showNgSnack(context, 'Akun dibuat. Selamat datang, ${normalizeName(name.text)}.', kind: SnackKind.success);
     } else {
       resetTo(context, const InterestPage());
     }
   }
   
+  bool googleLoading = false;
+
+  /// Daftar dengan Google. Akun belum terdaftar: Lengkapi pendaftaran (username + Syarat & Ketentuan).
+  /// Sudah terdaftar: langsung masuk, dengan pesan. Sedang dihapus / setengah terhapus: AccountGatePage.
+  Future<void> _google() async {
+    if (googleLoading) return;
+    setState(() => googleLoading = true);
+    final app = AppScope.read(context);
+    final o = await googleEntry(app, fromRegister: true);
+    if (!mounted) return;
+    setState(() => googleLoading = false);
+    final a = o.account;
+    switch (o.next) {
+      case GoogleNext.stay:
+        final m = o.message;
+        if (m != null) showNgSnack(context, m, kind: m == 'Login dibatalkan' ? SnackKind.neutral : SnackKind.error);
+      case GoogleNext.home:
+        // Pesan dulu (ScaffoldMessenger aplikasi), baru pindah halaman: context halaman ini hilang setelahnya.
+        showNgSnack(context, 'Akun Google ini sudah terdaftar. Kamu langsung masuk.', kind: SnackKind.success);
+        if (widget.popOnSuccess) {
+          Navigator.pop(context);
+        } else {
+          resetTo(context, const HomeShell());
+        }
+      case GoogleNext.signup when a != null:
+        resetTo(context, GoogleSignupPage(account: a));
+      case GoogleNext.signup || GoogleNext.notRegistered || GoogleNext.gate:
+        resetTo(context, AccountGatePage(kind: app.gate?.kind ?? AccountGateKind.unregistered, account: a));
+    }
+  }
+
   @override
   void dispose() {
     for (final c in [name, email, pass, confirm]) {
@@ -115,7 +167,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         onChanged: refresh,
                         textInputAction: TextInputAction.next,
                         autofillHints: const [AutofillHints.name],
-                        error: tried && name.text.trim().isEmpty ? 'Isi nama dulu' : null,
+                        error: nameErr,
                       ),
                       const SizedBox(height: 14),
                       NgField(
@@ -136,7 +188,8 @@ class _RegisterPageState extends State<RegisterPage> {
                         controller: pass,
                         obscure: ob1,
                         onChanged: refresh,
-                        hint: 'Minimal 8 karakter',
+                        hint: 'Minimal $kMinPassword karakter',
+                        error: passErr,
                         textInputAction: TextInputAction.next,
                         autofillHints: const [AutofillHints.newPassword],
                         trailing: ObscureToggle(obscured: ob1, onTap: () => setState(() => ob1 = !ob1)),
@@ -211,7 +264,10 @@ class _RegisterPageState extends State<RegisterPage> {
                       if (tried && !agreed) Text('Setujui Syarat & Ketentuan untuk melanjutkan', style: AppText.small.c(AppColors.negative)),
                       const Spacer(),
                       const SizedBox(height: 20),
-                      NgButton('Buat akun', expand: true, loading: loading, onPressed: valid ? _submit : null),
+                      // Selalu bisa ditekan: menekan saat isian belum lengkap menampilkan error di setiap kolom.
+                      NgButton('Buat akun', expand: true, loading: loading, onPressed: loading ? null : _submit),
+                      const SizedBox(height: 12),
+                      GoogleButton(label: googleLoading ? 'Sedang mendaftar...' : 'Daftar dengan Google', onTap: _google),
                       const SizedBox(height: 12),
                       Center(
                         child: Wrap(

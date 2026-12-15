@@ -345,11 +345,11 @@ class _ReelState extends State<_Reel> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Avatar(c.name, size: 36, tint: c.tint, photo: c.photo),
+                            Avatar(c.name, size: 36, tint: c.tint, photo: c.photo, uid: c.id),
                             const SizedBox(width: 10),
                             Flexible(
                               child: Text(
-                                c.handle.isEmpty ? c.name : c.handle,
+                                handleOrName(c.id, c.handle, c.name),
                                 style: AppText.bodyStrong.copyWith(color: AppColors.white, shadows: _shade),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -360,7 +360,8 @@ class _ReelState extends State<_Reel> {
                       ),
                     ),
                   ),
-                  if (!mine) ...[
+                  // Akun yang sudah dihapus: tanpa tombol Ikuti.
+                  if (!mine && !accountDeleted(c.id)) ...[
                     const SizedBox(width: 10),
                     _Outline(
                       following ? 'Mengikuti' : 'Ikuti',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import '../create/create_itinerary_page.dart';
 import '../explore/itinerary_detail_page.dart';
 import '../extras/journal_page.dart';
 import '../places/place_page.dart';
@@ -28,21 +29,109 @@ class TripDetailPage extends StatefulWidget {
 class _TripDetailPageState extends State<TripDetailPage> {
   int? _day;
 
+  bool _adapting = false;
+
+  /// "Terbitkan sebagai itinerary": buat (atau buka lagi) draft dari trip ini lalu masuk alur Create.
+  /// Itinerary asal milik sendiri yang masih ada langsung dibuka di mode ubah.
+  /// Draft lama sementara trip sudah berubah: tanya lanjutkan atau buat ulang. Itinerary asal milik
+  /// sendiri yang jadwalnya berbeda dari trip: tanya pakai jadwal trip atau ubah apa adanya.
+  /// Dialog ditutup di luar tombol = batal, tidak membuka apa pun.
+  Future<void> _adapt() async {
+    if (_adapting) return;
+    _adapting = true;
+    try {
+      await _adaptNow();
+    } finally {
+      _adapting = false;
+    }
+  }
+
+  Future<void> _adaptNow() async {
+    final app = AppScope.read(context);
+    final t = widget.trip;
+    final r = await app.draftFromTrip(t);
+    if (!mounted) return;
+    if (r.error case final e?) {
+      showNgSnack(context, e, kind: SnackKind.error);
+    } else if (r.own case final own?) {
+      if (!app.canEditItinerary(own)) return openItinerary(context, own);
+      var useTrip = false;
+      if (r.differs) {
+        final c = await showNgDialog(
+          context,
+          icon: 'sync',
+          title: 'Perbarui itinerary aslimu?',
+          body: 'Trip ini diadopsi dari itinerary milikmu sendiri, jadi yang diterbitkan adalah pembaruan itinerary itu, '
+              'bukan itinerary baru. Jadwal trip ini (termasuk hasil Customize) berbeda dari itinerary aslinya. '
+              'Pakai jadwal yang mana?',
+          actions: const [
+            DialogAction('Pakai jadwal trip (hasil Customize)', kind: BtnKind.primary, value: true),
+            DialogAction('Ubah itinerary asal apa adanya', value: false),
+          ],
+        );
+        if (c is! bool || !mounted) return;
+        useTrip = c;
+      }
+      showNgSnack(context, 'Kamu memperbarui itinerary aslimu. Simpan perubahan untuk menerbitkannya.');
+      final copy = own.copyForEdit();
+      if (useTrip) app.takeTripSchedule(copy, t);
+      app.editing = copy;
+      push(context, CreateItineraryPage(draft: copy, editOf: own), fullscreen: true);
+    } else if (r.draft case final d?) {
+      if (r.stale) {
+        final c = await showNgDialog(
+          context,
+          icon: 'sync',
+          title: 'Trip sudah berubah',
+          body: 'Ada draft dari trip ini, tapi trip sudah diubah sejak draft dibuat.',
+          actions: const [
+            DialogAction('Lanjutkan draft lama', kind: BtnKind.primary, value: false),
+            DialogAction('Buat ulang dari trip terbaru', value: true),
+          ],
+        );
+        if (c is! bool || !mounted) return;
+        if (c) {
+          final e = await app.redoDraftFromTrip(d, t);
+          if (!mounted) return;
+          if (e != null) return showNgSnack(context, e, kind: SnackKind.error);
+          showNgSnack(context, 'Jadwal draft diambil ulang dari trip.');
+        }
+      }
+      if (r.plain) showNgSnack(context, 'Itinerary asalmu sudah dihapus, jadi trip ini dibuat jadi draft biasa.');
+      push(context, CreateItineraryPage(draft: d), fullscreen: true);
+    }
+  }
+
   void _menu() => showNgSheet<void>(
     context,
     title: widget.trip.title,
     builder: (ctx) => Column(
       children: [
-        ListRow(
-          icon: 'edit',
-          title: 'Edit informasi trip',
-          padH: 0,
-          onTap: () {
-            Navigator.pop(ctx);
-            push(context, EditTripInfoPage(trip: widget.trip), fullscreen: true);
-          },
-        ),
-        const NgDivider(inset: 36, color: AppColors.line),
+        // Viewer (Hanya lihat) tidak bisa mengubah trip.
+        if (AppScope.read(context).canEdit(widget.trip))
+          ListRow(
+            icon: 'edit',
+            title: 'Edit informasi trip',
+            padH: 0,
+            onTap: () {
+              Navigator.pop(ctx);
+              push(context, EditTripInfoPage(trip: widget.trip), fullscreen: true);
+            },
+          ),
+        // Hanya pemilik trip, dan hanya trip hasil adopt.
+        if (AppScope.read(context).isOwner(widget.trip) && (widget.trip.origin ?? widget.trip.fromId ?? widget.trip.from) != null) ...[
+          const NgDivider(inset: 36, color: AppColors.line),
+          ListRow(
+            icon: 'public',
+            title: 'Terbitkan sebagai itinerary',
+            padH: 0,
+            onTap: () {
+              Navigator.pop(ctx);
+              _adapt();
+            },
+          ),
+        ],
+        if (AppScope.read(context).canEdit(widget.trip)) const NgDivider(inset: 36, color: AppColors.line),
         ListRow(
           icon: 'download_for_offline',
           title: 'Data offline',
@@ -110,19 +199,21 @@ class _TripDetailPageState extends State<TripDetailPage> {
             ),
           Row(
             children: [
-              Expanded(
-                child: NgButton(
-                  'Edit',
-                  kind: BtnKind.secondary,
-                  icon: 'edit',
-                  expand: true,
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    push(context, CustomizePage(trip: t, initialDay: day));
-                  },
+              if (AppScope.read(context).canEdit(t)) ...[
+                Expanded(
+                  child: NgButton(
+                    'Edit',
+                    kind: BtnKind.secondary,
+                    icon: 'edit',
+                    expand: true,
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      push(context, CustomizePage(trip: t, initialDay: day));
+                    },
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: NgButton(
                   'Buka di peta',
@@ -140,6 +231,23 @@ class _TripDetailPageState extends State<TripDetailPage> {
     );
   }
 
+  /// Itinerary asal yang tidak ada di feed: diambil per id. Kalau sudah dihapus, beri tahu.
+  Future<void> _openOrigin(TripOrigin o) async {
+    final Itinerary? it;
+    try {
+      it = await AppScope.read(context).itineraryById(o.itineraryId);
+    } catch (_) {
+      if (mounted) showNgSnack(context, 'Itinerary asal belum bisa dibuka. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
+      return;
+    }
+    if (!mounted) return;
+    if (it == null) {
+      showNgSnack(context, 'Itinerary asal sudah tidak tersedia');
+      return;
+    }
+    openItinerary(context, it);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -151,13 +259,16 @@ class _TripDetailPageState extends State<TripDetailPage> {
     final it = t.from;
     final tips = app.seed.tips[t.city] ?? const [];
     final next = status == TripStatus.berjalan ? app.nextIndex(t, day) : null;
+    final canEdit = app.canEdit(t);
 
     String toolSub(String key) => switch (key) {
-      'split' => t.expenses.isEmpty ? 'Belum ada pengeluaran' : '${t.expenses.length} pengeluaran, ${rp(t.expenseTotal)}',
+      'split' => () {
+        final book = SplitBook.of(t);
+        return book.expenses.isEmpty ? 'Belum ada pengeluaran' : '${book.expenses.length} pengeluaran, ${rp(book.total)}';
+      }(),
       'pack' =>
-        t.packing.isEmpty
-            ? 'Belum ada barang'
-            : '${t.packing.fold(0, (a, g) => a + g.items.where((x) => x.done).length)} dari ${t.packing.fold(0, (a, g) => a + g.items.length)} barang siap',
+        // Centang milik akun ini saja (lihat Trip.packChecked).
+        t.packCount == 0 ? 'Belum ada barang' : '${t.packedCount} dari ${t.packCount} barang siap',
       'tips' => tips.isEmpty ? 'Belum ada tips untuk ${t.city}' : '${tips.length} tips untuk ${t.city}',
       'journal' => t.journal.isEmpty ? 'Ditulis saat trip berjalan' : '${t.journal.length} catatan harian',
       'photo' => t.photos.isEmpty ? 'Belum ada foto' : '${t.photos.length} foto',
@@ -169,7 +280,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
       appBar: const HeroScrim(),
       extendBodyBehindAppBar: true,
       body: ListView(
-        padding: EdgeInsets.zero,
+        padding: withNavInset(context, EdgeInsets.zero),
         children: [
           HeroPhoto(
             t.cover,
@@ -192,13 +303,14 @@ class _TripDetailPageState extends State<TripDetailPage> {
                 ),
                 Text(t.title, style: AppText.h1),
                 MetaRow([('location_on', t.city), ('calendar_month', t.dates ?? 'Tanggal belum diatur'), ('schedule', '${t.days} hari')]),
-                if (it != null)
+                if (!canEdit) const NgBanner(kind: BannerKind.info, icon: 'info', text: AppState.viewOnlyText),
+                if (it != null || t.origin != null)
                   Tap(
-                    onTap: () => openItinerary(context, it),
+                    onTap: () => it != null ? openItinerary(context, it) : _openOrigin(t.origin!),
                     radius: 4,
                     child: Row(
                       children: [
-                        Avatar(it.creator.name, size: 20, tint: it.creator.tint),
+                        Avatar(it?.creator.name ?? t.origin!.creatorName, size: 20, tint: it?.creator.tint ?? t.origin!.creatorTint, uid: it?.creator.id ?? t.origin!.creatorId),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text.rich(
@@ -206,7 +318,12 @@ class _TripDetailPageState extends State<TripDetailPage> {
                               style: AppText.small,
                               children: [
                                 TextSpan(text: 'Diadopsi dari itinerary ', style: AppText.small.muted),
-                                TextSpan(text: it.creator.handle, style: AppText.smallStrong),
+                                TextSpan(
+                                  text: it != null
+                                      ? handleOrName(it.creator.id, it.creator.handle, it.creator.name)
+                                      : handleOrName(t.origin!.creatorId, t.origin!.creatorHandle, t.origin!.creatorName),
+                                  style: AppText.smallStrong,
+                                ),
                               ],
                             ),
                           ),
@@ -220,6 +337,9 @@ class _TripDetailPageState extends State<TripDetailPage> {
                     Expanded(
                       child: status == TripStatus.berjalan
                           ? NgButton('Buka Travel Mode', icon: 'near_me', expand: true, onPressed: () => push(context, TravelModePage(trip: t), fullscreen: true))
+                          : !canEdit
+                          // Viewer: tanpa Customize; Anggota jadi tombol utama (di sana ada Keluar dari trip).
+                          ? NgButton('Anggota trip', kind: BtnKind.secondary, icon: 'group', expand: true, onPressed: () => push(context, MembersPage(trip: t)))
                           : NgButton(
                               'Customize',
                               icon: 'edit',
@@ -227,12 +347,14 @@ class _TripDetailPageState extends State<TripDetailPage> {
                               onPressed: status == TripStatus.selesai ? null : () => push(context, CustomizePage(trip: t, initialDay: day)),
                             ),
                     ),
-                    if (status == TripStatus.berjalan) ...[
+                    if (status == TripStatus.berjalan && canEdit) ...[
                       const SizedBox(width: 8),
                       IconBtn('edit', label: 'Customize', bg: AppColors.sunk, size: 48, onTap: () => push(context, CustomizePage(trip: t, initialDay: day))),
                     ],
-                    const SizedBox(width: 8),
-                    IconBtn('group', label: 'Anggota', bg: AppColors.sunk, size: 48, onTap: () => push(context, MembersPage(trip: t))),
+                    if (canEdit || status == TripStatus.berjalan) ...[
+                      const SizedBox(width: 8),
+                      IconBtn('group', label: 'Anggota', bg: AppColors.sunk, size: 48, onTap: () => push(context, MembersPage(trip: t))),
+                    ],
                   ],
                 ),
                 if (status == TripStatus.diadopsi && t.start != null)
@@ -299,7 +421,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(kMargin, 12, kMargin, 24),
             child: stops.isEmpty
-                ? Text('Belum ada aktivitas di Hari ${day + 1}. Tambahkan lewat Customize.', style: AppText.body.muted)
+                ? Text('Belum ada aktivitas di Hari ${day + 1}.${canEdit ? ' Tambahkan lewat Customize.' : ''}', style: AppText.body.muted)
                 : Column(
                     children: [
                       for (var i = 0; i < stops.length; i++)

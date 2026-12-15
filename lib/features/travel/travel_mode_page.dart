@@ -65,6 +65,9 @@ class _RouteMetaState extends State<_RouteMeta> {
 }
 
 /// 6.1 Travel Mode (dan 6.7 saat offline).
+/// Keterangan tombol Check-in yang nonaktif untuk viewer (Hanya lihat).
+const checkInViewerText = 'Hanya anggota yang bisa edit yang bisa check-in.';
+
 class TravelModePage extends StatelessWidget {
   const TravelModePage({super.key, required this.trip});
   final Trip trip;
@@ -224,6 +227,8 @@ class TravelModePage extends StatelessWidget {
                 onPressed: () => push(context, ExpensesPage(trip: t)),
               ),
             ),
+            // Viewer (Hanya lihat) tidak bisa menambah foto.
+            if (app.canEdit(t))
             Expanded(
               child: NgButton(
                 'Tambah foto',
@@ -250,6 +255,7 @@ class _NextCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = trip.plan[day][i];
+    final canEdit = AppScope.of(context).canEdit(trip);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -305,11 +311,12 @@ class _NextCard extends StatelessWidget {
                   kind: BtnKind.secondary,
                   icon: 'pin_drop',
                   expand: true,
-                  onPressed: () => push(context, CheckinPage(trip: trip, day: day, i: i)),
+                  onPressed: canEdit ? () => push(context, CheckinPage(trip: trip, day: day, i: i)) : null,
                 ),
               ),
             ],
           ),
+          if (!canEdit) ...[const SizedBox(height: 8), Text(checkInViewerText, style: AppText.small.muted)],
         ],
       ),
     );
@@ -328,13 +335,14 @@ class TravelStopPage extends StatelessWidget {
     AppScope.of(context);
     final st = trip.plan[day][i];
     final checked = trip.isChecked(day, i);
+    final canEdit = AppScope.of(context).canEdit(trip);
     final photos = [?st.photo, if (trip.cover != null && trip.cover != st.photo) trip.cover!];
     return Scaffold(
       backgroundColor: AppColors.ground,
       appBar: const HeroScrim(),
       extendBodyBehindAppBar: true,
       body: ListView(
-        padding: EdgeInsets.zero,
+        padding: withNavInset(context, EdgeInsets.zero),
         children: [
           HeroPhoto(st.photo ?? trip.cover, height: 220, semantic: st.name),
           Padding(
@@ -413,11 +421,12 @@ class TravelStopPage extends StatelessWidget {
                         kind: BtnKind.secondary,
                         icon: 'pin_drop',
                         expand: true,
-                        onPressed: checked ? null : () => push(context, CheckinPage(trip: trip, day: day, i: i)),
+                        onPressed: checked || !canEdit ? null : () => push(context, CheckinPage(trip: trip, day: day, i: i)),
                       ),
                     ),
                   ],
                 ),
+                if (!canEdit && !checked) Text(checkInViewerText, style: AppText.small.muted),
               ],
             ),
           ),

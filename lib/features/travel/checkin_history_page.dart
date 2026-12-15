@@ -39,7 +39,7 @@ class CheckinHistoryPage extends StatelessWidget {
               text: 'Tempat yang sudah kamu check-in akan muncul di sini, lengkap dengan jamnya.',
             )
           : ListView(
-              padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+              padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
               children: [
                 Text('${t.visited()} dari ${t.places()} tempat sudah di-check-in.', style: AppText.body.muted),
                 const SizedBox(height: 6),

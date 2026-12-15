@@ -161,6 +161,12 @@ class SectionHead extends StatelessWidget {
   );
 }
 
+/// Padding isi bergulir yang ikut menjauhi bar navigasi HP (gesture bar atau tombol) pada
+/// layar edge-to-edge: [padding] ditambah inset bawah sistem, jadi item atau tombol terakhir
+/// bisa digulir sampai di atas bar itu. Saat inset 0, hasilnya sama persis dengan [padding].
+EdgeInsets withNavInset(BuildContext context, EdgeInsets padding) =>
+    padding.copyWith(bottom: padding.bottom + MediaQuery.paddingOf(context).bottom);
+
 /// Bar aksi bawah yang menempel: garis atas, isi.
 class BottomBar extends StatelessWidget {
   const BottomBar({super.key, required this.children});

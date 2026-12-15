@@ -52,7 +52,7 @@ class _AdoptPageState extends State<AdoptPage> {
       backgroundColor: AppColors.ground,
       appBar: const NgAppBar(title: 'Adopt ke Trip Saya', back: 'close'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),
+        padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24)),
         children: [
           Gap(
             16,
@@ -83,7 +83,7 @@ class _AdoptPageState extends State<AdoptPage> {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      Avatar(it.creator.name, size: 36, tint: it.creator.tint),
+                      Avatar(it.creator.name, size: 36, tint: it.creator.tint, photo: it.creator.photo, uid: it.creator.id),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -93,7 +93,7 @@ class _AdoptPageState extends State<AdoptPage> {
                               spacing: 6,
                               children: [
                                 Text(it.creator.name, style: AppText.bodyStrong),
-                                Text(it.creator.handle, style: AppText.body.muted),
+                                if (shownHandle(it.creator.id, it.creator.handle) case final h when h.isNotEmpty) Text(h, style: AppText.body.muted),
                               ],
                             ),
                             const SizedBox(height: 2),

@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/text.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
+import '../data/profile_directory.dart' show handleOrName;
 import 'basics.dart';
 import 'motion.dart';
 import 'video_view.dart';
@@ -260,10 +261,12 @@ class ItineraryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final white = AppText.smallStrong.copyWith(color: AppColors.white, shadows: _onPhoto);
+    // Akun creator yang sudah dihapus: namanya, bukan username lama.
+    final by = handleOrName(it.creator.id, it.creator.handle, it.creator.name);
     return Tap(
       onTap: onTap,
       radius: AppRadius.card,
-      label: '${it.title}, ${it.city}, ${it.days} hari, ${it.likes} suka, oleh ${it.creator.handle}${it.hasVideo ? ', ada video' : ''}',
+      label: '${it.title}, ${it.city}, ${it.days} hari, ${it.likes} suka, oleh $by${it.hasVideo ? ', ada video' : ''}',
       child: ExcludeSemantics(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -300,9 +303,9 @@ class ItineraryTile extends StatelessWidget {
             const SizedBox(height: 6),
             Row(
               children: [
-                Avatar(it.creator.name, size: 20, tint: it.creator.tint, photo: it.creator.photo),
+                Avatar(it.creator.name, size: 20, tint: it.creator.tint, photo: it.creator.photo, uid: it.creator.id),
                 const SizedBox(width: 6),
-                Expanded(child: Text(it.creator.handle, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                Expanded(child: Text(by, style: AppText.small.muted, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 if (it.rating != null) ...[
                   const SizedBox(width: 6),
                   const AppIcon('star', size: 14, filled: true),
@@ -427,11 +430,14 @@ class ProfileGrid extends StatelessWidget {
 
 /// Avatar dengan titik hijau di kanan bawah saat teman sedang online.
 class OnlineAvatar extends StatelessWidget {
-  const OnlineAvatar(this.name, {super.key, this.size = 40, this.tint = 0, this.online = false});
+  const OnlineAvatar(this.name, {super.key, this.size = 40, this.tint = 0, this.online = false, this.uid});
   final String name;
   final double size;
   final int tint;
   final bool online;
+
+  /// Akun pemilik avatar, untuk foto profilnya (lihat [Avatar.uid]).
+  final String? uid;
 
   @override
   Widget build(BuildContext context) {
@@ -444,7 +450,7 @@ class OnlineAvatar extends StatelessWidget {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              Avatar(name, size: size, tint: tint),
+              Avatar(name, size: size, tint: tint, uid: uid),
               if (online)
                 Positioned(
                   right: 0,

@@ -7,6 +7,7 @@ import 'package:ngikutaja/app.dart';
 import 'package:ngikutaja/data/app_state.dart';
 import 'package:ngikutaja/data/models.dart';
 import 'package:ngikutaja/features/friends/friends_pages.dart';
+import 'package:ngikutaja/features/notifications/notifications_page.dart';
 import 'package:ngikutaja/features/service/friend_service.dart';
 import 'package:ngikutaja/widgets/basics.dart';
 
@@ -39,32 +40,95 @@ void main() {
   });
 
   group('Status pertemanan', () {
-    test('kirim permintaan, batal, lalu kirim lagi', () {
+    test('kirim permintaan, batal, lalu kirim lagi', () async {
       final s = demo();
       final dodi = s.seed.followers[3];
       final sent = <String>[];
-      s.onFriendRequest = (p) => sent.add(p.id);
+      s.onFriendRequest = (p) async {
+        sent.add(p.id);
+        return null;
+      };
       expect(s.friendState(dodi.id), FriendState.none);
-      s.sendFriendRequest(dodi);
+      expect(await s.sendFriendRequest(dodi), (true, 'Permintaan pertemanan dikirim ke ${dodi.name}.'));
       expect(s.friendState(dodi.id), FriendState.sent);
-      s.sendFriendRequest(dodi); // tidak dikirim dua kali
+      await s.sendFriendRequest(dodi); // tidak dikirim dua kali
       expect(sent, [dodi.id]);
-      s.cancelFriendRequest(dodi);
+      await s.cancelFriendRequest(dodi);
       expect(s.friendState(dodi.id), FriendState.none);
     });
 
-    test('menerima permintaan menjadikan teman, menolak hanya menghapus permintaan', () {
+    test('menerima permintaan menjadikan teman, menolak hanya menghapus permintaan', () async {
       final s = demo();
       final putri = s.requestsIn.single;
       expect(s.friendState(putri.from.id), FriendState.incoming);
-      s.answerFriend(putri, accept: true);
+      await s.answerFriend(putri, accept: true);
       expect(s.isFriend(putri.from.id), isTrue);
       expect(s.requestsIn, isEmpty);
 
       final t = demo();
-      t.answerFriend(t.requestsIn.single, accept: false);
+      await t.answerFriend(t.requestsIn.single, accept: false);
       expect(t.isFriend('putrihsb'), isFalse);
       expect(t.requestsIn, isEmpty);
+    });
+
+    test('gagal di server: pesan untuk pengguna dan keadaan tombol kembali', () async {
+      final s = demo();
+      final dodi = s.seed.followers[3];
+      s.onFriendRequest = (_) async => 'Server menolak akses ke data ini.';
+      final (ok, msg) = await s.sendFriendRequest(dodi);
+      expect(ok, isFalse);
+      expect(msg, contains('Server menolak'));
+      expect(s.friendState(dodi.id), FriendState.none);
+
+      s.requestsOut.add(dodi.id);
+      s.onFriendRequestCanceled = (_) async => 'Server tidak bisa dihubungi.';
+      expect((await s.cancelFriendRequest(dodi)).$1, isFalse);
+      expect(s.friendState(dodi.id), FriendState.sent);
+
+      final putri = s.requestsIn.single;
+      s.onFriendAnswered = (_, _) async => 'Server tidak bisa dihubungi.';
+      expect((await s.answerFriend(putri, accept: true)).$1, isFalse);
+      expect(s.isFriend(putri.from.id), isFalse);
+      expect(s.friendState(putri.from.id), FriendState.incoming);
+      expect((await s.answerFriend(s.requestsIn.single, accept: false)).$1, isFalse);
+      expect(s.requestsIn.single.from.id, putri.from.id);
+    });
+
+    test('offline: tidak mengubah apa pun, langsung diberi tahu', () async {
+      final s = demo()..online = false;
+      final dodi = s.seed.followers[3];
+      s.onFriendRequest = (_) async => null;
+      final (ok, msg) = await s.sendFriendRequest(dodi);
+      expect(ok, isFalse);
+      expect(msg, contains('Tidak ada koneksi'));
+      expect(s.friendState(dodi.id), FriendState.none);
+    });
+
+    test('Tambah teman ke orang yang sudah mengirim permintaan langsung menerima', () async {
+      final s = demo();
+      final putri = s.requestsIn.single.from;
+      var requested = false;
+      s.onFriendRequest = (_) async {
+        requested = true;
+        return null;
+      };
+      final (ok, msg) = await s.sendFriendRequest(putri);
+      expect(ok, isTrue);
+      expect(msg, contains('sekarang berteman'));
+      expect(requested, isFalse);
+      expect(s.isFriend(putri.id), isTrue);
+      expect(s.requestsIn, isEmpty);
+    });
+
+    test('permintaan dari/ke orang yang sudah berteman tidak ditampilkan', () {
+      final s = account('ana01', 'Ana', '@ana');
+      final budi = Person('Budi', '@budi', 0, 'budi02');
+      s.applyFriends('ana01', incoming: [FriendRequest(from: budi, at: DateTime(2026, 11, 4))], outgoing: {'budi02'});
+      expect(s.friendState('budi02'), FriendState.incoming);
+      s.applyFriends('ana01', friends: [budi]);
+      expect(s.requestsIn, isEmpty);
+      expect(s.requestsOut, isEmpty);
+      expect(s.friendState('budi02'), FriendState.friend);
     });
 
     test('chat hanya ke teman; putus teman menghapus percakapan dari daftar', () {
@@ -140,6 +204,61 @@ void main() {
       expect((await db.collection('friendships').doc('ana01_budi02').get()).data()!['lastText'], 'Halo Budi');
     });
 
+    test('saling kirim: diterima lewat Tambah teman, dua permintaan dibersihkan, pengirim diberi tahu', () async {
+      final db = FakeFirebaseFirestore();
+      final ana = account('ana01', 'Ana', '@ana');
+      final budi = account('budi02', 'Budi', '@budi');
+      final toAna = <String>[];
+      // Pemantau FriendService hanya satu set per aplikasi: di tes ini yang memantau HP Ana.
+      final fa = FriendService('ana01', db: db, notify: toAna.add)
+        ..connect(ana)
+        ..watch(ana);
+      FriendService('budi02', db: db).connect(budi);
+      await pumpEventQueue();
+
+      // Keduanya saling mengirim sebelum melihat permintaan yang lain.
+      await fa.request(ana.me, Person('Budi', '@budi', 0, 'budi02'));
+      final anaPerson = Person('Ana', '@ana', 0, 'ana01');
+      budi.applyFriends('budi02', incoming: [FriendRequest(from: anaPerson, at: DateTime(2026, 11, 4))]);
+      await FriendService('budi02', db: db).request(budi.me, anaPerson);
+      await pumpEventQueue();
+      expect(ana.friendState('budi02'), FriendState.incoming);
+      expect(toAna, isEmpty);
+
+      // Budi menekan Tambah teman: permintaan Ana langsung diterima, tanpa permintaan baru.
+      final (ok, msg) = await budi.sendFriendRequest(anaPerson);
+      expect(ok, isTrue, reason: msg);
+      expect(msg, contains('sekarang berteman'));
+      expect(budi.isFriend('ana01'), isTrue);
+      await pumpEventQueue();
+      expect((await db.collection('friendships').doc('ana01_budi02').get()).exists, isTrue);
+      // Permintaan Ana dihapus saat diterima; permintaan Budi dibersihkan oleh HP Ana.
+      expect((await db.collection('friendRequests').get()).docs, isEmpty);
+      expect(ana.isFriend('budi02'), isTrue);
+      expect(ana.requestsIn, isEmpty);
+      expect(ana.requestsOut, isEmpty);
+      expect(toAna, ['Budi menerima permintaan pertemananmu.']);
+    });
+
+    test('yang menerima sendiri tidak diberi tahu "menerima permintaanmu"', () async {
+      final db = FakeFirebaseFirestore();
+      final budi = account('budi02', 'Budi', '@budi');
+      final toBudi = <String>[];
+      final fb = FriendService('budi02', db: db, notify: toBudi.add)
+        ..connect(budi)
+        ..watch(budi);
+      await pumpEventQueue();
+      final anaPerson = Person('Ana', '@ana', 0, 'ana01');
+      await FriendService('ana01', db: db).request(Creator(id: 'ana01', name: 'Ana', handle: '@ana', tint: 0, bio: '', followers: 0, following: 0), Person('Budi', '@budi', 0, 'budi02'));
+      await fb.request(budi.me, anaPerson);
+      await pumpEventQueue();
+      expect((await budi.sendFriendRequest(anaPerson)).$1, isTrue);
+      await pumpEventQueue();
+      expect(budi.isFriend('ana01'), isTrue);
+      expect((await db.collection('friendRequests').get()).docs, isEmpty);
+      expect(toBudi, isEmpty);
+    });
+
     test('cari username dari awal handle, akun sendiri tidak ikut', () async {
       final db = FakeFirebaseFirestore();
       final ana = account('ana01', 'Ana', '@ana.toba');
@@ -202,8 +321,49 @@ void main() {
       await tester.tap(find.widgetWithText(NgButton, 'Tambah teman'));
       await tester.pump();
       expect(s.friendState('dodiginting'), FriendState.sent);
-      expect(find.widgetWithText(NgButton, 'Batalkan permintaan'), findsOneWidget);
+      expect(find.widgetWithText(NgButton, 'Permintaan terkirim'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5)); // snackbar selesai
+
+      // Ketuk "Permintaan terkirim": ditanya dulu, lalu dibatalkan.
+      await tester.tap(find.widgetWithText(NgButton, 'Permintaan terkirim'));
+      await tester.pumpAndSettle();
+      expect(find.text('Batalkan permintaan ke Dodi Ginting?'), findsOneWidget);
+      await tester.tap(find.text('Batalkan permintaan'));
+      await tester.pumpAndSettle();
+      expect(s.friendState('dodiginting'), FriendState.none);
+      expect(find.widgetWithText(NgButton, 'Tambah teman'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('kirim gagal: snack error dan tombol kembali ke Tambah teman', (tester) async {
+      await phone(tester);
+      final s = demo()..onFriendRequest = (_) async => 'Server menolak akses ke data ini.';
+      await tester.pumpWidget(host(s, const AddFriendPage()));
+      await tester.enterText(find.byType(TextField), 'dodi');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(NgButton, 'Tambah teman'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('belum terkirim'), findsOneWidget);
+      expect(s.friendState('dodiginting'), FriendState.none);
+      expect(find.widgetWithText(NgButton, 'Tambah teman'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('permintaan pertemanan tampil di Notifikasi dan bisa diterima', (tester) async {
+      await phone(tester);
+      final s = demo();
+      await tester.pumpWidget(host(s, const NotificationsPage()));
+      await tester.pump();
+      expect(find.text('Permintaan pertemanan'), findsOneWidget);
+      expect(find.textContaining('ingin berteman denganmu'), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byType(FriendRequestActions), matching: find.widgetWithText(NgButton, 'Terima')));
+      await tester.pump();
+      await tester.pump();
+      expect(s.isFriend('putrihsb'), isTrue);
+      expect(find.text('Permintaan pertemanan'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
     });
   });
 }

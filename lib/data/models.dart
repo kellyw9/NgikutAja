@@ -1,4 +1,10 @@
+import 'dart:convert';
+
 import '../core/format.dart';
+import 'profile_directory.dart' show shownHandle;
+import 'split.dart';
+
+export 'split.dart';
 
 enum Category {
   makan('Makan', 'restaurant'),
@@ -150,6 +156,28 @@ class PostMusic {
   }
 }
 
+/// Itinerary asal (hanya asal langsung) untuk itinerary yang diterbitkan dari trip hasil adopt.
+/// Disimpan apa adanya, jadi kreditnya tetap tampil walau itinerary asal sudah dihapus.
+class ItineraryCredit {
+  const ItineraryCredit({required this.itineraryId, required this.title, required this.creatorId, required this.name, required this.handle});
+
+  final String itineraryId;
+  final String title;
+  final String creatorId;
+  final String name;
+  final String handle;
+
+  Map<String, dynamic> toMap() => {'itineraryId': itineraryId, 'title': title, 'creatorId': creatorId, 'name': name, 'handle': handle};
+
+  /// Null kalau tidak ada atau rusak.
+  static ItineraryCredit? fromMap(Object? v) {
+    if (v is! Map) return null;
+    final (id, title, creatorId, name, handle) = (v['itineraryId'], v['title'], v['creatorId'], v['name'], v['handle']);
+    if (id is! String || title is! String || creatorId is! String || name is! String || handle is! String) return null;
+    return ItineraryCredit(itineraryId: id, title: title, creatorId: creatorId, name: name, handle: handle);
+  }
+}
+
 class Itinerary {
   Itinerary({
     required this.id,
@@ -173,7 +201,12 @@ class Itinerary {
     this.estimateSeed,
     this.placesSeed,
     DateTime? publishedAt,
+    this.updatedAt,
     this.isDraft = false,
+    this.basedOn,
+    this.baseline,
+    this.sourceTripId,
+    this.sourceTripKey,
   }) : dayTitles = dayTitles ?? [],
        plan = plan ?? [],
        publishedAt = publishedAt ?? DateTime(2026, 1, 1);
@@ -211,7 +244,24 @@ class Itinerary {
   int? estimateSeed;
   int? placesSeed;
   DateTime publishedAt;
+
+  /// Terakhir diubah pembuatnya (Fitur ubah itinerary). Null kalau belum pernah diubah.
+  DateTime? updatedAt;
   bool isDraft;
+
+  /// Itinerary asal kalau ini diterbitkan dari trip hasil adopt. Tidak ikut diubah di mode ubah.
+  ItineraryCredit? basedOn;
+
+  /// Khusus draft dari trip: kunci stop ([stopKey]) per hari di itinerary asal, patokan syarat
+  /// "ada kegiatan yang diubah" ([stopsChanged]). Tidak ikut terbit.
+  List<List<String>>? baseline;
+
+  /// Khusus draft dari trip: id trip sumbernya, supaya draft yang sama dibuka lagi.
+  String? sourceTripId;
+
+  /// Khusus draft dari trip: sidik jadwal trip ([scheduleKey]) saat jadwal draft diambil dari trip.
+  /// Berbeda dengan trip sekarang (atau null, draft lama) = trip sudah berubah sejak itu.
+  String? sourceTripKey;
 
   bool get hasVideo => video != null && video!.isNotEmpty;
 
@@ -229,6 +279,92 @@ class Itinerary {
   int get places => hasFullPlan ? stopCount : (placesSeed ?? stopCount);
 
   String dayTitle(int d) => d < dayTitles.length && dayTitles[d].isNotEmpty ? dayTitles[d] : 'Hari ${d + 1}';
+
+  /// Salinan untuk mode ubah (CreateItineraryPage.editOf): isi disalin dalam, objek ini (di feed)
+  /// tidak tersentuh sampai simpan ke server berhasil ([applyEditFrom]).
+  Itinerary copyForEdit() => Itinerary(
+    id: id,
+    title: title,
+    city: city,
+    region: region,
+    days: days,
+    cover: cover,
+    creator: creator,
+    video: video,
+    music: music,
+    adopted: adopted,
+    likes: likes,
+    rating: rating,
+    reviews: reviews,
+    tags: [...tags],
+    desc: desc,
+    dayTitles: [...dayTitles],
+    plan: copyPlan(plan),
+    lodging: lodging,
+    estimateSeed: estimateSeed,
+    placesSeed: placesSeed,
+    publishedAt: publishedAt,
+    updatedAt: updatedAt,
+    basedOn: basedOn,
+  );
+
+  /// Terapkan isi hasil mode ubah [c]. Pembuat, publishedAt, dan angka gabungan tidak disentuh.
+  void applyEditFrom(Itinerary c) {
+    title = c.title;
+    city = c.city;
+    region = c.region;
+    days = c.days;
+    cover = c.cover;
+    video = c.video;
+    music = c.music;
+    tags = [...c.tags];
+    desc = c.desc;
+    dayTitles = [...c.dayTitles];
+    lodging = c.lodging;
+    plan = copyPlan(c.plan);
+  }
+}
+
+/// Sidik isi itinerary (field yang bisa diubah pembuatnya), untuk tahu apakah mode ubah mengubah sesuatu.
+String contentKey(Itinerary it) => jsonEncode([
+  it.title,
+  it.city,
+  it.region,
+  it.days,
+  it.cover,
+  it.video,
+  it.music?.toMap(),
+  it.tags,
+  it.desc,
+  it.dayTitles,
+  it.lodging,
+  [
+    for (final d in it.plan)
+      [
+        for (final s in d) _stopContent(s),
+      ],
+  ],
+]);
+
+List<Object?> _stopContent(Stop s) => [s.start, s.end, s.name, s.cat.name, s.cost, s.photo, s.note, s.desc, s.address, s.lat, s.lng, s.placeId];
+
+/// Sidik jadwal (jumlah hari, judul hari, isi stop) untuk membandingkan trip dengan draft atau
+/// itinerary. Jadwal kosong dihitung 1 hari kosong (seperti draft dari trip); judul kosong dan judul
+/// bawaan "Hari N" dianggap sama, karena trip memberi judul bawaan sedangkan itinerary membiarkannya kosong.
+String scheduleKey(List<List<Stop>> plan, List<String> dayTitles) {
+  final days = plan.isEmpty ? const [<Stop>[]] : plan;
+  String title(int k) {
+    final t = k < dayTitles.length ? dayTitles[k].trim() : '';
+    return t == 'Hari ${k + 1}' ? '' : t;
+  }
+
+  return jsonEncode([
+    days.length,
+    [for (var k = 0; k < days.length; k++) title(k)],
+    [
+      for (final d in days) [for (final s in d) _stopContent(s)],
+    ],
+  ]);
 }
 
 enum TripStatus {
@@ -251,7 +387,15 @@ enum MemberRole {
 }
 
 class Member {
-  Member({required this.name, required this.handle, required this.role, required this.tint, this.joined});
+  Member({required this.name, required this.handle, required this.role, required this.tint, this.joined, this.uid, this.invitedUid});
+
+  /// UID akun anggota. Null untuk data lama (anggota hanya teks handle, belum terhubung ke akun).
+  final String? uid;
+
+  /// UID akun yang diundang tapi belum bergabung (sementara, sampai alur undangan Shared Trip Tahap 3).
+  /// Sengaja tidak diisi ke [uid]: rules trips melarang pemilik menambah memberIds langsung, jadi anggota
+  /// ini disimpan di legacyMembers dan belum bisa membuka trip.
+  final String? invitedUid;
   final String name;
   final String handle;
   MemberRole role;
@@ -272,6 +416,9 @@ enum ExpenseCat {
   final String icon;
 }
 
+/// Pengeluaran format LAMA (field 'expenses' di dokumen trip): satu pembayar dengan nama depan, dibagi rata.
+/// Hanya dibaca dan diteruskan apa adanya (HP berkode lama masih membacanya); pengeluaran baru ada di
+/// [SplitExpense] (trips/{tripId}/expenses). Lihat legacySplit di split.dart.
 class Expense {
   Expense({
     required this.id,
@@ -293,15 +440,37 @@ class Expense {
   String? receipt;
 }
 
+/// Barang di packing list. [id] tetap selama barang ada (tidak berubah saat diganti nama atau diurutkan ulang),
+/// karena centang setiap anggota disimpan per id di trips/{tripId}/packChecks/{uid}.
 class PackItem {
-  PackItem(this.name, [this.done = false]);
+  /// [legacyDone]: centang format lama (field 'done' di dokumen trip, satu centang untuk semua anggota).
+  /// Hanya dibaca untuk dipindah ke centang pemilik; centang baru ada di [Trip.packChecked].
+  PackItem(this.name, [this.legacyDone = false, String? id]) : id = id ?? newPackId();
+  final String id;
   String name;
-  bool done;
+  bool legacyDone;
+}
+
+int _packSeq = 0;
+
+/// Id barang baru: waktu + urutan di HP ini, supaya dua barang yang dibuat bersamaan tetap beda.
+String newPackId() => 'p${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${(_packSeq++).toRadixString(36)}';
+
+/// Id tetap untuk barang lama yang tersimpan tanpa id. Dihitung dari nama grup, nama barang, dan urutan
+/// kemunculan nama yang sama di grup itu (bukan posisi), jadi semua HP yang memuat dokumen yang sama
+/// mendapat id yang sama, sebelum ada yang menyimpan ulang daftar dengan id.
+String legacyPackId(String group, String name, int occurrence) {
+  // FNV-1a 32-bit: String.hashCode Dart tidak dijamin sama antar-proses.
+  var h = 0x811c9dc5;
+  for (final c in utf8.encode('$group\u0000$name\u0000$occurrence')) {
+    h = ((h ^ c) * 0x01000193) & 0xffffffff;
+  }
+  return 'l${h.toRadixString(36)}';
 }
 
 class PackGroup {
   PackGroup(this.name, this.items);
-  final String name;
+  String name;
   final List<PackItem> items;
 }
 
@@ -321,6 +490,78 @@ class JournalEntry {
   List<String> photos;
 }
 
+/// Kunci stop untuk membandingkan jadwal: tempat katalog lewat [Stop.placeId], selain itu
+/// nama (huruf kecil, spasi dirapikan) ditambah titik yang dibulatkan 4 desimal (sekitar 11 m).
+String stopKey(Stop s) {
+  if (s.placeId != null) return 'p:${s.placeId}';
+  final name = s.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  return s.hasPoint ? 'n:$name@${s.lat!.toStringAsFixed(4)},${s.lng!.toStringAsFixed(4)}' : 'n:$name';
+}
+
+/// Apakah [plan] berbeda dari patokan [base] (kunci [stopKey] per hari): ada stop yang ditambah,
+/// dihapus, atau diganti di salah satu hari. Jam, biaya, catatan, dan urutan dalam satu hari tidak
+/// dihitung; memindah stop ke hari lain dihitung. Hari yang tidak ada dianggap kosong.
+bool stopsChanged(List<List<String>> base, List<List<Stop>> plan) {
+  final n = base.length > plan.length ? base.length : plan.length;
+  for (var d = 0; d < n; d++) {
+    final a = [...d < base.length ? base[d] : const <String>[]]..sort();
+    final b = [if (d < plan.length) for (final s in plan[d]) stopKey(s)]..sort();
+    if (a.length != b.length) return true;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return true;
+    }
+  }
+  return false;
+}
+
+/// Satu stop di jadwal asal: kunci ([stopKey]) dan jamnya saat diadopsi.
+class OriginStop {
+  const OriginStop(this.key, this.start, this.end);
+  OriginStop.of(Stop s) : this(stopKey(s), s.start, s.end);
+  final String key;
+  final String start;
+  final String end;
+}
+
+/// Itinerary asal saat trip diadopsi. Tidak ikut berubah walau itinerary asal diedit atau dihapus.
+/// Null untuk trip lama (diadopsi sebelum ada snapshot) dan trip contoh.
+class TripOrigin {
+  const TripOrigin({
+    required this.itineraryId,
+    required this.title,
+    required this.creatorId,
+    required this.creatorName,
+    required this.creatorHandle,
+    required this.creatorTint,
+    required this.adoptedAt,
+    required this.days,
+  });
+
+  /// Snapshot [it] sebanyak [days] hari (hari tanpa jadwal tersimpan sebagai daftar kosong).
+  factory TripOrigin.of(Itinerary it, {required DateTime at, required int days}) => TripOrigin(
+    itineraryId: it.id,
+    title: it.title,
+    creatorId: it.creator.id,
+    creatorName: it.creator.name,
+    // Username akun yang sudah dihapus tidak ikut disalin.
+    creatorHandle: shownHandle(it.creator.id, it.creator.handle),
+    creatorTint: it.creator.tint,
+    adoptedAt: at,
+    days: [
+      for (var d = 0; d < days; d++) [if (d < it.plan.length) for (final s in it.plan[d]) OriginStop.of(s)],
+    ],
+  );
+
+  final String itineraryId;
+  final String title;
+  final String creatorId;
+  final String creatorName;
+  final String creatorHandle;
+  final int creatorTint;
+  final DateTime adoptedAt;
+  final List<List<OriginStop>> days;
+}
+
 class Trip {
   Trip({
     required this.id,
@@ -331,11 +572,14 @@ class Trip {
     required this.cover,
     required this.plan,
     this.from,
+    this.origin,
+    this.fromId,
     this.desc = '',
     List<String>? dayTitles,
     List<Member>? members,
     List<Expense>? expenses,
     List<PackGroup>? packing,
+    Set<String>? packChecked,
     Map<String, String>? checkins,
     List<TripPhoto>? photos,
     Map<int, JournalEntry>? journal,
@@ -350,15 +594,26 @@ class Trip {
     this.seedVisited,
     this.seedSpending,
     this.recapNote,
+    this.ownerId,
+    this.version = 0,
   }) : dayTitles = dayTitles ?? [],
        members = members ?? [],
        expenses = expenses ?? [],
        packing = packing ?? [],
+       // Belum ada centang pribadi: pakai centang format lama (lihat [PackItem.legacyDone]).
+       packChecked = packChecked ?? {for (final g in packing ?? const <PackGroup>[]) for (final i in g.items) if (i.legacyDone) i.id},
        checkins = checkins ?? {},
        photos = photos ?? [],
        journal = journal ?? {};
 
   final String id;
+
+  /// UID pemilik trip. Null untuk data lama dan data contoh (dianggap milik akun yang sedang masuk).
+  String? ownerId;
+
+  /// Versi dokumen di server saat trip dimuat atau terakhir disimpan.
+  /// Dipakai untuk menolak simpan kalau trip sudah diubah orang lain (naik +1 setiap simpan).
+  int version;
   String title;
   String city;
   String region;
@@ -366,11 +621,32 @@ class Trip {
   String? cover;
   List<List<Stop>> plan;
   Itinerary? from;
+
+  /// Snapshot itinerary asal saat diadopsi (lihat [TripOrigin]). Null untuk trip lama.
+  TripOrigin? origin;
+
+  /// Id itinerary asal, tetap ada walau [from] belum ketemu (di luar feed) atau sudah dihapus.
+  String? fromId;
   String desc;
   List<String> dayTitles;
   List<Member> members;
+
+  /// Pengeluaran format lama (lihat [Expense]). Jangan ditambah: catat lewat [split].
   List<Expense> expenses;
+
+  /// Split budget (pengeluaran, peserta tambahan, pelunasan) dari subkoleksi trip. Bukan isi dokumen trip.
+  final SplitData split = SplitData();
   List<PackGroup> packing;
+
+  /// Centang packing list milik akun yang sedang masuk (id barang). Bukan bagian isi trip: setiap anggota,
+  /// termasuk viewer, punya centangnya sendiri di trips/{tripId}/packChecks/{uid}. Id barang yang sudah
+  /// dihapus diabaikan saat menghitung.
+  final Set<String> packChecked;
+
+  bool isPacked(PackItem i) => packChecked.contains(i.id);
+  Iterable<PackItem> get packItems => packing.expand((g) => g.items);
+  int get packCount => packItems.length;
+  int get packedCount => packItems.where(isPacked).length;
 
   /// Kunci "hari-indeks" -> jam check-in, misalnya "0-1": "09.42".
   Map<String, String> checkins;
@@ -383,6 +659,7 @@ class Trip {
   bool remindDayBefore;
   bool remindEach;
   int remindOffset;
+  /// Tanda lunas format lama ("Nama>Nama"). Hanya dibaca dan diteruskan; pelunasan baru ada di [split].
   final Set<String> settled = {};
 
   // Ringkasan dari data contoh untuk trip lama yang jadwal lengkapnya tidak tersimpan.
@@ -408,8 +685,10 @@ class Trip {
 
   int places() => seedPlaces ?? plan.fold(0, (a, d) => a + d.length);
   int visited() => seedVisited ?? checkins.length;
-  int spending() => seedSpending ?? expenses.fold(0, (a, e) => a + e.amount);
-  int get expenseTotal => expenses.fold(0, (a, e) => a + e.amount);
+  int spending() => seedSpending ?? expenseTotal;
+
+  /// Total split budget (catatan baru ditambah data lama yang belum dipindah).
+  int get expenseTotal => SplitBook.of(this).total;
   bool isChecked(int day, int i) => checkins.containsKey('$day-$i');
   int dayCost(int d) => plan[d].fold(0, (a, s) => a + s.cost);
 
@@ -648,6 +927,42 @@ class AppNotification {
   final bool today;
   bool unread;
   String? inviteState; // null = belum dijawab, 'Diterima', 'Ditolak'
+}
+
+/// Undangan trip bersama: dokumen invites/{tripId}_{toUid}.
+/// status: 'pending' (menunggu), 'accepted' (bergabung), 'declined' (ditolak).
+class TripInvite {
+  TripInvite({
+    required this.tripId,
+    required this.tripTitle,
+    required this.fromUid,
+    required this.fromName,
+    required this.toUid,
+    required this.role,
+    this.status = 'pending',
+    this.toName = '',
+    this.toHandle = '',
+    this.toTint = 0,
+    this.createdAt,
+  });
+  final String tripId;
+  final String tripTitle;
+  final String fromUid;
+  final String fromName;
+  final String toUid;
+  final MemberRole role;
+  final String status;
+
+  /// Untuk tampilan di halaman Anggota pemilik (nama dan username yang diundang).
+  final String toName;
+  final String toHandle;
+  final int toTint;
+  final DateTime? createdAt;
+
+  String get id => docId(tripId, toUid);
+  bool get pending => status == 'pending';
+
+  static String docId(String tripId, String toUid) => '${tripId}_$toUid';
 }
 
 class LocalTip {

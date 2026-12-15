@@ -9,13 +9,67 @@ import '../core/format.dart';
 import 'models.dart';
 import 'itinerary_repository.dart';
 import 'places.dart';
+import 'profile_directory.dart';
 import 'seed.dart';
 import 'services.dart';
 
 
 /// Gagal menyimpan karena perangkat offline (simulasi panggilan ke server).
+/// Akun Firebase yang belum boleh masuk ke beranda (lihat [AppState.gate]).
+enum AccountGateKind {
+  /// Akun Auth baru (mis. masuk Google pertama kali) yang belum mendaftar di NgikutAja.
+  unregistered,
+
+  /// Penghapusan akun sudah dimulai tapi belum selesai.
+  deleting,
+
+  /// Data akun hilang sebagian (profil dan username terhapus, akun Auth masih ada).
+  broken,
+}
+
+/// Foto belum bisa diunggah (offline atau Cloudinary belum diatur di backend).
+class PhotoUploadException implements Exception {
+  const PhotoUploadException();
+
+  @override
+  String toString() => 'Foto belum bisa diunggah';
+}
+
 class OfflineException implements Exception {
   const OfflineException();
+}
+
+/// Data terlalu besar untuk satu dokumen Firestore (batas 1 MiB per itinerary, draft, atau trip).
+/// Jumlah hari tidak dibatasi; yang membuat dokumen kebesaran biasanya foto dan tulisan panjang.
+class DocumentTooLargeException implements Exception {
+  const DocumentTooLargeException();
+
+  /// Pesan untuk pengguna.
+  static const message =
+      'Ukurannya terlalu besar untuk disimpan (batas sekitar 1 MB per itinerary atau trip). Kurangi foto atau tulisan yang panjang, lalu coba lagi.';
+
+  @override
+  String toString() => message;
+}
+
+/// Trip bersama sudah diubah anggota lain sejak dimuat. Perubahan tidak disimpan
+/// supaya tidak menimpa perubahan orang lain.
+/// Batas anggota satu trip (pemilik + anggota + undangan yang menunggu). Rules memakai angka yang sama.
+const maxTripMembers = 20;
+
+/// Server menolak karena fiturnya belum aktif (rules belum terpasang).
+class FeatureNotActiveException implements Exception {
+  const FeatureNotActiveException();
+  static const message = 'Fitur ini belum aktif.';
+  @override
+  String toString() => message;
+}
+
+class TripConflictException implements Exception {
+  const TripConflictException();
+
+  @override
+  String toString() => 'Trip ini baru saja diubah anggota lain.';
 }
 
 class CityInfo {
@@ -27,6 +81,33 @@ class CityInfo {
 
 /// State aplikasi di memori. Belum ada backend: semua data berasal dari [Seed],
 /// lalu berubah sesuai aksi pengguna selama aplikasi berjalan.
+/// Hasil [AppState.draftFromTrip]: tepat satu dari [draft], [own], atau [error] terisi.
+class TripAdaptation {
+  const TripAdaptation.draft(Itinerary this.draft, {this.plain = false, this.stale = false}) : own = null, error = null, differs = false;
+  const TripAdaptation.own(Itinerary this.own, {this.differs = false}) : draft = null, plain = false, stale = false, error = null;
+  const TripAdaptation.blocked(String this.error) : draft = null, own = null, plain = false, stale = false, differs = false;
+
+  /// Draft (baru atau yang sudah ada dari trip yang sama) untuk dibuka di alur Create.
+  final Itinerary? draft;
+
+  /// True kalau [draft] draft biasa tanpa kredit, karena itinerary asal milik sendiri sudah dihapus.
+  final bool plain;
+
+  /// True kalau [draft] draft lama dan jadwal trip sudah berubah sejak jadwal draft diambil
+  /// (atau draft lama tanpa sidik). Pengguna memilih lanjutkan atau buat ulang ([AppState.redoDraftFromTrip]).
+  final bool stale;
+
+  /// True kalau jadwal trip berbeda dari [own]. Pengguna memilih memakai jadwal trip
+  /// ([AppState.takeTripSchedule] ke salinan ubah) atau mengubah itinerary asal apa adanya.
+  final bool differs;
+
+  /// Itinerary asal milik akun sendiri yang masih ada: cukup diubah, bukan diterbitkan ulang.
+  final Itinerary? own;
+
+  /// Alasan trip ini belum bisa diterbitkan.
+  final String? error;
+}
+
 class AppState extends ChangeNotifier {
     AppState(this._prefs, {DateTime? now, bool watchNetwork = true, this.repo, bool? liveApis})
     : seed = Seed(now ?? DateTime.now()),
@@ -57,6 +138,9 @@ class AppState extends ChangeNotifier {
       for (final e in seed.chats.entries) e.key: [...e.value],
     };
     recentSearches = _prefs?.getStringList('recentSearches') ?? [...Seed.recentSearches];
+    // Akun yang ketahuan sudah dihapus: semua tampilan menyembunyikan username dan tombol Ikuti/Teman-nya.
+    _deletions = Profiles.instance.deletions;
+    Profiles.instance.addListener(_onProfiles);
     onboarded = _prefs?.getBool('onboarded') ?? false;
     loggedIn = _prefs?.getBool('loggedIn') ?? false;
     guest = !loggedIn && (_prefs?.getBool('guest') ?? false);
@@ -210,15 +294,20 @@ class AppState extends ChangeNotifier {
 
   /// Dipanggil setelah login lewat Firebase (mis. Google) berhasil.
   /// Dipanggil setelah login lewat Firebase berhasil.
-  void signInExternal({String? uid, String? name, String? handle, String? bio, Set<String>? interests}) {
+  void signInExternal({String? uid, String? name, String? handle, String? bio, Set<String>? interests, String? photo}) {
     if (guest) {
       guest = false;
       _prefs?.setBool('guest', false);
     }
     if (uid != null && uid != _uid) _resetForUser(uid);
+    if (uid != null && gate?.uid == uid) gate = null;
     if (name != null && name.trim().isNotEmpty) me.name = name.trim();
     if (handle != null && handle.isNotEmpty) me.handle = handle;
     if (bio != null) me.bio = bio;
+    if (photo != null && photo.startsWith('https://')) {
+      me.photo = photo;
+      Profiles.instance.put(me.id, ProfileInfo(photo: photo));
+    }
     if (interests != null && interests.isNotEmpty) {
       this.interests = interests;
       _prefs?.setStringList('interests', interests.toList());
@@ -228,10 +317,64 @@ class AppState extends ChangeNotifier {
 
   String? _uid;
   String? get uid => _uid;
+
+  /// Layanan milik akun [uid] boleh menulis ke server: akun itu masih masuk dan bukan tamu.
+  /// Hook layanan tetap terpasang setelah keluar akun (lalu jadi tamu), jadi setiap tulisan dicek di sini dulu.
+  /// [_uid] null = akun contoh di memori (tes), yang tidak membedakan uid.
+  bool writesAs(String uid) => uid.isNotEmpty && loggedIn && !guest && !closing && (_uid ?? uid) == uid;
+
+  /// Akun ini sedang dihapus (lihat AccountDeletion): layanan berhenti menulis atas namanya, supaya
+  /// dokumen yang sedang dibersihkan (mis. users/{uid}) tidak dibuat ulang oleh tulisan lain.
+  bool closing = false;
+
+  /// Akun Firebase yang belum boleh masuk ke beranda: belum terdaftar, sedang dihapus, atau setengah
+  /// terhapus. Diisi saat login (lihat account_gate.dart); AuthWrapper lalu menampilkan AccountGatePage.
+  ({String uid, AccountGateKind kind})? gate;
+
+  void setGate(String uid, AccountGateKind kind) {
+    gate = (uid: uid, kind: kind);
+    notifyListeners();
+  }
+
+  void clearGate() {
+    if (gate == null) return;
+    gate = null;
+    notifyListeners();
+  }
+
+  /// Akun ini harus memilih username baru: username lamanya sudah diklaim akun lain, tidak sah menurut
+  /// aturan baru, atau termasuk cadangan. Diisi UserService.claimOnLogin; halaman Pilih username menyusul.
+  bool needsHandle = false;
+
+  /// Hanya untuk akun yang sedang masuk (hasil klaim akun sebelumnya diabaikan).
+  void setNeedsHandle(String uid, bool v) {
+    if (uid != _uid || needsHandle == v) return;
+    needsHandle = v;
+    notifyListeners();
+  }
+
   Future<void> Function()? onRefreshFeed;
 
   /// Ambil satu itinerary dari server. Null kalau dokumennya sudah dihapus.
   Future<Itinerary?> Function(String id)? onFetchItinerary;
+
+  /// Diisi DataService: pengikut atau yang diikuti akun lain (terbaru dulu, maksimal 100).
+  Future<({List<Person> people, bool more})> Function(String uid, {required bool followers})? onLoadPeople;
+
+  /// Diisi DataService: bio dan angka pengikut/mengikuti satu akun.
+  Future<({String bio, int followers, int following})> Function(String uid)? onLoadProfile;
+
+  /// Diisi DataService: unggah foto/video baru lalu simpan isi itinerary yang diubah pembuatnya.
+  /// Melempar kalau gagal.
+  Future<void> Function(Itinerary copy)? onUpdateItinerary;
+
+  /// Salinan itinerary yang sedang diubah (mode ubah). Bukan draft dan bukan objek di feed; ikut diproses
+  /// unggahan foto/video supaya alamatnya terisi sebelum disimpan. Dikosongkan saat alur ubah selesai.
+  Itinerary? editing;
+
+  /// Waktu isi itinerary terakhir diubah di HP ini (per id). Hasil [refreshItinerary] yang mulai sebelum
+  /// waktu ini dibuang, supaya hasil edit tidak tertimpa versi lama.
+  final Map<String, DateTime> _editedAt = {};
 
   /// Tambahkan itinerary dari server yang belum ada di memori.
   void addPublished(String uid, List<Itinerary> list) {
@@ -288,6 +431,8 @@ class AppState extends ChangeNotifier {
   /// Ganti data contoh (Dinda Saragi) dengan akun kosong milik [uid].
   void _resetForUser(String uid) {
     _uid = uid;
+    needsHandle = false;
+    closing = false;
     me = Creator(id: uid, name: 'Pengguna', handle: '@user${uid.substring(0, 5)}', tint: 0, bio: '', followers: 0, following: 0);
     itineraries.removeWhere((x) => _remoteIds.contains(x.id) || x.creator == seed.me);
     _remoteIds.clear();
@@ -302,6 +447,9 @@ class AppState extends ChangeNotifier {
     liked.clear();
     transactions = [];
     notifications = [];
+    incomingInvites = [];
+    tripInvites.clear();
+    _answering.clear();
     myFollowers = [];
     myFollowing = [];
     friends = [];
@@ -309,6 +457,7 @@ class AppState extends ChangeNotifier {
     requestsOut.clear();
     chats = {};
     activity = [];
+    tripNotices = [];
     stories = [];
     lastChats.clear();
     seenBy.clear();
@@ -381,6 +530,33 @@ class AppState extends ChangeNotifier {
       ..handle = '@${username.trim()}'
       ..bio = bio.trim();
     onProfileChanged?.call(me);
+    notifyListeners();
+  }
+
+  /// Diisi PhotoUploader: unggah foto pilihan pengguna (kunci `mem:`) ke Cloudinary. Null = gagal.
+  Future<String?> Function(String key)? onUploadPhoto;
+
+  /// Diisi saat login: simpan alamat foto profil di users/{uid} (null = foto dihapus).
+  Future<void> Function(String? url)? onProfilePhotoChanged;
+
+  /// Foto profil baru: foto dari galeri/kamera (`mem:`) diunggah dulu ke Cloudinary, lalu alamatnya
+  /// disimpan di users/{uid} dan profiles/{uid} (lewat [onProfileChanged]), supaya foto tetap ada
+  /// setelah aplikasi ditutup dan terlihat di HP lain. Null = hapus foto.
+  /// Gagal diunggah: melempar [PhotoUploadException], foto lama tetap.
+  /// Tanpa pengunggah (tes, akun contoh) foto hanya disimpan di memori seperti sebelumnya.
+  Future<void> setProfilePhoto(String? photo) async {
+    var url = photo;
+    final upload = onUploadPhoto;
+    if (photo != null && photo.startsWith('mem:') && upload != null) {
+      url = await upload(photo);
+      if (url == null) throw const PhotoUploadException();
+    }
+    me.photo = url;
+    if (url == null || url.startsWith('https://')) {
+      Profiles.instance.put(me.id, ProfileInfo(photo: url));
+      await onProfilePhotoChanged?.call(url);
+      onProfileChanged?.call(me);
+    }
     notifyListeners();
   }
 
@@ -483,6 +659,7 @@ class AppState extends ChangeNotifier {
     if (it.id.startsWith('draft-') || (fetch == null && r == null)) return true;
     // Itinerary contoh tidak ada di koleksi 'itineraries', jadi jangan dianggap sudah dihapus.
     if (fetch != null && !isRemote(it)) return true;
+    final started = DateTime.now();
     try {
       final fresh = await (fetch != null ? fetch(it.id) : r!.fetchOne(it.id, _creatorFor)).timeout(const Duration(seconds: 8));
       if (fresh == null) {
@@ -490,19 +667,56 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         return false;
       }
+      // Itinerary ini baru diubah di HP ini setelah pembaruan dimulai: hasilnya versi lama, buang.
+      final edited = _editedAt[it.id];
+      if (edited != null && !edited.isBefore(started)) return true;
       // Rating dan jumlah ulasan tidak ditimpa: angkanya dihitung SocialService dari ratingSum/ratingCount.
       it
         ..title = fresh.title
         ..desc = fresh.desc
         ..days = fresh.days
         ..plan = fresh.plan
-        ..dayTitles = fresh.dayTitles;
+        ..dayTitles = fresh.dayTitles
+        ..city = fresh.city
+        ..region = fresh.region
+        ..tags = fresh.tags
+        ..lodging = fresh.lodging
+        ..updatedAt = fresh.updatedAt;
+      // Sampul milik sendiri yang masih diunggah (`mem:`) jangan ditimpa versi server.
+      if (!(it.cover?.startsWith('mem:') ?? false)) it.cover = fresh.cover;
       // Video milik sendiri yang masih diunggah (`vid:`) jangan ditimpa versi server yang belum punya video.
       if (!(it.video?.startsWith('vid:') ?? false)) it.video = fresh.video;
       it.music = fresh.music;
       notifyListeners();
     } catch (_) {}
     return true;
+  }
+
+  /// Itinerary per id: dari memori dulu, lalu server (onFetchItinerary) atau [repo].
+  /// Null kalau dokumennya sudah tidak ada (atau tidak ada sumber untuk mencarinya).
+  /// Melempar kalau belum bisa dicek, misalnya offline dan belum ada di cache.
+  Future<Itinerary?> itineraryById(String id) async {
+    final known = itineraries.where((x) => x.id == id).firstOrNull;
+    if (known != null) return known;
+    final fetch = onFetchItinerary;
+    final r = repo;
+    if (fetch == null && r == null) return null;
+    return (fetch != null ? fetch(id) : r!.fetchOne(id, _creatorFor)).timeout(const Duration(seconds: 8));
+  }
+
+  /// Isi [Trip.from] yang belum ketemu (itinerary asal di luar 100 teratas feed) dari server,
+  /// di latar belakang, lewat [Trip.origin] atau [Trip.fromId] (trip lama). Pemuatan trip tidak
+  /// menunggu ini, dan kegagalan diabaikan (trip tetap tampil, dari snapshot kalau ada).
+  void resolveTripSources() {
+    for (final t in trips.where((t) => t.from == null)) {
+      final id = t.origin?.itineraryId ?? t.fromId;
+      if (id == null) continue;
+      itineraryById(id).then((it) {
+        if (it == null || t.from != null || !trips.contains(t)) return;
+        t.from = it;
+        notifyListeners();
+      }, onError: (Object e) => debugPrint('Itinerary asal $id belum bisa dimuat: $e'));
+    }
   }
 
   static final cities = <CityInfo>[
@@ -540,6 +754,8 @@ class AppState extends ChangeNotifier {
   void toggleFollow(Creator c) {
     if (c.id == me.id) return;
     final on = !following.contains(c.id);
+    // Akun yang sudah dihapus tidak bisa diikuti lagi (berhenti mengikuti tetap boleh).
+    if (on && Profiles.instance.isDeleted(c.id)) return;
     if (on) {
       following.add(c.id);
       if (c.followers >= 0) c.followers++;
@@ -553,6 +769,23 @@ class AppState extends ChangeNotifier {
     }
     onFollowChanged?.call(c, on);
     notifyListeners();
+  }
+
+  /// Profil yang angkanya belum diketahui (-1, mis. dibuka dari pencarian atau notifikasi):
+  /// lengkapi bio dan angka pengikut/mengikuti di latar belakang. Gagal = tampilan tetap.
+  Future<void> completeProfile(Creator c) async {
+    final load = onLoadProfile;
+    if (load == null || c.followers >= 0 || c.id == me.id || seed.creators.containsKey(c.id)) return;
+    try {
+      final r = await load(c.id);
+      if (r.bio.isNotEmpty) c.bio = r.bio;
+      c
+        ..followers = r.followers
+        ..following = r.following;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Profil ${c.id} belum bisa dimuat: $e');
+    }
   }
 
   // ---------------- sosial: like, dilihat, komentar, ulasan ----------------
@@ -655,7 +888,7 @@ class AppState extends ChangeNotifier {
   ReviewAccess reviewAccess(Itinerary it) {
     if (!loggedIn) return const ReviewAccess(reason: 'Masuk dulu untuk menulis ulasan.');
     if (it.creator.id == me.id) return const ReviewAccess(reason: 'Ini itinerary milikmu sendiri.');
-    final done = trips.where((t) => t.from?.id == it.id && const {TripStatus.berjalan, TripStatus.selesai}.contains(statusOf(t))).toList();
+    final done = trips.where((t) => (t.origin?.itineraryId ?? t.fromId ?? t.from?.id) == it.id && const {TripStatus.berjalan, TripStatus.selesai}.contains(statusOf(t))).toList();
     if (done.isEmpty) {
       return const ReviewAccess(reason: 'Ulasan bisa ditulis setelah kamu menjalankan trip dari itinerary ini.');
     }
@@ -848,9 +1081,11 @@ class AppState extends ChangeNotifier {
   final Set<String> requestsOut = {};
   late Map<String, List<ChatMessage>> chats;
 
-  void Function(Person to)? onFriendRequest;
-  void Function(Person to)? onFriendRequestCanceled;
-  void Function(FriendRequest r, bool accept)? onFriendAnswered;
+  /// Kirim, batalkan, dan jawab permintaan di server (FriendService). Hasil null = berhasil;
+  /// selain itu alasan gagal untuk pengguna, dan keadaan di HP dikembalikan.
+  Future<String?> Function(Person to)? onFriendRequest;
+  Future<String?> Function(Person to)? onFriendRequestCanceled;
+  Future<String?> Function(FriendRequest r, bool accept)? onFriendAnswered;
   void Function(Person p)? onUnfriend;
   void Function(Person to, ChatMessage m)? onMessageSent;
 
@@ -873,6 +1108,10 @@ class AppState extends ChangeNotifier {
   /// Cari akun dari username atau nama. Dipasang FriendService; tanpa login mencari di data contoh.
   Future<List<Person>> Function(String q)? onSearchPeople;
 
+  /// Cari satu akun dari username persis (profiles.handleLower). Dipasang FriendService;
+  /// tanpa login dicari di data contoh. Hasil null = username tidak terdaftar.
+  Future<Person?> Function(String handle)? onFindByHandle;
+
   /// Cocokkan nomor HP dari kontak dengan akun NgikutAja. Null = belum tersambung ke server.
   Future<List<Person>> Function(List<String> phones)? onMatchContacts;
 
@@ -885,24 +1124,80 @@ class AppState extends ChangeNotifier {
     return FriendState.none;
   }
 
-  void sendFriendRequest(Person to) {
-    if (to.id.isEmpty || to.id == me.id || friendState(to.id) != FriendState.none) return;
+  /// Akun yang permintaannya sedang dikirim, dibatalkan, atau dijawab (tombol tidak dobel).
+  final Set<String> _friendBusy = {};
+
+  static const _friendOffline = 'Tidak ada koneksi. Coba lagi setelah tersambung.';
+
+  /// Tambah teman. Kalau [to] sudah lebih dulu mengirim permintaan, permintaannya langsung diterima.
+  /// Hasil: (berhasil, pesan untuk snack). Gagal di server: keadaan tombol dikembalikan.
+  Future<(bool, String)> sendFriendRequest(Person to) async {
+    if (to.id.isEmpty || to.id == me.id) return (false, 'Ini akunmu sendiri.');
+    if (Profiles.instance.isDeleted(to.id)) return (false, 'Akun ini sudah dihapus.');
+    final incoming = requestsIn.where((r) => r.from.id == to.id).firstOrNull;
+    if (incoming != null) return answerFriend(incoming, accept: true);
+    if (friendState(to.id) != FriendState.none || _friendBusy.contains(to.id)) return (true, 'Permintaan ke ${to.name} sudah terkirim.');
+    final send = onFriendRequest;
+    if (send != null && !online) return (false, _friendOffline);
+    _friendBusy.add(to.id);
     requestsOut.add(to.id);
-    onFriendRequest?.call(to);
     notifyListeners();
+    try {
+      final err = send == null ? null : await send(to);
+      if (err == null) return (true, 'Permintaan pertemanan dikirim ke ${to.name}.');
+      requestsOut.remove(to.id);
+      notifyListeners();
+      return (false, 'Permintaan ke ${to.name} belum terkirim. $err');
+    } finally {
+      _friendBusy.remove(to.id);
+    }
   }
 
-  void cancelFriendRequest(Person to) {
-    if (!requestsOut.remove(to.id)) return;
-    onFriendRequestCanceled?.call(to);
+  /// Batalkan permintaan yang belum dijawab. Hasil seperti [sendFriendRequest].
+  Future<(bool, String)> cancelFriendRequest(Person to) async {
+    if (!requestsOut.contains(to.id) || _friendBusy.contains(to.id)) return (true, 'Permintaan ke ${to.name} dibatalkan.');
+    final cancel = onFriendRequestCanceled;
+    if (cancel != null && !online) return (false, _friendOffline);
+    _friendBusy.add(to.id);
+    requestsOut.remove(to.id);
     notifyListeners();
+    try {
+      final err = cancel == null ? null : await cancel(to);
+      if (err == null) return (true, 'Permintaan ke ${to.name} dibatalkan.');
+      requestsOut.add(to.id);
+      notifyListeners();
+      return (false, 'Permintaan belum dibatalkan. $err');
+    } finally {
+      _friendBusy.remove(to.id);
+    }
   }
 
-  void answerFriend(FriendRequest r, {required bool accept}) {
-    if (!requestsIn.remove(r)) return;
-    if (accept && !isFriend(r.from.id)) friends = [...friends, r.from];
-    onFriendAnswered?.call(r, accept);
+  /// Terima atau tolak permintaan masuk. Hasil seperti [sendFriendRequest].
+  Future<(bool, String)> answerFriend(FriendRequest r, {required bool accept}) async {
+    final id = r.from.id;
+    if (_friendBusy.contains(id) || !requestsIn.contains(r)) return (true, '');
+    final answer = onFriendAnswered;
+    if (answer != null && !online) return (false, _friendOffline);
+    _friendBusy.add(id);
+    final wasFriend = isFriend(id);
+    requestsIn.remove(r);
+    if (accept && !wasFriend) friends = [...friends, r.from];
     notifyListeners();
+    try {
+      final err = answer == null ? null : await answer(r, accept);
+      if (err == null) {
+        // Permintaan dua arah: permintaan dari akun ini ke orang yang sama tidak perlu lagi.
+        if (accept) requestsOut.remove(id);
+        notifyListeners();
+        return (true, accept ? 'Kamu dan ${r.from.name} sekarang berteman.' : 'Permintaan dari ${r.from.name} ditolak.');
+      }
+      if (!requestsIn.any((x) => x.from.id == id)) requestsIn = [...requestsIn, r]..sort((a, b) => b.at.compareTo(a.at));
+      if (accept && !wasFriend) friends = friends.where((p) => p.id != id).toList();
+      notifyListeners();
+      return (false, accept ? 'Permintaan ${r.from.name} belum diterima. $err' : 'Permintaan ${r.from.name} belum ditolak. $err');
+    } finally {
+      _friendBusy.remove(id);
+    }
   }
 
   void unfriend(Person p) {
@@ -930,7 +1225,7 @@ class AppState extends ChangeNotifier {
   /// Bagikan itinerary ke beberapa teman sekaligus, masing-masing sebagai kartu di chat,
   /// diikuti [note] kalau diisi. Mengembalikan jumlah teman yang dikirimi.
   int shareItinerary(Itinerary it, List<Person> to, {String note = ''}) {
-    final card = SharedItinerary(id: it.id, title: it.title, city: it.city, days: it.days, handle: it.creator.handle, cover: it.cover);
+    final card = SharedItinerary(id: it.id, title: it.title, city: it.city, days: it.days, handle: shownHandle(it.creator.id, it.creator.handle), cover: it.cover);
     var n = 0;
     for (final p in to) {
       if (_send(p, (id, now) => ChatMessage(id: id, from: me.id, text: '', at: now, itinerary: card)) == null) continue;
@@ -1135,6 +1430,10 @@ class AppState extends ChangeNotifier {
         ..clear()
         ..addAll(outgoing);
     }
+    // Permintaan lama dari/ke orang yang sudah berteman tidak ditampilkan (dibersihkan FriendService).
+    final ids = {for (final p in this.friends) p.id};
+    if (requestsIn.any((r) => ids.contains(r.from.id))) requestsIn = requestsIn.where((r) => !ids.contains(r.from.id)).toList();
+    requestsOut.removeAll(ids);
     notifyListeners();
   }
 
@@ -1210,9 +1509,12 @@ class AppState extends ChangeNotifier {
       start: start,
       cover: it.cover,
       from: it,
+      fromId: it.id,
+      origin: TripOrigin.of(it, at: DateTime.now(), days: it.plan.length >= it.days ? it.plan.length : it.days),
       dayTitles: [...it.dayTitles],
       plan: it.plan.length >= it.days ? copyPlan(it.plan) : [...copyPlan(it.plan), for (var i = it.plan.length; i < it.days; i++) <Stop>[]],
-      members: [Member(name: me.name, handle: me.handle, role: MemberRole.owner, tint: me.tint)],
+      ownerId: _uid,
+      members: [Member(name: me.name, handle: me.handle, role: MemberRole.owner, tint: me.tint, uid: _uid)],
       remindDayBefore: remindDayBefore,
       remindEach: remindEach,
       remindOffset: offset,
@@ -1227,17 +1529,163 @@ class AppState extends ChangeNotifier {
   }
 
   /// Simpan jadwal hasil Customize. Gagal kalau offline (perubahan tetap di layar).
+  /// Trip bersama menunggu server: kalau sudah diubah anggota lain, jadwal dikembalikan
+  /// dan [TripConflictException] dilempar (perubahan di layar Customize tetap ada).
   Future<void> saveTripPlan(Trip t, List<List<Stop>> plan, List<String> titles) async {
+    if (!canEdit(t)) throw StateError(viewOnlyText);
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     if (!online) throw const OfflineException();
+    final oldPlan = t.plan, oldTitles = t.dayTitles;
     t.plan = plan;
     t.dayTitles = titles;
+    // Terlalu besar untuk satu dokumen: jangan dianggap tersimpan (simpan otomatis juga akan gagal).
+    if (onTripTooLarge?.call(t) ?? false) {
+      t.plan = oldPlan;
+      t.dayTitles = oldTitles;
+      throw const DocumentTooLargeException();
+    }
+    final now = onSaveTripNow;
+    if (now != null && isShared(t)) {
+      try {
+        await now(t);
+      } catch (_) {
+        t.plan = oldPlan;
+        t.dayTitles = oldTitles;
+        rethrow;
+      }
+    }
     notifyListeners();
   }
 
+  // ---------------- trip bersama (Shared Trip) ----------------
+  /// Diisi TripStore: tulis trip bersama sekarang juga dan tunggu hasil server.
+  /// Melempar [TripConflictException] kalau trip sudah diubah anggota lain.
+  Future<void> Function(Trip t)? onSaveTripNow;
+
+  /// Diisi TripStore: muat ulang satu trip dari server (isi [Trip] diganti di tempat).
+  /// [discardLocal]: isi lokal yang belum terkirim boleh dibuang (pengguna memintanya).
+  Future<void> Function(Trip t, {bool discardLocal})? onReloadTrip;
+
+  /// Diisi TripStore: true kalau isi [Trip] sudah melebihi batas ukuran satu dokumen Firestore.
+  bool Function(Trip t)? onTripTooLarge;
+
+  /// Diisi TripStore: muat satu trip dari server ke Trip Saya (mis. setelah menerima undangan).
+  Future<void> Function(String tripId)? onFetchTrip;
+
+  /// Diisi TripStore: keluar dari trip di server. Ditolak rules: [FeatureNotActiveException].
+  Future<void> Function(Trip t)? onLeaveTrip;
+
+  /// Keluar dari trip milik orang lain (editor atau viewer). Berhasil: trip hilang dari Trip Saya;
+  /// salinan offline dan pengingatnya ikut hilang karena keduanya dibuat dari daftar trip.
+  /// Pemilik tidak bisa keluar. Offline atau ditolak: melempar error, trip tetap ada.
+  Future<void> leaveTrip(Trip t) async {
+    if (isOwner(t)) throw StateError('Pemilik tidak bisa keluar dari tripnya sendiri.');
+    final leave = onLeaveTrip;
+    if (leave != null) {
+      if (!online) throw const OfflineException();
+      await leave(t);
+    }
+    trips.remove(t);
+    tripInvites.remove(t.id);
+    notifyListeners();
+  }
+
+  /// Diisi TripStore: pindahkan kepemilikan [t] ke anggota [to] (uid) di server; pemilik lama jadi editor.
+  /// Melempar [TripConflictException] kalau trip sudah berubah di server.
+  Future<void> Function(Trip t, String to)? onTransferOwner;
+
+  /// "Jadikan pemilik" (halaman Anggota): hanya pemilik, ke anggota yang sudah bergabung (punya UID).
+  /// Berhasil: pemilik lama jadi editor. Offline atau ditolak: melempar error, tidak ada yang berubah.
+  Future<void> transferOwner(Trip t, Member m) async {
+    final to = m.uid;
+    if (!isOwner(t) || to == null || to == _uid) throw StateError('Hanya pemilik yang bisa memindahkan kepemilikan.');
+    final transfer = onTransferOwner;
+    if (transfer != null) {
+      if (!online) throw const OfflineException();
+      await transfer(t, to);
+    } else {
+      moveOwner(t, from: t.ownerId ?? _uid ?? '', to: to);
+    }
+    notifyListeners();
+  }
+
+  /// Pindahkan pemilik di data [t] di HP: [to] jadi pemilik (anggota pertama), [from] jadi editor,
+  /// atau dikeluarkan kalau [fromLeaves] (akun pemilik dihapus).
+  static void moveOwner(Trip t, {required String from, required String to, bool fromLeaves = false}) {
+    t.ownerId = to;
+    final next = t.members.where((m) => m.uid == to).firstOrNull;
+    if (next != null) next.role = MemberRole.owner;
+    if (fromLeaves) {
+      t.members.removeWhere((m) => m.uid == from);
+    } else {
+      // Pemilik lama bisa tersimpan tanpa UID (data lama): diberi UID-nya supaya tetap anggota, bukan anggota lama.
+      t.members = [
+        for (final m in t.members)
+          m.uid == from || (m.uid == null && m.invitedUid == null && m.role == MemberRole.owner)
+              ? Member(uid: from, name: m.name, handle: m.handle, role: MemberRole.editor, tint: m.tint, joined: m.joined)
+              : m,
+      ];
+    }
+    if (next != null) {
+      t.members
+        ..remove(next)
+        ..insert(0, next);
+    }
+  }
+
+  /// Diisi InviteService: anggota (punya UID) dikeluarkan pemilik; undangannya ikut dihapus.
+  void Function(Trip t, Member m)? onMemberRemoved;
+
+  /// Muat ulang trip ke versi terbaru di server. Tanpa Firebase tidak melakukan apa-apa.
+  /// Tanpa [discardLocal], isi trip di HP yang belum terkirim ke server tidak ditimpa.
+  Future<void> reloadTrip(Trip t, {bool discardLocal = false}) async {
+    await onReloadTrip?.call(t, discardLocal: discardLocal);
+    notifyListeners();
+  }
+
+  /// Peran akun ini di [t]. Trip lama/contoh tanpa pemilik dianggap milik sendiri.
+  MemberRole roleOf(Trip t) {
+    if (t.ownerId == null || t.ownerId == _uid) return MemberRole.owner;
+    return t.members.where((m) => m.uid != null && m.uid == _uid).firstOrNull?.role ?? MemberRole.viewer;
+  }
+
+  bool isOwner(Trip t) => roleOf(t) == MemberRole.owner;
+
+  /// Owner dan editor boleh mengubah isi trip; viewer hanya melihat.
+  bool canEdit(Trip t) => roleOf(t) != MemberRole.viewer;
+
+  /// Trip dengan lebih dari satu akun, atau milik orang lain.
+  bool isShared(Trip t) => !isOwner(t) || t.members.where((m) => m.uid != null && m.uid != t.ownerId).isNotEmpty;
+
   void touch() => notifyListeners();
 
+  /// Keterangan untuk viewer (Hanya lihat).
+  static const viewOnlyText = 'Kamu hanya bisa melihat trip ini.';
+
+  /// Ubah isi [t] lewat [change] (packing, jurnal, cerita, tandai lunas, edit pengeluaran, info trip, dll.).
+  /// Viewer: tidak melakukan apa-apa dan mengembalikan false, supaya perubahan tidak hilang diam-diam
+  /// (viewer tidak pernah menulis ke server) kalau ada tombol yang terlewat disembunyikan.
+  bool updateTrip(Trip t, void Function() change) {
+    if (!canEdit(t)) return false;
+    change();
+    notifyListeners();
+    return true;
+  }
+
+  /// Disambungkan TripStore: simpan centang packing list akun ini (trips/{tripId}/packChecks/{uid}).
+  void Function(Trip t)? onPackChecked;
+
+  /// Centang atau batalkan [i] untuk akun ini saja. Semua anggota boleh, termasuk viewer: centang bukan isi
+  /// trip, jadi tidak lewat [updateTrip] dan tidak mengubah dokumen trip maupun version-nya.
+  void togglePacked(Trip t, PackItem i) {
+    if (!t.packChecked.remove(i.id)) t.packChecked.add(i.id);
+    // Pendengar dulu: trip yang baru dibuat di sesi ini masuk antrean tulis, lalu centangnya menunggu di belakangnya.
+    notifyListeners();
+    onPackChecked?.call(t);
+  }
+
   void checkIn(Trip t, int day, int i) {
+    if (!canEdit(t)) return;
     final now = DateTime.now();
     t.checkins['$day-$i'] = fromMinutes(now.hour * 60 + now.minute);
     notifyListeners();
@@ -1251,32 +1699,390 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  void addExpense(Trip t, Expense e) {
-    t.expenses.add(e);
+  // ---------------- split budget ----------------
+  /// Diisi TripStore: tulis satu catatan split budget (trips/{tripId}/[collection]/[id]); [data] null = hapus.
+  /// Tidak ditunggu: offline diantre SDK Firestore, isinya sudah ada di HP dan salinan offline.
+  void Function(Trip t, String collection, String id, Map<String, dynamic>? data)? onSplitWrite;
+
+  /// Diisi TripStore: tulis beberapa catatan split budget dalam SATU batch (semua atau tidak sama sekali),
+  /// mis. "Hubungkan ke anggota". Setiap item: (koleksi, id, isi); isi null = hapus.
+  void Function(Trip t, List<(String, String, Map<String, dynamic>?)> writes)? onSplitBatch;
+
+  /// Diisi TripStore: pantau split budget satu trip selama layarnya terbuka. Mengembalikan fungsi berhenti.
+  void Function() Function(Trip t)? onWatchSplit;
+
+  /// Id akun ini di split budget (uid; mode demo: id profil).
+  String get splitMe => _uid ?? me.id;
+
+  int _splitSeq = 0;
+
+  /// Id catatan baru, unik antar-HP (waktu + akun + urutan).
+  String newSplitId(String prefix) =>
+      '$prefix${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${splitMe.hashCode.toRadixString(36)}${(_splitSeq++).toRadixString(36)}';
+
+  void _splitWrite(Trip t, String col, String id, Map<String, dynamic>? data) {
+    onSplitWrite?.call(t, col, id, data);
     notifyListeners();
   }
 
-  void removeExpense(Trip t, Expense e) {
-    t.expenses.remove(e);
+  /// Pemilik dan editor mencatat, mengubah, dan menghapus pengeluaran dan peserta tambahan.
+  bool canManageSplit(Trip t) => canEdit(t);
+
+  /// Simpan pengeluaran baru atau yang diubah. Ditolak (false): viewer, isinya tidak valid, atau data lama
+  /// yang belum dipindah (diubah setelah pemindahan selesai, supaya tidak tertimpa pemindahan).
+  bool saveExpense(Trip t, SplitExpense e) {
+    if (!canManageSplit(t) || e.legacy || validateExpense(e) != null) return false;
+    e.createdBy ??= splitMe;
+    e.createdAt ??= DateTime.now().millisecondsSinceEpoch;
+    t.split.expenses[e.id] = e;
+    _splitWrite(t, 'expenses', e.id, e.toMap());
+    return true;
+  }
+
+  bool deleteExpense(Trip t, SplitExpense e) {
+    if (!canManageSplit(t) || e.legacy) return false;
+    t.split.expenses.remove(e.id);
+    _splitWrite(t, 'expenses', e.id, null);
+    return true;
+  }
+
+  /// Tambah atau ganti nama peserta tambahan. Null kalau ditolak.
+  SplitGuest? saveGuest(Trip t, String name, {SplitGuest? edit}) {
+    final n = name.trim();
+    if (!canManageSplit(t) || n.isEmpty || n.length > 60) return null;
+    final g = edit ?? SplitGuest(id: newSplitId('g'), name: n, createdBy: splitMe, createdAt: DateTime.now().millisecondsSinceEpoch);
+    g.name = n;
+    t.split.guests[g.id] = g;
+    _splitWrite(t, 'guests', g.id, g.toMap());
+    return g;
+  }
+
+  /// Hapus peserta tambahan. Pesan kesalahan kalau ditolak (masih disebut di catatan, atau viewer).
+  String? deleteGuest(Trip t, SplitGuest g) {
+    if (!canManageSplit(t)) return viewOnlyText;
+    if (SplitBook.of(t).isUsed(g.id)) return '${g.name} masih tercatat di pengeluaran atau pelunasan.';
+    t.split.guests.remove(g.id);
+    _splitWrite(t, 'guests', g.id, null);
+    return null;
+  }
+
+  Settlement _settlement(Trip t, String from, String to, int amount, SettleStatus status) {
+    final book = SplitBook.of(t);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return Settlement(
+      id: newSplitId('s'),
+      from: from,
+      to: to,
+      amount: amount,
+      at: now,
+      status: status,
+      createdBy: splitMe,
+      decidedBy: status == SettleStatus.confirmed ? splitMe : null,
+      decidedAt: status == SettleStatus.confirmed ? now : null,
+      names: {from: book.person(from).name, to: book.person(to).name},
+    );
+  }
+
+  /// [id] tidak bisa mengonfirmasi sendiri: peserta tambahan, atau bukan anggota trip lagi (keluar atau
+  /// akunnya dihapus). Pelunasan dengannya dicatat dan dikonfirmasi pemilik/editor.
+  bool _noConfirmer(Trip t, String id) => !SplitBook.of(t).person(id).canConfirm;
+
+  /// Pemilik/editor boleh mencatat pelunasan [from] -> [to] langsung dikonfirmasi, KECUALI utangnya sendiri
+  /// ke anggota trip (harus dikonfirmasi penerimanya atau pemilik/editor lain). Utang sendiri ke peserta
+  /// tambahan atau ke orang yang sudah bukan anggota boleh (orang itu tidak bisa mengonfirmasi).
+  /// Sama dengan selfConfirm di firestore.rules.
+  bool canRecordSettlement(Trip t, String from, String to) => canManageSplit(t) && from != to && (from != splitMe || _noConfirmer(t, to));
+
+  /// Pemilik/editor mencatat pelunasan (boleh sebagian): langsung dikonfirmasi. Lihat [canRecordSettlement].
+  Settlement? recordSettlement(Trip t, String from, String to, int amount) {
+    if (!canRecordSettlement(t, from, to) || amount <= 0) return null;
+    final s = _settlement(t, from, to, amount, SettleStatus.confirmed);
+    t.split.settlements[s.id] = s;
+    _splitWrite(t, 'settlements', s.id, s.toMap());
+    return s;
+  }
+
+  /// "Saya sudah transfer": yang berutang (peran apa pun, termasuk viewer) mencatat transfernya ke [to].
+  /// Menunggu konfirmasi penerima (kalau punya akun) atau pemilik/editor.
+  Settlement? claimTransfer(Trip t, String to, int amount) {
+    final me = splitMe;
+    final member = t.members.any((m) => m.uid == me) || isOwner(t);
+    if (!member || amount <= 0 || to == me) return null;
+    final s = _settlement(t, me, to, amount, SettleStatus.pending);
+    t.split.settlements[s.id] = s;
+    _splitWrite(t, 'settlements', s.id, s.toMap());
+    return s;
+  }
+
+  /// Boleh mengonfirmasi atau menolak [s]: masih menunggu, dan akun ini penerimanya, atau pemilik/editor yang
+  /// bukan si pengutang (kecuali utang ke peserta tambahan). Penerima peserta tambahan: hanya pemilik/editor.
+  bool canDecide(Trip t, Settlement s) =>
+      s.status == SettleStatus.pending && !s.legacy && (s.to == splitMe || canRecordSettlement(t, s.from, s.to));
+
+  bool decideSettlement(Trip t, Settlement s, bool accept) {
+    if (!canDecide(t, s)) return false;
+    s
+      ..status = accept ? SettleStatus.confirmed : SettleStatus.rejected
+      ..decidedBy = splitMe
+      ..decidedAt = DateTime.now().millisecondsSinceEpoch;
+    _splitWrite(t, 'settlements', s.id, s.toMap());
+    return true;
+  }
+
+  /// Anggota trip yang punya akun, untuk "Hubungkan ke anggota".
+  List<Member> linkableMembers(Trip t) => [
+    for (final m in t.members)
+      if (m.uid != null && m.invitedUid == null) m,
+  ];
+
+  /// "Hubungkan ke anggota": peserta tambahan [g] ternyata anggota [uid]. Semua pengeluaran dan pelunasan
+  /// atas nama [g] pindah ke [uid] (lihat [linkGuest]), lalu peserta tambahan itu dihapus; semuanya dalam satu
+  /// batch. Hanya pemilik/editor. Mengembalikan pesan kesalahan, atau null kalau berhasil.
+  String? linkGuestToMember(Trip t, SplitGuest g, String uid) {
+    if (!t.split.guests.containsKey(g.id)) return canManageSplit(t) ? '${g.name} sudah tidak ada di peserta tambahan.' : viewOnlyText;
+    return linkToMember(t, g.id, uid);
+  }
+
+  /// Bisa dihubungkan ke anggota: peserta tambahan, mantan anggota, atau akun dihapus (bukan anggota trip).
+  static bool linkable(SplitPerson p) => p.kind != PersonKind.member;
+
+  /// "Hubungkan ke anggota" untuk siapa pun yang bukan anggota trip: peserta tambahan [id], atau mantan
+  /// anggota / akun dihapus (uid lama yang tidak ada lagi di memberIds, mis. akun dihapus lalu orangnya membuat
+  /// akun baru dan diundang lagi). Semua catatan atas nama [id] pindah ke anggota [uid] dalam satu batch (lihat
+  /// [linkGuest]); peserta tambahan ikut dihapus. Tidak pernah otomatis berdasarkan nama: pemilik/editor memilih
+  /// dan mengonfirmasi. Mengembalikan pesan kesalahan, atau null kalau berhasil.
+  String? linkToMember(Trip t, String id, String uid) {
+    if (!canManageSplit(t)) return viewOnlyText;
+    final m = linkableMembers(t).where((m) => m.uid == uid).firstOrNull;
+    if (m == null || uid == id) return 'Pilih anggota trip yang punya akun.';
+    final guest = t.split.guests[id];
+    final book = SplitBook.of(t);
+    final p = book.people[id];
+    if (p == null || !linkable(p)) return 'Hanya peserta tambahan, mantan anggota, atau akun dihapus yang bisa dihubungkan.';
+    // Data lama yang belum dipindah tidak bisa ditulis ulang (masih di dokumen trip).
+    if (hasLegacyToMove(t)) return 'Catatan lama split budget trip ini belum selesai dipindah. Coba lagi saat online.';
+    final link = linkGuest(t.split, id, uid, m.name, by: splitMe, memberIds: {for (final x in t.members) ?x.uid});
+    for (final e in link.expenses) {
+      t.split.expenses[e.id] = e;
+    }
+    for (final s in link.settlements) {
+      t.split.settlements[s.id] = s;
+    }
+    link.removedSettlements.forEach(t.split.settlements.remove);
+    if (guest != null) t.split.guests.remove(id);
+    final writes = <(String, String, Map<String, dynamic>?)>[
+      for (final e in link.expenses) ('expenses', e.id, e.toMap()),
+      for (final s in link.settlements) ('settlements', s.id, s.toMap()),
+      for (final sid in link.removedSettlements) ('settlements', sid, null),
+      if (guest != null) ('guests', id, null),
+    ];
+    final batch = onSplitBatch;
+    if (batch != null) {
+      batch(t, writes);
+    } else {
+      for (final (col, id, data) in writes) {
+        onSplitWrite?.call(t, col, id, data);
+      }
+    }
     notifyListeners();
+    return null;
+  }
+
+  /// Hapus catatan pelunasan (salah catat). Hanya pemilik/editor.
+  bool deleteSettlement(Trip t, Settlement s) {
+    if (!canManageSplit(t) || s.legacy) return false;
+    t.split.settlements.remove(s.id);
+    _splitWrite(t, 'settlements', s.id, null);
+    return true;
   }
 
   void addPhoto(Trip t, TripPhoto p) {
+    if (!canEdit(t)) return;
     t.photos.add(p);
     notifyListeners();
   }
 
-  void inviteMember(Trip t, String handle, MemberRole role) {
-    final h = handle.trim().startsWith('@') ? handle.trim() : '@${handle.trim()}';
-    final name = h.substring(1);
+  /// Periksa calon anggota trip sebelum diundang (sementara, sampai alur undangan Shared Trip Tahap 3).
+  /// Hasil (akun, null) kalau boleh diundang, atau (null, pesan error) kalau ditolak.
+  Future<(Person?, String?)> checkInvitee(Trip t, String input) async {
+    final v = input.trim();
+    if (v.contains('@') && !v.startsWith('@')) return (null, 'Undang pakai username, misalnya @budi.');
+    final name = v.replaceFirst('@', '').trim();
+    if (name.length < 2) return (null, 'Isi username anggota, misalnya @budi.');
+    final h = '@$name';
+    final lower = h.toLowerCase();
+    if (lower == me.handle.toLowerCase()) return (null, 'Ini akunmu sendiri.');
+    if (t.members.any((m) => m.handle.toLowerCase() == lower)) return (null, '$h sudah ada di trip ini.');
+    Person? p;
+    try {
+      final remote = onFindByHandle;
+      if (remote != null && !online) throw const OfflineException();
+      p = remote != null
+          ? await remote(h).timeout(const Duration(seconds: 15))
+          : searchLocal(name).where((x) => x.handle.toLowerCase() == lower).firstOrNull;
+    } catch (e) {
+      debugPrint('Gagal memeriksa username $h: $e');
+      return (null, 'Tidak bisa memeriksa username. Cek koneksi lalu coba lagi.');
+    }
+    if (p == null) return (null, 'Username $h belum terdaftar di NgikutAja.');
+    final id = p.id;
+    if (id.isNotEmpty && (id == _uid || id == me.id)) return (null, 'Ini akunmu sendiri.');
+    final ph = p.handle.toLowerCase();
+    if (t.members.any((m) => (id.isNotEmpty && (m.uid == id || m.invitedUid == id)) || m.handle.toLowerCase() == ph)) {
+      return (null, '${p.handle} sudah ada di trip ini.');
+    }
+    if (id.isNotEmpty && pendingInvitesOf(t).any((i) => i.toUid == id)) {
+      return (null, '${p.handle} sudah diundang dan belum menjawab.');
+    }
+    // Anggota akun + undangan yang masih menunggu (rules juga membatasi jumlah memberIds).
+    final count = t.members.where((m) => m.uid != null || m.invitedUid != null).length + pendingInvitesOf(t).length;
+    if (count >= maxTripMembers) return (null, 'Trip sudah penuh (maksimal $maxTripMembers orang).');
+    return (p, null);
+  }
+
+  // ---------------- undangan trip (invites/) ----------------
+  /// Undangan masuk yang masih menunggu, dari invites/ (dipasang InviteService).
+  List<TripInvite> incomingInvites = [];
+
+  /// Undangan keluar per trip milik akun ini (semua status), dari invites/ (dipasang InviteService).
+  final Map<String, List<TripInvite>> tripInvites = {};
+
+  /// Undangan masuk yang sedang dijawab (tombol tidak bisa ditekan dua kali, notifikasinya tidak hilang).
+  final Set<String> _answering = {};
+
+  /// Undangan yang masih menunggu untuk [t] (halaman Anggota).
+  List<TripInvite> pendingInvitesOf(Trip t) => [...?tripInvites[t.id]?.where((i) => i.pending)];
+
+  /// Diisi InviteService: tulis undangan pending. False = invites/ belum aktif di server (ditolak).
+  Future<bool> Function(TripInvite i)? onSendInvite;
+
+  /// Diisi InviteService: hapus undangan (Batalkan).
+  Future<void> Function(TripInvite i)? onCancelInvite;
+
+  /// Diisi InviteService: terima/tolak di server. Null = berhasil; selain itu pesan untuk pengguna.
+  Future<String?> Function(TripInvite i, bool accept)? onAnswerTripInvite;
+
+  /// Undang [p] (hasil [checkInvitee]). True = undangan sungguhan terkirim ke invites/.
+  /// False = fitur undangan di server belum aktif (atau mode demo): disimpan dengan cara sementara
+  /// ([inviteMember], pill "Diundang"). Offline atau gagal kirim: melempar error.
+  Future<bool> sendInvite(Trip t, Person p, MemberRole role) async {
+    final send = onSendInvite;
+    if (send == null || p.id.isEmpty) {
+      inviteMember(t, p, role);
+      return false;
+    }
+    if (!online) throw const OfflineException();
+    final i = TripInvite(
+      tripId: t.id,
+      tripTitle: t.title,
+      fromUid: _uid ?? '',
+      fromName: me.name,
+      toUid: p.id,
+      role: role == MemberRole.editor ? MemberRole.editor : MemberRole.viewer,
+      toName: p.name,
+      toHandle: p.handle,
+      toTint: p.tint,
+      createdAt: DateTime.now(),
+    );
+    if (!await send(i)) {
+      inviteMember(t, p, role);
+      return false;
+    }
+    (tripInvites[t.id] ??= [])
+      ..removeWhere((x) => x.toUid == i.toUid)
+      ..add(i);
+    notifyListeners();
+    return true;
+  }
+
+  /// Batalkan undangan yang masih menunggu (dokumennya dihapus). Offline atau gagal: melempar error.
+  Future<void> cancelInvite(TripInvite i) async {
+    final cancel = onCancelInvite;
+    if (cancel == null) return;
+    if (!online) throw const OfflineException();
+    await cancel(i);
+    tripInvites[i.tripId]?.removeWhere((x) => x.id == i.id);
+    notifyListeners();
+  }
+
+  /// Hasil pantauan undangan keluar untuk satu trip (InviteService). Akun lain diabaikan.
+  void applyTripInvites(String uid, String tripId, List<TripInvite> list) {
+    if (uid != _uid) return;
+    tripInvites[tripId] = list;
+    notifyListeners();
+  }
+
+  static const _invitePrefix = 'invite_';
+
+  /// Hasil pantauan undangan masuk (InviteService): ditampilkan sebagai notifikasi undangan.
+  /// Yang sudah dijawab di HP ini tetap tampil dengan pill-nya; yang dibatalkan pemilik hilang.
+  void applyIncomingInvites(String uid, List<TripInvite> list) {
+    if (uid != _uid) return;
+    incomingInvites = list;
+    final old = {for (final n in notifications) if (n.id.startsWith(_invitePrefix)) n.id: n};
+    notifications.removeWhere((n) => n.id.startsWith(_invitePrefix) && n.inviteState == null && !_answering.contains(n.id));
+    final shown = {for (final n in notifications) n.id};
+    final now = DateTime.now();
+    notifications.insertAll(0, [
+      for (final i in list)
+        if (!shown.contains('$_invitePrefix${i.id}'))
+          AppNotification(
+            id: '$_invitePrefix${i.id}',
+            kind: NotifKind.invite,
+            icon: 'group',
+            lead: i.fromName,
+            text: ' mengundangmu ke trip "${i.tripTitle}" (${i.role.label}).',
+            time: i.createdAt == null
+                ? 'Baru saja'
+                : '${i.createdAt!.hour.toString().padLeft(2, '0')}.${i.createdAt!.minute.toString().padLeft(2, '0')}',
+            today: i.createdAt == null || (i.createdAt!.year == now.year && i.createdAt!.month == now.month && i.createdAt!.day == now.day),
+            unread: old['$_invitePrefix${i.id}']?.unread ?? true,
+          ),
+    ]);
+    notifyListeners();
+  }
+
+  /// Jawab undangan dari halaman Notifikasi. Hasil: (berhasil, pesan untuk snack; null = tanpa snack).
+  /// Undangan contoh (mode demo) dijawab di HP saja, seperti sebelumnya.
+  Future<(bool, String?)> respondInvite(AppNotification n, bool accept) async {
+    final i = incomingInvites.where((x) => '$_invitePrefix${x.id}' == n.id).firstOrNull;
+    final answer = onAnswerTripInvite;
+    if (i == null || answer == null) {
+      answerInvite(n, accept);
+      return (true, accept ? 'Undangan diterima. Trip muncul setelah pemilik menyimpan anggotanya.' : null);
+    }
+    if (!online) return (false, 'Tidak ada koneksi. Undangan belum dijawab, coba lagi setelah tersambung.');
+    if (!_answering.add(n.id)) return (false, null);
+    try {
+      final err = await answer(i, accept);
+      if (err != null) return (false, err);
+      answerInvite(n, accept);
+      return (true, accept ? 'Kamu bergabung ke trip "${i.tripTitle}". Trip ada di Trip Saya.' : null);
+    } finally {
+      _answering.remove(n.id);
+    }
+  }
+
+  /// Tambah [p] (hasil [checkInvitee]) sebagai undangan tertunda: nama asli dari profil, UID di
+  /// [Member.invitedUid]. [Member.uid] sengaja kosong; rules trips menolak pemilik menambah memberIds,
+  /// dan penolakan itu menggagalkan seluruh tulisan trip. Anggota ini tersimpan di legacyMembers.
+  void inviteMember(Trip t, Person p, MemberRole role) {
     t.members.add(
-      Member(name: name, handle: h, role: role, tint: t.members.length % 6, joined: '${today.day} ${monthsShort[today.month - 1]} ${today.year}'),
+      Member(
+        name: p.name,
+        handle: p.handle,
+        role: role,
+        tint: p.tint,
+        joined: '${today.day} ${monthsShort[today.month - 1]} ${today.year}',
+        invitedUid: p.id.isEmpty ? null : p.id,
+      ),
     );
     notifyListeners();
   }
 
   void removeMember(Trip t, Member m) {
     t.members.remove(m);
+    if (m.uid != null) onMemberRemoved?.call(t, m);
     notifyListeners();
   }
 
@@ -1304,8 +2110,119 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Draft itinerary dari trip hasil adopt ("Terbitkan sebagai itinerary"). Draft dari trip yang sama
+  /// yang belum dipublish dibuka lagi. Isi yang disalin: judul, kota, wilayah, sampul, deskripsi,
+  /// judul hari, dan jadwal; check-in, pengeluaran, foto perjalanan, jurnal, packing, dan anggota tidak.
+  /// Patokan pembanding dari [Trip.origin]; trip lama tanpa snapshot memakai itinerary asal yang sekarang.
+  /// Draft lama dari trip yang sama dibuka lagi; kalau jadwal trip sudah berubah sejak jadwal draft
+  /// diambil (sidik [Itinerary.sourceTripKey] berbeda, atau draft lama tanpa sidik), hasilnya [TripAdaptation.stale].
+  Future<TripAdaptation> draftFromTrip(Trip t) async {
+    final existing = drafts.where((d) => d.sourceTripId == t.id).firstOrNull;
+    if (existing != null) return TripAdaptation.draft(existing, stale: existing.sourceTripKey != scheduleKey(t.plan, t.dayTitles));
+    final o = await _tripOrigin(t);
+    if (o.error case final e?) return TripAdaptation.blocked(e);
+    if (o.own case final own?) return TripAdaptation.own(own, differs: scheduleKey(own.plan, own.dayTitles) != scheduleKey(t.plan, t.dayTitles));
+    final d = newDraft()
+      ..title = t.title
+      ..city = t.city
+      ..region = t.region
+      ..cover = t.cover
+      ..desc = t.desc
+      ..sourceTripId = t.id;
+    takeTripSchedule(d, t);
+    d
+      ..basedOn = o.basedOn
+      ..baseline = o.baseline;
+    saveDraft(d);
+    return TripAdaptation.draft(d, plain: o.mine);
+  }
+
+  /// "Buat ulang dari trip terbaru": jadwal, judul hari, jumlah hari, dan patokan pembanding draft [d]
+  /// diambil lagi dari trip [t] (patokan dihitung sama seperti saat draft dibuat, dari itinerary asal trip).
+  /// Sampul, musik, tag, dan deskripsi draft tetap. Mengembalikan alasan kalau belum bisa (draft tidak berubah).
+  Future<String?> redoDraftFromTrip(Itinerary d, Trip t) async {
+    final o = await _tripOrigin(t);
+    if (o.error case final e?) return e;
+    takeTripSchedule(d, t);
+    // Itinerary asal milik sendiri: draft biasa tanpa kredit dan patokan, sama seperti saat dibuat.
+    d
+      ..basedOn = o.basedOn
+      ..baseline = o.baseline;
+    notifyListeners();
+    return null;
+  }
+
+  /// Salin jadwal, judul hari, dan jumlah hari trip [t] ke [d] (draft, atau salinan mode ubah).
+  /// Untuk draft dari trip, sidik jadwal trip ikut dicatat ([Itinerary.sourceTripKey]).
+  void takeTripSchedule(Itinerary d, Trip t) {
+    final n = t.plan.isEmpty ? 1 : t.plan.length;
+    d
+      ..days = n
+      ..plan = t.plan.isEmpty ? [[]] : copyPlan(t.plan)
+      ..dayTitles = [for (var i = 0; i < n; i++) i < t.dayTitles.length ? t.dayTitles[i] : ''];
+    if (d.sourceTripId != null) d.sourceTripKey = scheduleKey(t.plan, t.dayTitles);
+  }
+
+  /// Itinerary asal trip [t]: [own] kalau milik sendiri dan masih ada; selain itu kredit dan patokan
+  /// pembanding untuk draft (null kalau milik sendiri yang sudah dihapus), atau [error].
+  Future<({String? error, Itinerary? own, bool mine, ItineraryCredit? basedOn, List<List<String>>? baseline})> _tripOrigin(Trip t) async {
+    final o = t.origin;
+    final id = o?.itineraryId ?? t.fromId ?? t.from?.id;
+    if (id == null) {
+      return (error: 'Trip ini tidak diadopsi dari itinerary, jadi tidak bisa diterbitkan dari sini.', own: null, mine: false, basedOn: null, baseline: null);
+    }
+    Itinerary? src;
+    if (o == null || o.creatorId == me.id) {
+      try {
+        src = await itineraryById(id);
+      } catch (_) {
+        return (error: 'Belum bisa mengecek itinerary asal. Periksa koneksi, lalu coba lagi.', own: null, mine: false, basedOn: null, baseline: null);
+      }
+    }
+    final mine = (o?.creatorId ?? src?.creator.id) == me.id;
+    if (mine) return (error: null, own: src, mine: true, basedOn: null, baseline: null);
+    if (o != null) {
+      return (
+        error: null,
+        own: null,
+        mine: false,
+        basedOn: ItineraryCredit(itineraryId: id, title: o.title, creatorId: o.creatorId, name: o.creatorName, handle: shownHandle(o.creatorId, o.creatorHandle)),
+        baseline: [for (final day in o.days) [for (final s in day) s.key]],
+      );
+    }
+    if (src == null) {
+      return (error: 'Itinerary asal sudah dihapus, jadi perubahanmu tidak bisa dicek. Trip ini tidak bisa diterbitkan.', own: null, mine: false, basedOn: null, baseline: null);
+    }
+    final n = src.plan.length > src.days ? src.plan.length : src.days;
+    return (
+      error: null,
+      own: null,
+      mine: false,
+      basedOn: ItineraryCredit(itineraryId: id, title: src.title, creatorId: src.creator.id, name: src.creator.name, handle: shownHandle(src.creator.id, src.creator.handle)),
+      baseline: [for (var i = 0; i < n; i++) [if (i < src.plan.length) for (final s in src.plan[i]) stopKey(s)]],
+    );
+  }
+
   void deleteDraft(Itinerary d) {
     drafts.remove(d);
+    notifyListeners();
+  }
+
+  /// Itinerary milik sendiri yang ada di server bisa diubah (bukan draft, bukan data contoh).
+  bool canEditItinerary(Itinerary it) => onUpdateItinerary != null && !it.isDraft && it.creator.id == me.id && isRemote(it);
+
+  /// Simpan hasil mode ubah ke server, lalu terapkan ke [original] di feed. Gagal (termasuk offline) =
+  /// melempar, [original] tidak berubah dan salinan tetap utuh di editor.
+  Future<void> saveItineraryEdit(Itinerary original, Itinerary copy) async {
+    final save = onUpdateItinerary;
+    if (save == null) throw StateError('Belum terhubung ke server');
+    if (!online) throw const OfflineException();
+    await save(copy);
+    original
+      ..applyEditFrom(copy)
+      ..updatedAt = DateTime.now();
+    _editedAt[original.id] = DateTime.now();
+    if (identical(editing, copy)) editing = null;
     notifyListeners();
   }
 
@@ -1324,7 +2241,7 @@ class AppState extends ChangeNotifier {
   late List<AppNotification> notifications;
   late List<String> recentSearches;
 
-  bool get hasUnread => notifications.any((n) => n.unread) || activity.any((a) => !a.read);
+  bool get hasUnread => notifications.any((n) => n.unread) || activity.any((a) => !a.read) || tripNotices.any((a) => !a.read);
 
   // ---------------- cerita (story) ----------------
   /// Cerita yang masih berlaku (24 jam) dari server, atau contoh di mode demo.
@@ -1470,6 +2387,22 @@ class AppState extends ChangeNotifier {
   /// Tandai aktivitas sudah dibaca di server. Dipasang SocialService.
   void Function(List<String> ids)? onActivityRead;
 
+  /// Pemberitahuan yang dibuat di HP ini (bukan backend): akun ini dikeluarkan dari trip atau tripnya
+  /// dihapus pemiliknya. Disimpan di HP per akun oleh TripStore; tampil bersama [activity].
+  List<Activity> tripNotices = [];
+
+  /// Diisi TripStore: simpan [tripNotices] di HP (setelah ditandai dibaca).
+  void Function(List<Activity> list)? onTripNoticesChanged;
+
+  void applyTripNotices(String uid, List<Activity> list) {
+    if (uid != _uid) return;
+    tripNotices = list;
+    notifyListeners();
+  }
+
+  /// Aktivitas server ditambah pemberitahuan trip di HP.
+  List<Activity> get allActivity => [...activity, ...tripNotices];
+
   void applyActivity(String uid, List<Activity> list) {
     if (uid != _uid) return;
     activity = list;
@@ -1478,6 +2411,13 @@ class AppState extends ChangeNotifier {
 
   /// Semua aktivitas dianggap dibaca begitu halaman Notifikasi dibuka.
   void markActivityRead() {
+    if (tripNotices.any((a) => !a.read)) {
+      for (final a in tripNotices) {
+        a.read = true;
+      }
+      onTripNoticesChanged?.call(tripNotices);
+      notifyListeners();
+    }
     final ids = [for (final a in activity) if (!a.read) a.id];
     if (ids.isEmpty) return;
     for (final a in activity) {
@@ -1565,7 +2505,7 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    for (final it in only != null ? [only] : [...drafts, ...mine]) {
+    for (final it in only != null ? [only] : [...drafts, ...mine, ?editing]) {
       add(it.cover);
       final v = it.video;
       if (v != null && v.startsWith('vid:')) out.add(v);
@@ -1579,6 +2519,9 @@ class AppState extends ChangeNotifier {
           add(p.src);
         }
         for (final e in t.expenses) {
+          add(e.receipt);
+        }
+        for (final e in t.split.expenses.values) {
           add(e.receipt);
         }
         for (final j in t.journal.values) {
@@ -1607,14 +2550,15 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    for (final it in [...drafts, ...itineraries]) {
+    for (final it in [...drafts, ...itineraries, ?editing]) {
       it.cover = swap(it.cover);
       if (it.video == old) {
         it.video = url;
         changed = true;
         // Tanpa foto sampul: bingkai pertama video dari Cloudinary jadi sampulnya.
         if (it.cover == null || it.cover!.isEmpty) it.cover = videoThumbUrl(url);
-        if (!it.isDraft) onVideoUploaded?.call(it);
+        // Salinan mode ubah belum disimpan: alamat videonya baru dikirim saat "Simpan perubahan".
+        if (!it.isDraft && !identical(it, editing)) onVideoUploaded?.call(it);
       }
       plan(it.plan);
     }
@@ -1627,6 +2571,11 @@ class AppState extends ChangeNotifier {
       ];
       for (final e in t.expenses) {
         e.receipt = swap(e.receipt);
+      }
+      for (final e in t.split.expenses.values) {
+        if (e.receipt != old) continue;
+        e.receipt = swap(e.receipt);
+        if (canManageSplit(t)) onSplitWrite?.call(t, 'expenses', e.id, e.toMap());
       }
       for (final j in t.journal.values) {
         j.photos = [for (final k in j.photos) swap(k)!];
@@ -1653,8 +2602,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _deletions = 0;
+
+  void _onProfiles() {
+    final n = Profiles.instance.deletions;
+    if (n == _deletions) return;
+    _deletions = n;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
+    Profiles.instance.removeListener(_onProfiles);
     for (final t in _typing.values) {
       t.cancel();
     }

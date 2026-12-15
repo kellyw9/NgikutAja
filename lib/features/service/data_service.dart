@@ -3,10 +3,15 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart' as fs; // diberi prefix: ada class Transaction juga di models.dart
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:flutter/material.dart' show GlobalKey, ScaffoldMessengerState, SnackBar, SnackBarAction, Text, VoidCallback;
+import 'package:flutter/material.dart'
+    show BorderRadius, EdgeInsets, GlobalKey, RoundedRectangleBorder, ScaffoldMessengerState, SnackBar, SnackBarAction, SnackBarBehavior, Text, VoidCallback;
+
+import '../../core/colors.dart';
 
 import '../../data/app_state.dart';
 import '../../data/models.dart';
+import '../../data/profile_directory.dart';
+import 'doc_size.dart';
 import 'payment_api.dart';
 import 'photo_codec.dart';
 
@@ -17,6 +22,7 @@ typedef _Doc = fs.DocumentSnapshot<Map<String, dynamic>>;
 
 /// Alasan gagal untuk pengguna. Detail teknis (kode error, stack) hanya masuk log.
 String serverReason(Object e) {
+  if (isTooLarge(e)) return DocumentTooLargeException.message;
   if (e is TimeoutException) return 'Koneksi ke server terlalu lama.';
   if (e is fs.FirebaseException) {
     switch (e.code) {
@@ -41,10 +47,16 @@ void showSyncMessage(String message, {Object? error, VoidCallback? retry, Durati
   if (m == null) return;
   m.removeCurrentSnackBar();
   m.showSnackBar(
+    // Mengambang seperti showNgSnack: berada di atas navigasi bawah dan bilah navigasi HP,
+    // tidak membentang penuh menutupi konten (mis. pesan gagal memuat saat masuk sebagai tamu).
     SnackBar(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: AppColors.ink,
+      margin: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.card)),
       content: Text(message),
       duration: duration,
-      action: retry == null ? null : SnackBarAction(label: 'Coba lagi', onPressed: retry),
+      action: retry == null ? null : SnackBarAction(label: 'Coba lagi', textColor: AppColors.yellow, onPressed: retry),
     ),
   );
 }
@@ -73,18 +85,22 @@ class DataService {
 
   /// Simpan setiap aksi pengguna di aplikasi ke Firestore.
   void connect(AppState app) {
+    _app = app;
     app.onPublished = (it) => _publishAndReport(app, it);
-    app.onVideoUploaded = (it) => _run(_db.collection('itineraries').doc(it.id).update({'video': it.video, 'cover': it.cover}));
-    app.onFollowChanged = (c, on) => _run(
+    app.onVideoUploaded = (it) => _run(() => _db.collection('itineraries').doc(it.id).update({'video': it.video, 'cover': it.cover}));
+    app.onFollowChanged = (c, on) => _run(() =>
       setFollow(app.me, c, on).then((_) {
         if (on) app.onPushEvent?.call({'kind': 'follow', 'targetUid': c.id});
       }),
     );
-    app.onWishChanged = (id, on) => _run(setWish(id, on));
-    app.onPaymentChanged = (tx) => _run(savePayment(tx));
-    app.onAdopted = (it, sample) => _run(addAdoption(it.id, sample));
+    app.onWishChanged = (id, on) => _run(() => setWish(id, on));
+    app.onPaymentChanged = (tx) => _run(() => savePayment(tx));
+    app.onAdopted = (it, sample) => _run(() => addAdoption(it.id, sample));
     app.onRefreshFeed = () => refreshFeed(app);
     app.onFetchItinerary = (id) => fetchItinerary(app, id);
+    app.onLoadPeople = (id, {required followers}) => peopleOf(id, followers: followers);
+    app.onLoadProfile = profileOf;
+    app.onUpdateItinerary = (it) => _saveEdit(app, it);
     // Backend Midtrans sudah diatur: pembayaran lewat Midtrans, bukan simulasi.
     if (paymentApi.isNotEmpty) {
       app.onStartGateway = startGateway;
@@ -92,9 +108,15 @@ class DataService {
     }
   }
 
+  /// Akun yang hook-nya dipasang [connect].
+  AppState? _app;
+
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
-  void _run(Future<void> job) {
-    job.catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
+  /// Tulisan baru dibuat kalau akun ini masih masuk: setelah keluar (atau jadi tamu) hook lama tidak mengirim apa pun.
+  void _run(Future<void> Function() write) {
+    final app = _app;
+    if (app == null || !app.writesAs(uid)) return;
+    write().catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
   }
 
   void _notify(String message) => showSyncMessage(message);
@@ -192,43 +214,59 @@ class DataService {
 
   // ---------------- itinerary ----------------
   /// Jadwal disimpan di dalam dokumen itinerary: satu kali tulis, jadi tidak ada yang tersimpan setengah.
+  /// Terlalu besar untuk satu dokumen ([itineraryFits]): tidak dikirim, gagal dengan [DocumentTooLargeException].
   Future<void> publish(Itinerary it) {
+    final doc = itineraryDoc(it, creatorId: uid, creator: it.creator);
+    if (!fitsInDoc(doc)) return Future.error(const DocumentTooLargeException());
     final batch = _db.batch();
-    // Satu jatah foto untuk seluruh dokumen (batas Firestore 1 MiB): sampul dulu, lalu foto stop.
-    final photos = PhotoBudget();
-    final coverData = encodePhoto(it.cover, photos);
-    batch.set(_db.collection('itineraries').doc(it.id), {
-      'creatorId': uid,
-      'creatorName': it.creator.name,
-      'creatorHandle': it.creator.handle,
-      'title': it.title,
-      'city': it.city,
-      'region': it.region,
-      'days': it.days,
-      'cover': it.cover,
-      'coverData': coverData,
-      // Hanya video yang sudah di Cloudinary; berkas di HP tidak bisa diputar akun lain.
-      'video': _remoteVideo(it.video),
-      'music': it.music?.toMap(),
-      'adopted': it.adopted,
-      'likes': it.likes,
-      'tags': it.tags,
-      'desc': it.desc,
-      'dayTitles': it.dayTitles,
-      'lodging': it.lodging,
-      'publishedAt': fs.Timestamp.fromDate(it.publishedAt),
-      // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
-      'plan': [
-        for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
-      ],
-    });
+    batch.set(_db.collection('itineraries').doc(it.id), doc);
     // Draftnya dihapus dalam batch yang sama: kalau publish gagal, draft tetap ada.
     batch.delete(_sub(uid, 'drafts').doc(it.id));
     return batch.commit();
   }
 
+  /// Simpan hasil "Ubah itinerary": update() hanya field isi, nama pembuat dari akun sekarang, dan updatedAt.
+  /// creatorId, publishedAt, dan angka gabungan tidak dikirim, supaya countersValid di rules tetap lolos
+  /// dan posisi di feed tidak berubah. Video yang belum terunggah (`vid:`) tidak dikirim: video lama tetap,
+  /// alamat yang baru menyusul lewat onVideoUploaded setelah unggahan selesai.
+  /// Isi diambil dari [itineraryDoc] (sama dengan publish). Terlalu besar: tidak dikirim, gagal dengan
+  /// [DocumentTooLargeException] (layar tetap di editor).
+  Future<void> updateItinerary(Itinerary it, Creator me) {
+    final doc = itineraryDoc(it, creatorId: uid, creator: me);
+    if (!fitsInDoc(doc)) return Future.error(const DocumentTooLargeException());
+    // Video yang belum terunggah (`vid:`) tidak dikirim: video lama tetap sampai unggahan selesai.
+    final localVideo = it.video?.startsWith('vid:') ?? false;
+    return _db.collection('itineraries').doc(it.id).update({
+      for (final k in _editableKeys)
+        if (doc.containsKey(k) && !(k == 'video' && localVideo)) k: doc[k],
+      'updatedAt': fs.FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Field yang dikirim "Ubah itinerary" (lihat [updateItinerary]).
+  static const _editableKeys = [
+    'creatorName', 'creatorHandle', 'title', 'city', 'region', 'days', 'cover', 'coverData',
+    'video', 'music', 'tags', 'desc', 'dayTitles', 'lodging', 'plan',
+  ];
+
+  /// Ubah itinerary: foto dan video baru diunggah dulu (sama seperti publish), lalu disimpan.
+  /// Melempar kalau gagal, supaya layar tetap di editor dan perubahan tidak hilang.
+  Future<void> _saveEdit(AppState app, Itinerary copy) async {
+    if (!app.writesAs(uid)) throw StateError('Masuk dulu untuk menyimpan perubahan itinerary.');
+    final prepare = app.onPreparePhotos;
+    if (prepare != null) {
+      final localVideo = copy.video?.startsWith('vid:') ?? false;
+      if (localVideo) _notify('Mengunggah video. Biarkan aplikasi tetap terbuka.');
+      await prepare(copy)
+          .timeout(Duration(minutes: localVideo ? 5 : 1), onTimeout: () {})
+          .catchError((Object e) => debugPrint('Foto belum terunggah: $e'));
+    }
+    await updateItinerary(copy, app.me).timeout(const Duration(seconds: 15));
+  }
+
   /// Publish memberi kabar di layar, supaya kegagalan tidak diam-diam.
   Future<void> _publishAndReport(AppState app, Itinerary it) async {
+    if (!app.writesAs(uid)) return;
     // Foto diunggah dulu (Cloudinary), supaya dokumen publik menyimpan alamat foto, bukan isinya.
     // Paling lama satu menit; foto yang belum selesai disimpan dengan cara lama.
     final prepare = app.onPreparePhotos;
@@ -249,7 +287,7 @@ class DataService {
       _notify('Itinerary tersimpan di server.');
     } on TimeoutException {
       _notify('Itinerary belum terkirim ke server. Cek koneksi internet.');
-      _run(job);
+      _run(() => job);
     } catch (e) {
       showSyncMessage('Itinerary belum terkirim ke server. ${serverReason(e)}', error: e);
     }
@@ -306,10 +344,19 @@ class DataService {
     return snap.docs.map((s) => s.data()).toList()..sort((a, b) => _int(a['order']).compareTo(_int(b['order'])));
   }
 
-  Future<Creator> _creator(String id, Map<String, dynamic> m) async => Creator(
+  /// Creator dari salinan di dokumen itinerary. Dokumen yang sudah dibersihkan saat akun creator dihapus
+  /// (creatorDeleted, tanpa creatorHandle) langsung menandai akun itu dihapus di [Profiles], juga untuk tamu
+  /// yang tidak memuat profiles/{uid}.
+  Future<Creator> _creator(String id, Map<String, dynamic> m) async {
+    final deleted = m['creatorDeleted'] == true;
+    if (deleted && !Profiles.instance.isDeleted(id)) Profiles.instance.put(id, const ProfileInfo(deleted: true));
+    return _creatorOf(id, m, deleted: deleted);
+  }
+
+  Future<Creator> _creatorOf(String id, Map<String, dynamic> m, {required bool deleted}) async => Creator(
     id: id,
     name: m['creatorName'] as String? ?? 'Pengguna',
-    handle: m['creatorHandle'] as String? ?? '',
+    handle: deleted ? '' : m['creatorHandle'] as String? ?? '',
     tint: tintOf(id),
     bio: '',
     followers: await _count(id, 'followers'),
@@ -349,6 +396,8 @@ class DataService {
       dayTitles: List<String>.from(m['dayTitles'] as List? ?? const []),
       lodging: _int(m['lodging']),
       publishedAt: _date(m['publishedAt']),
+      updatedAt: _date(m['updatedAt']),
+      basedOn: ItineraryCredit.fromMap(m['basedOn']),
       plan: [
         for (var d = 0; d < days; d++) [for (final s in stops.where((s) => _int(s['day']) == d)) stopFromMap(s)],
       ],
@@ -370,10 +419,34 @@ class DataService {
     return batch.commit();
   }
 
-  Future<List<Person>> _people(String name) async => [
-    for (final d in (await _sub(uid, name).get()).docs)
-      Person(d.data()['name'] as String? ?? 'Pengguna', d.data()['handle'] as String? ?? '', tintOf(d.id), d.id),
-  ];
+  /// Pengikut ('followers') atau yang diikuti ('following') akun [of] (bawaan: akun ini).
+  /// Dengan [limit]: terbaru dulu (createdAt), paling banyak [limit] dokumen.
+  Future<List<Person>> _people(String name, {String? of, int? limit}) async {
+    fs.Query<Map<String, dynamic>> q = _sub(of ?? uid, name);
+    if (limit != null) q = q.orderBy('createdAt', descending: true).limit(limit);
+    return [
+      for (final d in (await q.get()).docs)
+        Person(d.data()['name'] as String? ?? 'Pengguna', d.data()['handle'] as String? ?? '', tintOf(d.id), d.id),
+    ];
+  }
+
+  /// Pengikut atau yang diikuti akun lain, terbaru dulu, paling banyak [max].
+  /// `more` = masih ada yang lebih lama dari yang ditampilkan (dibaca [max] + 1 dokumen).
+  Future<({List<Person> people, bool more})> peopleOf(String user, {required bool followers, int max = 100}) async {
+    final list = await _people(followers ? 'followers' : 'following', of: user, limit: max + 1);
+    return (people: list.take(max).toList(), more: list.length > max);
+  }
+
+  /// Bio dari profiles/{uid} dan angka pengikut/mengikuti, untuk profil yang dibuka dari pencarian.
+  /// Angka yang gagal dihitung bernilai -1 (lihat [_count]).
+  Future<({String bio, int followers, int following})> profileOf(String user) async {
+    final profile = _db.collection('profiles').doc(user).get();
+    final followers = _count(user, 'followers'), following = _count(user, 'following');
+    final data = (await profile).data();
+    Profiles.instance.put(user, ProfileInfo.fromMap(data));
+    final bio = data?['bio'];
+    return (bio: bio is String ? bio : '', followers: await followers, following: await following);
+  }
 
   Future<void> setWish(String itineraryId, bool on) {
     final ref = _sub(uid, 'wishlist').doc(itineraryId);
@@ -522,3 +595,42 @@ int tintOf(String id) => id.codeUnits.fold(0, (a, c) => a + c) % 6;
 
 /// Alamat video yang bisa diputar siapa saja (https), selain itu null.
 String? _remoteVideo(Object? v) => v is String && v.startsWith('https://') ? v : null;
+
+/// Isi dokumen itineraries/{id} persis seperti yang ditulis publish. Dipakai juga updateItinerary
+/// (sebagian field) dan cek ukuran di halaman Publish ([itineraryFits]), supaya ukuran dihitung dari
+/// data yang sama. Satu jatah foto untuk seluruh dokumen (batas Firestore 1 MiB): sampul dulu, lalu foto stop.
+Map<String, dynamic> itineraryDoc(Itinerary it, {required String creatorId, required Creator creator}) {
+  final photos = PhotoBudget();
+  final coverData = encodePhoto(it.cover, photos);
+  return {
+    'creatorId': creatorId,
+    'creatorName': creator.name,
+    'creatorHandle': creator.handle,
+    'title': it.title,
+    'city': it.city,
+    'region': it.region,
+    'days': it.days,
+    'cover': it.cover,
+    'coverData': coverData,
+    // Hanya video yang sudah di Cloudinary; berkas di HP tidak bisa diputar akun lain.
+    'video': _remoteVideo(it.video),
+    'music': it.music?.toMap(),
+    'adopted': it.adopted,
+    'likes': it.likes,
+    'tags': it.tags,
+    'desc': it.desc,
+    'dayTitles': it.dayTitles,
+    'lodging': it.lodging,
+    'publishedAt': fs.Timestamp.fromDate(it.publishedAt),
+    // Kredit itinerary asal (diterbitkan dari trip hasil adopt). Patokan pembanding tidak ikut terbit.
+    if (it.basedOn != null) 'basedOn': it.basedOn!.toMap(),
+    // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
+    'plan': [
+      for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
+    ],
+  };
+}
+
+/// True kalau dokumen [itineraryDoc] untuk [it] muat dalam batas ukuran satu dokumen Firestore.
+bool itineraryFits(Itinerary it, {required String creatorId, required Creator creator}) =>
+    fitsInDoc(itineraryDoc(it, creatorId: creatorId, creator: creator));

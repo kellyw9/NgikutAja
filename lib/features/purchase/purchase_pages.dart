@@ -565,7 +565,14 @@ class PurchaseHistoryPage extends StatelessWidget {
     final list = app.transactions;
     return Scaffold(
       backgroundColor: AppColors.ground,
-      appBar: const NgAppBar(title: 'Pesanan saya'),
+      // Daftar kosong: ajakan ada di tengah layar. Sudah ada pesanan: tetap bisa membeli tiket lagi dari app bar.
+      appBar: NgAppBar(
+        title: 'Pesanan saya',
+        actions: [
+          if (list.isNotEmpty)
+            NgButton('Beli tiket', kind: BtnKind.text, size: BtnSize.md, onPressed: () => push(context, const PlacesPage())),
+        ],
+      ),
       body: list.isEmpty
           ? EmptyState(
               icon: 'local_activity',
@@ -574,7 +581,7 @@ class PurchaseHistoryPage extends StatelessWidget {
               action: NgButton('Lihat tempat wisata', kind: BtnKind.secondary, onPressed: () => push(context, const PlacesPage())),
             )
           : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
+              padding: withNavInset(context, const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16)),
               itemCount: list.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (_, i) {

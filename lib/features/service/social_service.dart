@@ -74,18 +74,19 @@ class SocialService {
     if (prev != null) prev.$1.removeListener(prev.$2);
     _friendWatch = null;
     if (uid.isEmpty) return;
-    app.onPostStory = (s, key) => postStory(app, s, key);
-    app.onDeleteStory = (s) => _run(_db.collection(_col(s)).doc(s.id).delete());
+    _app = app;
+    app.onPostStory = (s, key) => app.writesAs(uid) ? postStory(app, s, key) : Future.error(StateError('Masuk dulu untuk membagikan cerita.'));
+    app.onDeleteStory = (s) => _run(() => _db.collection(_col(s)).doc(s.id).delete());
     app.onWatchStory = (s) => watchResponses(app, s);
-    app.onStoryVote = (s, {poll, slider}) => _run(
+    app.onStoryVote = (s, {poll, slider}) => _run(() =>
       _db.collection(_col(s)).doc(s.id).collection('votes').doc(uid).set({'poll': poll, 'slider': slider, 'at': fs.FieldValue.serverTimestamp()}),
     );
-    app.onStoryAnswer = (s, text) => _run(
+    app.onStoryAnswer = (s, text) => _run(() =>
       _db.collection(_col(s)).doc(s.id).collection('answers').doc(uid).set({'name': app.me.name, 'text': text, 'at': fs.FieldValue.serverTimestamp()}),
     );
     app.onStoryViewed = (s) {
       if (!_viewed.add(s.id)) return;
-      _run(_db.collection(_col(s)).doc(s.id).collection('views').doc(uid).set({'name': app.me.name, 'at': fs.FieldValue.serverTimestamp()}));
+      _run(() => _db.collection(_col(s)).doc(s.id).collection('views').doc(uid).set({'name': app.me.name, 'at': fs.FieldValue.serverTimestamp()}));
     };
     void publish() => app.applyStories([..._public, ..._closeBy.values.expand((x) => x)]);
     _stories = _db
@@ -115,7 +116,7 @@ class SocialService {
     syncClose();
     app.addListener(syncClose);
     _friendWatch = (app, syncClose);
-    _run(cleanUpStories());
+    _run(cleanUpStories);
   }
 
   /// Hapus cerita milik sendiri yang sudah lewat 24 jam (tidak ada server yang menghapusnya otomatis).
@@ -193,13 +194,14 @@ class SocialService {
   void watchActivity(AppState app) {
     _activity?.cancel();
     if (uid.isEmpty) return;
+    _app = app;
     final col = _db.collection('users').doc(uid).collection('notifications');
     app.onActivityRead = (ids) {
       final b = _db.batch();
       for (final id in ids) {
         b.update(col.doc(id), {'read': true});
       }
-      _run(b.commit());
+      _run(() => b.commit());
     };
     _activity = col.orderBy('at', descending: true).limit(60).snapshots().listen(
       (s) => app.applyActivity(uid, activityFrom(s.docs)),
@@ -213,25 +215,26 @@ class SocialService {
   /// Sambungkan aksi di aplikasi ke Firestore.
   void connect(AppState app) {
     stopAll();
+    _app = app;
     // Push dikirim setelah tersimpan: backend memeriksa like atau komentarnya ada di Firestore.
-    app.onLikeChanged = (it, on) => _run(
+    app.onLikeChanged = (it, on) => _run(() =>
       setLike(it.id, on, remote: app.isRemote(it)).then((_) {
         if (on && app.isRemote(it)) app.onPushEvent?.call({'kind': 'like', 'itineraryId': it.id});
       }),
     );
-    app.onCommentAdded = (it, c) => _run(
+    app.onCommentAdded = (it, c) => _run(() =>
       addComment(it.id, c).then((_) {
         if (app.isRemote(it)) app.onPushEvent?.call({'kind': 'comment', 'commentId': c.id});
       }),
     );
-    app.onCommentDeleted = (it, c) => _run(deleteComment(c));
+    app.onCommentDeleted = (it, c) => _run(() => deleteComment(c));
     // Komentar contoh bawaan (tanpa id) hanya disukai di HP ini.
     app.onCommentLiked = (it, c, on) {
-      if (c.id != null) _run(setCommentLike(c.id!, on));
+      if (c.id != null) _run(() => setCommentLike(c.id!, on));
     };
-    app.onCommentEdited = (it, c) => _run(editComment(c));
-    app.onReviewSaved = (it, r, old) => _run(saveReview(it.id, r, old, remote: app.isRemote(it)));
-    app.onReviewDeleted = (it, old) => _run(deleteReview(it.id, old, remote: app.isRemote(it)));
+    app.onCommentEdited = (it, c) => _run(() => editComment(c));
+    app.onReviewSaved = (it, r, old) => _run(() => saveReview(it.id, r, old, remote: app.isRemote(it)));
+    app.onReviewDeleted = (it, old) => _run(() => deleteReview(it.id, old, remote: app.isRemote(it)));
     app.onItineraryOpened = (it, countView) => open(app, it, countView: countView);
   }
 
@@ -246,9 +249,15 @@ class SocialService {
     watchStats(app);
   }
 
+  /// Akun yang hook-nya dipasang layanan ini (connect, watchStories, watchActivity).
+  AppState? _app;
+
   /// Tidak di-await supaya layar tidak menunggu server. Kegagalan ditampilkan.
-  void _run(Future<void> job) {
-    job.catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
+  /// Tulisan baru dibuat kalau akun ini masih masuk: setelah keluar (atau jadi tamu) hook lama tidak mengirim apa pun.
+  void _run(Future<void> Function() write) {
+    final app = _app;
+    if (app == null || !app.writesAs(uid)) return;
+    write().catchError((Object e) => showSyncMessage('Perubahan belum tersimpan ke server. ${serverReason(e)}', error: e));
   }
 
   // ---------------- like ----------------
@@ -268,7 +277,7 @@ class SocialService {
   /// Hitung satu kali dilihat (kalau perlu), lalu pantau komentar dan ulasan itinerary ini.
   void open(AppState app, Itinerary it, {required bool countView}) {
     if (countView) {
-      _run(_stats(it.id, app.isRemote(it)).set({'views': fs.FieldValue.increment(1)}, fs.SetOptions(merge: true)));
+      _run(() => _stats(it.id, app.isRemote(it)).set({'views': fs.FieldValue.increment(1)}, fs.SetOptions(merge: true)));
     }
     if (_openWatchers.containsKey(it.id)) return;
     if (_openWatchers.length >= _maxOpen) {
