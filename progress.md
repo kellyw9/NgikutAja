@@ -196,6 +196,14 @@ Build untuk mencoba unggah video, push, dan pembayaran harus memakai `--dart-def
 
 Diuji di emulator: maskot di layar pembuka, ikon launcher, tombol Tunas di Explore, halaman Tanya Tunas, pesan App Check saat token belum terdaftar, serta "Coba lagi" (mengganti gelembung kendala, pertanyaan tidak diulang) dan "Mulai obrolan baru". Jawaban Gemini belum bisa diuji karena AI Logic dan token debug belum diaktifkan. Tes otomatis: 379.
 
+### Itinerary berbayar dan kembali dari Midtrans (16 Desember)
+
+- **Itinerary berbayar**: di halaman Publish creator memilih Gratis atau Berbayar (Rp5.000 sampai Rp1.000.000, minimal 2 hari). Itinerary hasil adaptasi (basedOn) hanya bisa gratis. Orang lain melihat Hari 1 lengkap; hari lain tampil terkunci dengan jumlah aktivitasnya, dan tombol Adopt diganti "Beli". Pembelian lewat Midtrans (halaman Beli itinerary, status "Pembayaran berhasil! Itinerary sudah terbuka", tombol "Adopt sekarang"). Riwayat ada di Pesanan saya dengan tombol "Buka itinerary". Pencarian punya filter Harga (Semua, Gratis, Berbayar), kartu feed dan wishlist menampilkan harga, Tunas tahu harganya.
+- **Data**: dokumen `itineraries/{id}` berisi `price`, `lockedStops` (jumlah aktivitas terkunci per hari), `estimate`, `places`, dan `plan` yang hanya memuat Hari 1. Jadwal lengkap ada di `itineraries/{id}/paid/full`, hanya bisa dibaca creator dan pembeli. Tanda sudah membeli: `users/{uid}/unlocked/{id}`, hanya ditulis backend setelah Midtrans mengonfirmasi (rules menolak tulisan dari aplikasi). Pesanan itinerary: `purchases/{id}` dengan `kind: 'itinerary'` dan `itineraryId` (tanpa `placeId`); rules mewajibkan gateway Midtrans, harga sama dengan harga itinerary, dan bukan itinerary milik sendiri.
+- **Kembali dari Midtrans**: dulu Midtrans mengarahkan ke example.com (Finish Redirect URL bawaan dashboard). Sekarang `/api/snap` mengirim `callbacks.finish` ke `/api/finish` di backend yang sama, dan halaman itu membuka aplikasi lewat `ngikutaja://bayar-selesai`. Android: MainActivity `singleTask` (halaman Midtrans di atasnya ikut tertutup) dan intent filter skema `ngikutaja`.
+- **Perlu dipasang**: rules (`firebase deploy --only firestore:rules,firestore:indexes`) dan backend (Vercel) baru, sebelum itinerary berbayar bisa diterbitkan dan dibeli.
+- Tes: Flutter `test/paid_itinerary_test.dart`, backend `node --test` (36), rules di emulator (124).
+
 ### Uji di HP Samsung dengan akun (8 Desember)
 
 Build debug di Samsung SM-S908E, setelah `firestore.rules` terbaru dipasang. Semua lolos, tanpa error di log:

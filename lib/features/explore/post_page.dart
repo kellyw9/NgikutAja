@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import '../../widgets/ui.dart';
 import '../friends/share_sheet.dart';
 import '../service/clip_player.dart';
-import '../trips/adopt_page.dart';
 import 'creator_profile_page.dart';
 import 'explore_page.dart' show goSearch;
 import 'itinerary_detail_page.dart';
@@ -217,11 +216,7 @@ class _ReelState extends State<_Reel> {
     ),
   );
 
-  void _adopt() {
-    if (requireLogin(context, reason: 'Masuk dulu untuk menyalin itinerary ini ke trip kamu.')) {
-      push(context, AdoptPage(it: widget.it), fullscreen: true);
-    }
-  }
+  void _adopt() => startAdopt(context, widget.it);
 
   @override
   Widget build(BuildContext context) {
@@ -420,6 +415,7 @@ class _ReelState extends State<_Reel> {
                 runSpacing: 4,
                 children: [
                   if (it.city.isNotEmpty || it.region.isNotEmpty) _Meta('location_on', it.city.isEmpty ? it.region : it.city),
+                  if (it.isPaid) _Meta('sell', rp(it.price)),
                   _Meta('schedule', '${it.days} hari'),
                   _Meta('pin_drop', '${it.places} tempat'),
                   if (it.estimate != null && it.estimate! > 0) _Meta('payments', rp(it.estimate!)),
@@ -438,7 +434,11 @@ class _ReelState extends State<_Reel> {
               children: [
                 Expanded(child: _Outline('Jadwal dan rute', icon: 'map', onTap: () => openItinerary(context, it))),
                 const SizedBox(width: 10),
-                Expanded(child: NgButton('Adopt itinerary', icon: 'luggage', kind: BtnKind.secondary, expand: true, onPressed: _adopt)),
+                Expanded(
+                  child: it.isPaid && !app.canOpen(it)
+                      ? NgButton('Beli ${rp(it.price)}', icon: 'lock', kind: BtnKind.secondary, expand: true, onPressed: _adopt)
+                      : NgButton('Adopt itinerary', icon: 'luggage', kind: BtnKind.secondary, expand: true, onPressed: _adopt),
+                ),
               ],
             ),
           ),

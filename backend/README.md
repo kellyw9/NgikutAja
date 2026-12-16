@@ -4,7 +4,8 @@ Backend kecil di Vercel (gratis, tanpa kartu kredit) untuk tiga hal yang butuh k
 
 | Endpoint | Fungsi |
 |---|---|
-| `/api/snap`, `/api/notify` | Pembayaran tiket lewat Midtrans Snap (lihat di bawah) |
+| `/api/snap`, `/api/notify` | Pembayaran tiket dan itinerary berbayar lewat Midtrans Snap (lihat di bawah) |
+| `/api/finish` | Halaman setelah bayar di Midtrans: membuka aplikasi lagi (`ngikutaja://bayar-selesai`) |
 | `/api/push` | Notifikasi push FCM untuk like, komentar, pengikut baru, dan pesan dari teman |
 | `/api/upload-sign` | Tanda tangan unggah foto ke Cloudinary |
 
@@ -17,6 +18,9 @@ Kunci-kunci ini hanya disimpan di environment variables Vercel. Jangan ditaruh d
 3. Aplikasi membuka halaman pembayaran Midtrans di dalam aplikasi.
 4. Midtrans mengirim notifikasi ke `POST /api/notify`. Backend mengecek status transaksi ke API status Midtrans memakai Server Key, lalu mengubah status pesanan menjadi `berhasil` atau `gagal`. Notifikasi palsu tidak bisa menandai pesanan lunas, karena statusnya selalu dicek ulang ke Midtrans.
 5. Halaman status di aplikasi mengikuti dokumen pesanan di Firestore, jadi berubah sendiri.
+6. Selesai di Midtrans, halaman bayar diarahkan ke `/api/finish` (dikirim sebagai `callbacks.finish`, dari host backend ini), yang membuka aplikasi lagi. Tanpa ini Midtrans memakai Finish Redirect URL di dashboard. Alamat lain bisa dipaksa lewat env `PUBLIC_BASE_URL`.
+
+Itinerary berbayar (`kind: 'itinerary'`): `/api/snap` mengecek harga ke `itineraries/{id}`, lalu saat pembayaran berhasil `/api/notify` menulis `users/{pembeli}/unlocked/{id}`. Setelah itu pembeli bisa membaca jadwal lengkap di `itineraries/{id}/paid/full`.
 
 Aplikasi tidak bisa menandai pesanan Midtrans lunas sendiri: `firestore.rules` menolaknya. Hanya backend (Firebase Admin SDK) yang bisa.
 

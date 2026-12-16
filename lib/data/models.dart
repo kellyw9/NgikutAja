@@ -207,7 +207,10 @@ class Itinerary {
     this.baseline,
     this.sourceTripId,
     this.sourceTripKey,
-  }) : dayTitles = dayTitles ?? [],
+    this.price = 0,
+    List<int>? lockedStops,
+  }) : lockedStops = lockedStops ?? [],
+       dayTitles = dayTitles ?? [],
        plan = plan ?? [],
        publishedAt = publishedAt ?? DateTime(2026, 1, 1);
 
@@ -263,6 +266,21 @@ class Itinerary {
   /// Berbeda dengan trip sekarang (atau null, draft lama) = trip sudah berubah sejak itu.
   String? sourceTripKey;
 
+  /// Harga sekali bayar dalam rupiah. 0 = gratis diadopsi.
+  int price;
+
+  /// Itinerary berbayar yang belum dibeli: jumlah aktivitas yang disembunyikan per hari (indeks = hari).
+  /// Di [plan] hanya Hari 1 yang terisi; jadwal lengkapnya dibuka setelah dibeli. Kosong = jadwal lengkap.
+  List<int> lockedStops;
+
+  bool get isPaid => price > 0;
+
+  /// Jadwal yang dipegang hanya cuplikan (Hari 1), belum jadwal lengkap.
+  bool get locked => lockedStops.any((n) => n > 0);
+
+  /// Jumlah aktivitas tersembunyi di hari [d].
+  int lockedOn(int d) => d < lockedStops.length ? lockedStops[d] : 0;
+
   bool get hasVideo => video != null && video!.isNotEmpty;
 
   bool get hasFullPlan => plan.length == days && plan.every((d) => d.isNotEmpty);
@@ -306,6 +324,8 @@ class Itinerary {
     publishedAt: publishedAt,
     updatedAt: updatedAt,
     basedOn: basedOn,
+    price: price,
+    lockedStops: [...lockedStops],
   );
 
   /// Terapkan isi hasil mode ubah [c]. Pembuat, publishedAt, dan angka gabungan tidak disentuh.
@@ -322,6 +342,8 @@ class Itinerary {
     dayTitles = [...c.dayTitles];
     lodging = c.lodging;
     plan = copyPlan(c.plan);
+    price = c.price;
+    lockedStops = [...c.lockedStops];
   }
 }
 
@@ -338,6 +360,7 @@ String contentKey(Itinerary it) => jsonEncode([
   it.desc,
   it.dayTitles,
   it.lodging,
+  it.price,
   [
     for (final d in it.plan)
       [
@@ -817,7 +840,7 @@ class OrderLine {
   int get total => offer.price * qty;
 }
 
-/// Pesanan tiket di satu tempat wisata (pembayaran simulasi).
+/// Pesanan tiket di satu tempat wisata, atau pembelian satu itinerary berbayar ([itineraryId]).
 class Transaction {
   Transaction({
     required this.id,
@@ -833,8 +856,11 @@ class Transaction {
     required this.status,
     this.gateway = 'simulasi',
     this.payUrl,
+    this.itineraryId,
   });
   final String id;
+
+  /// Kosong untuk pembelian itinerary ([itineraryId]).
   final String placeId;
   final String placeName;
   final String city;
@@ -859,6 +885,10 @@ class Transaction {
   String? payUrl;
 
   bool get viaMidtrans => gateway == 'midtrans';
+
+  /// Pembelian itinerary berbayar (bukan tiket tempat wisata). [placeName] berisi judul itinerary.
+  final String? itineraryId;
+  bool get isItinerary => itineraryId != null;
 
   /// Dokumen pesanan sudah ada di Firestore (tidak disimpan di dokumen). Pesanan yang dimuat dari
   /// server dianggap sudah tersimpan, jadi Midtrans tidak perlu membaca dulu sebelum menulis.

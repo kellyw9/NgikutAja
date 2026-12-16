@@ -149,6 +149,9 @@ class DataService {
 
   Future<void> load(AppState app) async {
     final failed = <(String, Object)>[];
+    // Dimuat sebelum itinerary: jadwal lengkap itinerary berbayar yang sudah dibeli ikut dimuat.
+    final unlocked = await _unlockedIds();
+    if (unlocked != null) _unlocked = unlocked;
     final posted = await _try('itinerary', () => _itineraries(app), failed);
     final followers = await _try('pengikut', () => _people('followers'), failed);
     final following = await _try('mengikuti', () => _people('following'), failed);
@@ -156,7 +159,7 @@ class DataService {
     final bought = await _try('riwayat pesanan', _orders, failed);
     // Sudah logout atau ganti akun selama memuat: hasilnya bukan milik akun yang sedang dipakai.
     if (app.uid != uid || !app.loggedIn) return;
-    app.applyRemote(uid, posted: posted, followers: followers, following: following, wishlist: wishlist, bought: bought);
+    app.applyRemote(uid, posted: posted, followers: followers, following: following, wishlist: wishlist, bought: bought, unlocked: unlocked);
     _watchAdoptions(app);
     _reportFailed(failed, () => load(app));
   }
@@ -217,9 +220,13 @@ class DataService {
   /// Terlalu besar untuk satu dokumen ([itineraryFits]): tidak dikirim, gagal dengan [DocumentTooLargeException].
   Future<void> publish(Itinerary it) {
     final doc = itineraryDoc(it, creatorId: uid, creator: it.creator);
-    if (!fitsInDoc(doc)) return Future.error(const DocumentTooLargeException());
+    final full = it.isPaid ? paidPlanDoc(it) : null;
+    if (!fitsInDoc(doc) || (full != null && !fitsInDoc(full))) return Future.error(const DocumentTooLargeException());
     final batch = _db.batch();
-    batch.set(_db.collection('itineraries').doc(it.id), doc);
+    final ref = _db.collection('itineraries').doc(it.id);
+    batch.set(ref, doc);
+    // Berbayar: jadwal lengkap di paid/full (hanya creator dan pembeli yang bisa membaca).
+    if (full != null) batch.set(ref.collection('paid').doc('full'), full);
     // Draftnya dihapus dalam batch yang sama: kalau publish gagal, draft tetap ada.
     batch.delete(_sub(uid, 'drafts').doc(it.id));
     return batch.commit();
@@ -231,22 +238,38 @@ class DataService {
   /// alamat yang baru menyusul lewat onVideoUploaded setelah unggahan selesai.
   /// Isi diambil dari [itineraryDoc] (sama dengan publish). Terlalu besar: tidak dikirim, gagal dengan
   /// [DocumentTooLargeException] (layar tetap di editor).
-  Future<void> updateItinerary(Itinerary it, Creator me) {
+  /// [wasPaid]: versi sebelumnya berbayar, jadi paid/full dihapus kalau sekarang gratis.
+  Future<void> updateItinerary(Itinerary it, Creator me, {bool wasPaid = false}) {
     final doc = itineraryDoc(it, creatorId: uid, creator: me);
-    if (!fitsInDoc(doc)) return Future.error(const DocumentTooLargeException());
+    final full = it.isPaid ? paidPlanDoc(it) : null;
+    if (!fitsInDoc(doc) || (full != null && !fitsInDoc(full))) return Future.error(const DocumentTooLargeException());
     // Video yang belum terunggah (`vid:`) tidak dikirim: video lama tetap sampai unggahan selesai.
     final localVideo = it.video?.startsWith('vid:') ?? false;
-    return _db.collection('itineraries').doc(it.id).update({
+    final ref = _db.collection('itineraries').doc(it.id);
+    final batch = _db.batch();
+    batch.update(ref, {
       for (final k in _editableKeys)
-        if (doc.containsKey(k) && !(k == 'video' && localVideo)) k: doc[k],
+        if (doc.containsKey(k) && !(k == 'video' && localVideo))
+          k: doc[k]
+        else if (_paidKeys.contains(k))
+          k: fs.FieldValue.delete(),
       'updatedAt': fs.FieldValue.serverTimestamp(),
     });
+    if (full != null) {
+      batch.set(ref.collection('paid').doc('full'), full);
+    } else if (wasPaid) {
+      batch.delete(ref.collection('paid').doc('full'));
+    }
+    return batch.commit();
   }
+
+  /// Field cuplikan itinerary berbayar; dihapus kalau itinerary dijadikan gratis.
+  static const _paidKeys = ['lockedStops', 'estimate', 'places'];
 
   /// Field yang dikirim "Ubah itinerary" (lihat [updateItinerary]).
   static const _editableKeys = [
     'creatorName', 'creatorHandle', 'title', 'city', 'region', 'days', 'cover', 'coverData',
-    'video', 'music', 'tags', 'desc', 'dayTitles', 'lodging', 'plan',
+    'video', 'music', 'tags', 'desc', 'dayTitles', 'lodging', 'plan', 'price', ..._paidKeys,
   ];
 
   /// Ubah itinerary: foto dan video baru diunggah dulu (sama seperti publish), lalu disimpan.
@@ -261,7 +284,8 @@ class DataService {
           .timeout(Duration(minutes: localVideo ? 5 : 1), onTimeout: () {})
           .catchError((Object e) => debugPrint('Foto belum terunggah: $e'));
     }
-    await updateItinerary(copy, app.me).timeout(const Duration(seconds: 15));
+    final wasPaid = app.itineraries.where((x) => x.id == copy.id).firstOrNull?.isPaid ?? false;
+    await updateItinerary(copy, app.me, wasPaid: wasPaid).timeout(const Duration(seconds: 15));
   }
 
   /// Publish memberi kabar di layar, supaya kegagalan tidak diam-diam.
@@ -303,7 +327,8 @@ class DataService {
           final m = doc.data();
           final id = m['creatorId'] as String;
           final creator = id == uid ? app.me : await creators.putIfAbsent(id, () => _creator(id, m));
-          return _itinerary(doc, creator, await _stops(doc));
+          final (stops, full) = await _stops(doc, app);
+          return _itinerary(doc, creator, stops, full: full);
         } catch (e) {
           debugPrint('Itinerary ${doc.id} dilewati: $e');
           return null;
@@ -328,20 +353,59 @@ class DataService {
     final creatorId = m['creatorId'] as String? ?? '';
     final known = app.itineraries.where((x) => x.creator.id == creatorId).firstOrNull?.creator;
     final creator = creatorId == uid ? app.me : known ?? await _creator(creatorId, m);
-    return _itinerary(doc, creator, await _stops(doc));
+    final (stops, full) = await _stops(doc, app);
+    return _itinerary(doc, creator, stops, full: full);
   }
 
-  Future<List<Map<String, dynamic>>> _stops(_Doc doc) async {
-    final plan = doc.data()!['plan'] as List?;
+  /// Daftar itinerary yang dibeli. Gagal (misalnya rules lama belum mengizinkan) tidak ditampilkan:
+  /// akibatnya hanya hari yang terkunci tetap terkunci, bagian lain aplikasi tidak terganggu.
+  Future<Set<String>?> _unlockedIds() async {
+    try {
+      final snap = await _sub(uid, 'unlocked').get().timeout(const Duration(seconds: 15));
+      return snap.docs.map((d) => d.id).toSet();
+    } catch (e) {
+      debugPrint('Itinerary yang dibeli belum bisa dimuat: $e');
+      return null;
+    }
+  }
+
+  /// Itinerary berbayar yang sudah dibeli akun ini (dimuat [load], ditambah setelah pembayaran berhasil).
+  Set<String> _unlocked = {};
+
+  /// Stop per hari, dan apakah itu jadwal lengkap. Itinerary berbayar: dokumen utama hanya memuat
+  /// Hari 1; creator dan pembeli membaca jadwal lengkap dari paid/full.
+  Future<(List<Map<String, dynamic>>, bool)> _stops(_Doc doc, AppState app) async {
+    final m = doc.data()!;
+    var plan = m['plan'] as List?;
+    var full = true;
+    if (paidPrice(m) > 0) {
+      full = false;
+      final mine = uid.isNotEmpty && m['creatorId'] == uid;
+      if (mine || (uid.isNotEmpty && (_unlocked.contains(doc.id) || app.unlocked.contains(doc.id)))) {
+        try {
+          final paid = await doc.reference.collection('paid').doc('full').get();
+          final p = paid.data()?['plan'];
+          if (p is List) {
+            plan = p;
+            full = true;
+          }
+        } catch (e) {
+          debugPrint('Jadwal lengkap ${doc.id} belum bisa dimuat: $e');
+        }
+      }
+    }
     if (plan != null) {
-      return [
-        for (var d = 0; d < plan.length; d++)
-          for (final s in (plan[d] as Map)['stops'] as List) {...Map<String, dynamic>.from(s as Map), 'day': d},
-      ];
+      return (
+        [
+          for (var d = 0; d < plan.length; d++)
+            for (final s in (plan[d] as Map)['stops'] as List) {...Map<String, dynamic>.from(s as Map), 'day': d},
+        ],
+        full,
+      );
     }
     // Format lama: jadwal ada di subkoleksi 'stops'.
     final snap = await doc.reference.collection('stops').get();
-    return snap.docs.map((s) => s.data()).toList()..sort((a, b) => _int(a['order']).compareTo(_int(b['order'])));
+    return (snap.docs.map((s) => s.data()).toList()..sort((a, b) => _int(a['order']).compareTo(_int(b['order']))), full);
   }
 
   /// Creator dari salinan di dokumen itinerary. Dokumen yang sudah dibersihkan saat akun creator dihapus
@@ -376,9 +440,11 @@ class DataService {
     }
   }
 
-  Itinerary _itinerary(_Doc doc, Creator creator, List<Map<String, dynamic>> stops) {
+  /// [full]: false = itinerary berbayar yang belum dibeli, [stops] hanya cuplikan Hari 1.
+  Itinerary _itinerary(_Doc doc, Creator creator, List<Map<String, dynamic>> stops, {bool full = true}) {
     final m = doc.data()!;
     final days = _int(m['days'], 1);
+    final price = paidPrice(m);
     return Itinerary(
       id: doc.id,
       title: m['title'] as String? ?? 'Tanpa judul',
@@ -398,6 +464,11 @@ class DataService {
       publishedAt: _date(m['publishedAt']),
       updatedAt: _date(m['updatedAt']),
       basedOn: ItineraryCredit.fromMap(m['basedOn']),
+      price: price,
+      lockedStops: full ? null : [for (final n in (m['lockedStops'] as List? ?? const [])) _int(n)],
+      // Cuplikan: estimasi dan jumlah tempat dihitung creator dari jadwal lengkap.
+      estimateSeed: price > 0 ? (m['estimate'] as num?)?.toInt() : null,
+      placesSeed: price > 0 ? (m['places'] as num?)?.toInt() : null,
       plan: [
         for (var d = 0; d < days; d++) [for (final s in stops.where((s) => _int(s['day']) == d)) stopFromMap(s)],
       ],
@@ -502,7 +573,7 @@ class DataService {
     final snap = await _db.collection('purchases').where('buyerId', isEqualTo: uid).get();
     final list = [
       for (final d in snap.docs)
-        if (d.data()['placeId'] is String) orderFromMap(d.id, d.data()),
+        if (d.data()['placeId'] is String || (d.data()['kind'] == 'itinerary' && d.data()['itineraryId'] is String)) orderFromMap(d.id, d.data()),
     ];
     return list..sort((a, b) => b.date.compareTo(a.date));
   }
@@ -511,7 +582,7 @@ class DataService {
 Map<String, dynamic> orderToMap(Transaction tx, String buyerId) => {
   'trxId': tx.id,
   'buyerId': buyerId,
-  'placeId': tx.placeId,
+  if (tx.isItinerary) ...{'kind': 'itinerary', 'itineraryId': tx.itineraryId} else 'placeId': tx.placeId,
   'placeName': tx.placeName,
   'city': tx.city,
   'photo': tx.photo,
@@ -528,11 +599,12 @@ Map<String, dynamic> orderToMap(Transaction tx, String buyerId) => {
 };
 
 /// Pesanan dari Firestore. Data tiket diambil dari salinan di dokumen, bukan katalog saat ini.
-/// Dokumen pembelian itinerary format lama (tanpa placeId) dilewati oleh pemanggil. Field `kind`
-/// dari versi uji coba (tiket/sewa/souvenir) diabaikan.
+/// Dokumen pembelian itinerary format lama (tanpa placeId dan tanpa kind 'itinerary') dilewati oleh
+/// pemanggil. Field `kind` lain dari versi uji coba (tiket/sewa/souvenir) diabaikan.
 Transaction orderFromMap(String id, Map<String, dynamic> m) => Transaction(
   id: m['trxId'] as String? ?? id,
-  placeId: m['placeId'] as String,
+  placeId: m['placeId'] as String? ?? '',
+  itineraryId: m['kind'] == 'itinerary' ? m['itineraryId'] as String? : null,
   placeName: m['placeName'] as String? ?? 'Tempat wisata',
   city: m['city'] as String? ?? '',
   photo: m['photo'] as String?,
@@ -624,7 +696,28 @@ Map<String, dynamic> itineraryDoc(Itinerary it, {required String creatorId, requ
     'publishedAt': fs.Timestamp.fromDate(it.publishedAt),
     // Kredit itinerary asal (diterbitkan dari trip hasil adopt). Patokan pembanding tidak ikut terbit.
     if (it.basedOn != null) 'basedOn': it.basedOn!.toMap(),
+    'price': it.price,
+    // Berbayar: hanya Hari 1 yang terbuka di dokumen publik; jadwal lengkap di [paidPlanDoc].
+    if (it.isPaid) ...{
+      'lockedStops': [for (var d = 0; d < it.plan.length; d++) d == 0 ? 0 : it.plan[d].length],
+      'estimate': ?it.estimate,
+      'places': it.places,
+    },
     // Firestore tidak menerima array di dalam array, jadi tiap hari dibungkus map.
+    'plan': [
+      for (var d = 0; d < it.plan.length; d++) {'stops': it.isPaid && d > 0 ? const <Object>[] : it.plan[d].map((s) => stopToMap(s, photos)).toList()},
+    ],
+  };
+}
+
+/// Harga itinerary dari dokumennya. Dokumen dari fitur berbayar versi lama (sudah dihapus) masih punya
+/// `price` tapi jadwalnya terbuka semua dan tanpa `lockedStops`: dianggap gratis, seperti selama ini.
+int paidPrice(Map<String, dynamic> m) => m['lockedStops'] is List ? _int(m['price']) : 0;
+
+/// Jadwal lengkap itinerary berbayar: itineraries/{id}/paid/full. Jatah fotonya sendiri.
+Map<String, dynamic> paidPlanDoc(Itinerary it) {
+  final photos = PhotoBudget();
+  return {
     'plan': [
       for (final day in it.plan) {'stops': day.map((s) => stopToMap(s, photos)).toList()},
     ],

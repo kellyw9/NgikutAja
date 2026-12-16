@@ -46,18 +46,37 @@ function createNotifyHandler({ firebase, fetchFn = fetch, env = process.env, now
       update.method = methodName(s);
       if (status === 'berhasil') update.paidAt = now();
     }
+    // Itinerary berbayar: akses dibuka sebelum status pesanan berubah, jadi saat aplikasi melihat
+    // "berhasil", jadwal lengkapnya sudah bisa dibaca.
+    const p0 = doc.data();
+    if (update.status === 'berhasil' && p0.kind === 'itinerary' && typeof p0.itineraryId === 'string') {
+      await admin
+        .firestore()
+        .collection('users')
+        .doc(p0.buyerId)
+        .collection('unlocked')
+        .doc(p0.itineraryId)
+        .set({ orderId, amount: Number(p0.amount) || 0, at: now() });
+    }
     await ref.update(update);
 
     // Kabari pembeli lewat push. Gagal mengirim tidak boleh membuat Midtrans mengirim ulang notifikasi.
     if (update.status) {
       const p = doc.data();
-      const what = `${orderSummary(p.items)} di ${p.placeName || 'tempat wisata'}`;
+      const itinerary = p.kind === 'itinerary';
+      const what = itinerary ? `Itinerary "${p.placeName || 'tanpa judul'}"` : `${orderSummary(p.items)} di ${p.placeName || 'tempat wisata'}`;
+      const text =
+        update.status !== 'berhasil'
+          ? `${what}. Tidak ada saldo yang ditarik.`
+          : itinerary
+            ? `${what} sudah terbuka. Semua hari bisa dilihat dan diadopsi.`
+            : `${what}. Kode pesanan ${p.trxId || orderId}.`;
       try {
         await recordActivity(admin, p.buyerId, `payment_${orderId}`, {
           kind: 'payment',
           orderId,
           status: update.status,
-          text: update.status === 'berhasil' ? `${what}. Kode pesanan ${p.trxId || orderId}.` : `${what}. Tidak ada saldo yang ditarik.`,
+          text,
         });
       } catch (e) {
         console.error('Aktivitas pembayaran tidak tersimpan', orderId, e.message);
@@ -66,7 +85,7 @@ function createNotifyHandler({ firebase, fetchFn = fetch, env = process.env, now
         await pushToUser(admin, p.buyerId, {
           kind: 'payment',
           title: update.status === 'berhasil' ? 'Pembayaran berhasil' : 'Pembayaran tidak selesai',
-          body: update.status === 'berhasil' ? `${what}. Kode pesanan ${p.trxId || orderId}.` : `${what}. Tidak ada saldo yang ditarik.`,
+          body: text,
           data: { orderId, status: update.status },
         });
       } catch (e) {

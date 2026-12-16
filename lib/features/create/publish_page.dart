@@ -17,6 +17,10 @@ List<(String, bool)> publishChecks(Itinerary d, {required AppState app, Itinerar
     ('Judul terisi', d.title.trim().isNotEmpty),
     ('Semua hari memiliki stop', d.plan.every((x) => x.isNotEmpty)),
     ('Jam tidak bentrok', d.plan.every((x) => conflictsIn(x).isEmpty)),
+    if (d.isPaid) ...[
+      ('Berbayar: minimal 2 hari', d.plan.length >= 2),
+      ('Harga $kPriceRange', d.price >= kMinPrice && d.price <= kMaxPrice),
+    ],
     if (adapted != null) ('Ada kegiatan yang diubah dari itinerary asal', d.baseline != null && stopsChanged(d.baseline!, d.plan)),
     (kSizeCheckLabel, itineraryFits(d, creatorId: app.uid ?? '', creator: editOf != null ? app.me : d.creator)),
   ];
@@ -24,6 +28,10 @@ List<(String, bool)> publishChecks(Itinerary d, {required AppState app, Itinerar
 
 /// Label syarat ukuran di [publishChecks]; gagal = tampilkan [DocumentTooLargeException.message].
 const kSizeCheckLabel = 'Ukuran itinerary muat (maks ±1 MB)';
+
+/// Batas harga itinerary berbayar (sama dengan priceOk di firestore.rules).
+const kMinPrice = 5000, kMaxPrice = 1000000;
+const kPriceRange = 'Rp5.000 sampai Rp1.000.000';
 
 /// Langkah 5: Publish Itinerary.
 class PublishPage extends StatefulWidget {
@@ -40,6 +48,51 @@ class PublishPage extends StatefulWidget {
 class _PublishPageState extends State<PublishPage> {
   late final d = widget.d;
   bool saving = false;
+
+  /// Harga terakhir yang diketik, supaya tidak hilang kalau sempat pindah ke Gratis.
+  late final price = TextEditingController(text: thousands(d.isPaid ? d.price : 25000));
+
+  @override
+  void dispose() {
+    price.dispose();
+    super.dispose();
+  }
+
+  void _setPaid(bool paid) => setState(() => d.price = paid ? parseRupiah(price.text) : 0);
+
+  /// Tipe publikasi: kartu pilihan Gratis atau Berbayar.
+  Widget _typeCard({required bool paid, required String title, required String text, bool enabled = true}) {
+    final on = d.isPaid == paid;
+    return Expanded(
+      child: Semantics(
+        inMutuallyExclusiveGroup: true,
+        checked: on,
+        enabled: enabled,
+        child: Opacity(
+          opacity: enabled ? 1 : .5,
+          child: NgCard(
+            padding: const EdgeInsets.all(14),
+            border: on ? AppColors.ink : AppColors.line,
+            borderWidth: on ? 2 : 1,
+            onTap: enabled && !on ? () => _setPaid(paid) : null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(title, style: AppText.bodyStrong)),
+                    RadioMark(on),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(text, style: AppText.small.muted),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   /// Mode ubah: simpan ke server dulu, lalu kembali ke detail itinerary. Gagal atau offline: tetap di sini,
   /// perubahan masih ada di salinan dan bisa dicoba lagi.
@@ -120,11 +173,40 @@ class _PublishPageState extends State<PublishPage> {
                   ],
                 ),
               ),
+              Text('Tipe publikasi', style: AppText.h2),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _typeCard(paid: false, title: 'Gratis', text: 'Siapa saja bisa melihat semua hari dan mengadopsinya.'),
+                    const SizedBox(width: 12),
+                    _typeCard(
+                      paid: true,
+                      title: 'Berbayar',
+                      text: d.basedOn != null ? 'Hanya untuk itinerary buatanmu sendiri, bukan hasil adaptasi.' : 'Hari 1 terlihat gratis. Hari lain terbuka setelah dibeli.',
+                      enabled: d.basedOn == null || d.isPaid,
+                    ),
+                  ],
+                ),
+              ),
+              if (d.isPaid)
+                NgField(
+                  label: 'Harga sekali bayar',
+                  controller: price,
+                  prefixText: 'Rp',
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [ThousandsFormatter()],
+                  onChanged: (v) => setState(() => d.price = parseRupiah(v)),
+                  helper: '$kPriceRange. Pembeli membayar lewat Midtrans, lalu semua hari terbuka selamanya.',
+                  error: d.price < kMinPrice || d.price > kMaxPrice ? 'Harga harus $kPriceRange.' : null,
+                ),
               NgBanner(
                 kind: BannerKind.info,
                 icon: 'info',
                 text: widget.editOf != null
                     ? 'Perubahan langsung terlihat oleh semua orang. Trip yang sudah diadopsi orang lain tidak ikut berubah.'
+                    : d.isPaid
+                    ? 'Semua orang bisa melihat Hari 1. Hari lain dan tombol adopt terbuka setelah dibeli.'
                     : 'Itinerary yang dipublish bisa dilihat dan diadopsi siapa saja secara gratis.',
               ),
               if (adapted != null)

@@ -18,7 +18,7 @@ const authHeader = (serverKey) => 'Basic ' + Buffer.from(`${serverKey}:`).toStri
  * Total dihitung ulang dari daftar tiket dan harus sama dengan `amount` di dokumen;
  * Midtrans juga menolak transaksi yang jumlah item_details-nya tidak sama dengan gross_amount.
  */
-function snapRequest(orderId, purchase) {
+function snapRequest(orderId, purchase, { finishUrl } = {}) {
   const items = Array.isArray(purchase.items) ? purchase.items : [];
   if (items.length === 0) throw new Error('Pesanan tidak berisi tiket.');
   const itemDetails = items.map((it, i) => {
@@ -42,7 +42,20 @@ function snapRequest(orderId, purchase) {
     item_details: itemDetails,
     // Halaman pembayaran berlaku 60 menit. Status akhirnya tetap dari notifikasi Midtrans.
     expiry: { unit: 'minutes', duration: 60 },
+    // Tanpa ini Midtrans memakai Finish Redirect URL di dashboard (bawaannya example.com).
+    // Halaman /api/finish membuka aplikasi lagi.
+    ...(finishUrl ? { callbacks: { finish: finishUrl } } : {}),
   };
+}
+
+/** Alamat /api/finish di deployment yang sama dengan permintaan ini (Vercel mengisi header host). */
+function finishUrlFor(req, env = process.env) {
+  if (env.PUBLIC_BASE_URL) return `${env.PUBLIC_BASE_URL.replace(/\/+$/, '')}/api/finish`;
+  const h = req.headers || {};
+  const host = String(h['x-forwarded-host'] || h.host || '').split(',')[0].trim();
+  if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(host)) return null;
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+  return `${local ? 'http' : 'https'}://${host}/api/finish`;
 }
 
 /**
@@ -93,4 +106,4 @@ function signatureMatches(body, key) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-module.exports = { isProduction, snapUrl, apiBase, authHeader, snapRequest, appStatus, methodName, signatureMatches };
+module.exports = { isProduction, snapUrl, apiBase, authHeader, snapRequest, finishUrlFor, appStatus, methodName, signatureMatches };

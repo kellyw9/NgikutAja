@@ -32,6 +32,10 @@ Future<void> _ensureAppCheck() => _appCheckReady ??= () async {
   }
 }();
 
+/// Dikirim kalau Gemini membalas kosong setelah memanggil fungsi.
+const _answerNudge =
+    'Jawab pertanyaan tadi sekarang berdasarkan data yang sudah kamu terima. Kalau datanya kosong, bilang belum ada di NgikutAja dan sarankan pertanyaan lain.';
+
 /// Batas waktu satu pertanyaan Tunas (aktivasi App Check dan semua putaran ke Gemini).
 const tunasTimeout = Duration(seconds: 45);
 
@@ -166,6 +170,10 @@ class GeminiBrain implements TunasBrain {
         for (var round = 0; round < 5 && response.functionCalls.isNotEmpty; round++) {
           final replies = [for (final c in response.functionCalls) FunctionResponse(c.name, _call(c, itins, places), id: c.id)];
           response = await chat.sendMessage(Content.functionResponses(replies));
+        }
+        // Kadang Gemini membalas kosong setelah membaca data (misalnya hasil pencarian kosong): minta sekali lagi.
+        if ((response.text ?? '').trim().isEmpty && response.functionCalls.isEmpty) {
+          response = await chat.sendMessage(Content.text(_answerNudge));
         }
         return tidyAnswer(response.text ?? '');
       }());

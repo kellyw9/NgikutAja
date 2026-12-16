@@ -453,6 +453,7 @@ class AppState extends ChangeNotifier {
     wishlist.clear();
     following.clear();
     liked.clear();
+    unlocked.clear();
     transactions = [];
     notifications = [];
     incomingInvites = [];
@@ -490,8 +491,14 @@ class AppState extends ChangeNotifier {
     List<Person>? following,
     Set<String>? wishlist,
     List<Transaction>? bought,
+    Set<String>? unlocked,
   }) {
     if (uid != _uid) return; // sudah ganti akun saat data masih dimuat
+    if (unlocked != null) {
+      this.unlocked
+        ..clear()
+        ..addAll(unlocked);
+    }
     if (posted != null) {
       final ids = posted.map((x) => x.id).toSet();
       itineraries.removeWhere((x) => _remoteIds.contains(x.id) || ids.contains(x.id));
@@ -664,7 +671,8 @@ class AppState extends ChangeNotifier {
   Future<bool> refreshItinerary(Itinerary it) async {
     final fetch = onFetchItinerary;
     final r = repo;
-    if (it.id.startsWith('draft-') || (fetch == null && r == null)) return true;
+    // Id berawalan draft- tetap dipakai setelah terbit; yang dilewati hanya yang belum ada di server.
+    if ((it.id.startsWith('draft-') && !isRemote(it)) || (fetch == null && r == null)) return true;
     // Itinerary contoh tidak ada di koleksi 'itineraries', jadi jangan dianggap sudah dihapus.
     if (fetch != null && !isRemote(it)) return true;
     final started = DateTime.now();
@@ -680,6 +688,10 @@ class AppState extends ChangeNotifier {
       if (edited != null && !edited.isBefore(started)) return true;
       // Rating dan jumlah ulasan tidak ditimpa: angkanya dihitung SocialService dari ratingSum/ratingCount.
       it
+        ..price = fresh.price
+        ..lockedStops = fresh.lockedStops
+        ..estimateSeed = fresh.estimateSeed
+        ..placesSeed = fresh.placesSeed
         ..title = fresh.title
         ..desc = fresh.desc
         ..days = fresh.days
@@ -1002,8 +1014,37 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---------------- pembelian tiket tempat wisata ----------------
+  // ---------------- pembelian tiket tempat wisata dan itinerary berbayar ----------------
   late List<Transaction> transactions;
+
+  /// Itinerary berbayar yang sudah dibeli akun ini (users/{uid}/unlocked, ditulis backend pembayaran).
+  final Set<String> unlocked = {};
+
+  /// Jadwal lengkap boleh dibuka: gratis, milik sendiri, atau sudah dibeli.
+  bool canOpen(Itinerary it) => !it.isPaid || it.creator.id == me.id || unlocked.contains(it.id);
+
+  /// Pesanan pending untuk membeli akses [it] (selalu lewat Midtrans; akses dibuka backend).
+  Transaction startItineraryPayment(Itinerary it) {
+    final now = DateTime.now();
+    final cover = it.cover;
+    final tx = Transaction(
+      id: Seed.trxId(now, (1000 + transactions.length * 37 % 9000).toString().padLeft(4, '0')),
+      placeId: '',
+      itineraryId: it.id,
+      placeName: it.title,
+      city: it.region,
+      // Hanya alamat foto (bukan isi foto di HP) yang ikut tersimpan di pesanan.
+      photo: cover != null && cover.startsWith('https://') ? cover : null,
+      lines: [OrderLine(Offer('itinerary-${it.id}', 'Akses itinerary ${it.days} hari', it.price, 'akses'), 1)],
+      date: now,
+      method: 'Midtrans',
+      status: TxStatus.pending,
+      gateway: 'midtrans',
+    );
+    transactions.insert(0, tx);
+    notifyListeners();
+    return tx;
+  }
 
   /// Buat pesanan baru berstatus pending (pembayaran simulasi).
   Transaction startPayment(Place p, List<OrderLine> lines, {required String method, DateTime? visitDate, Trip? trip, String gateway = 'simulasi'}) {
@@ -1050,6 +1091,12 @@ class AppState extends ChangeNotifier {
     tx.status = status;
     if (method != null) tx.method = method;
     if (payUrl != null) tx.payUrl = payUrl;
+    // Itinerary terbeli: backend sudah membuka aksesnya, muat jadwal lengkap.
+    final itId = tx.itineraryId;
+    if (status == TxStatus.berhasil && itId != null && unlocked.add(itId)) {
+      final it = itineraries.where((x) => x.id == itId).firstOrNull;
+      if (it != null) refreshItinerary(it);
+    }
     notifyListeners();
   }
 
@@ -1507,6 +1554,8 @@ class AppState extends ChangeNotifier {
     required int offset,
     required bool offline,
   }) async {
+    // Itinerary berbayar hanya bisa diadopsi lengkap, setelah dibeli (lihat startAdopt).
+    if (!canOpen(it) || it.locked) throw StateError('Itinerary berbayar ini belum dibeli atau jadwal lengkapnya belum termuat.');
     await Future<void>.delayed(const Duration(milliseconds: 1400));
     if (!online) throw const OfflineException();
     final t = Trip(

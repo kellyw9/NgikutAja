@@ -1255,3 +1255,93 @@ describe('Akun dihapus', () => {
     });
   });
 });
+
+// ------------------------------------------------------------------ itinerary berbayar
+// data_service.dart: publish/updateItinerary menulis itineraries/{id} (Hari 1 saja) dan
+// itineraries/{id}/paid/full (jadwal lengkap) dalam satu batch. Akses pembeli:
+// users/{uid}/unlocked/{id}, hanya ditulis backend (api/notify.js).
+describe('Itinerary berbayar', () => {
+  const paidDoc = (creatorId, price = 25000) => itineraryDoc(creatorId, { price, lockedStops: [0, 2, 3], estimate: 300000, places: 7 });
+  const fullPlan = { plan: [{ stops: [] }, { stops: [] }, { stops: [] }] };
+  const order = (extra = {}) => ({
+    trxId: 'TRX-1',
+    buyerId: 'budi',
+    kind: 'itinerary',
+    itineraryId: 'paid1',
+    placeName: 'Toba versi saya',
+    city: 'Sumatera Utara',
+    photo: null,
+    items: [{ offerId: 'itinerary-paid1', name: 'Akses itinerary', price: 25000, unit: 'akses', qty: 1 }],
+    amount: 25000,
+    method: 'Midtrans',
+    status: 'pending',
+    gateway: 'midtrans',
+    date: Timestamp.now(),
+    ...extra,
+  });
+
+  beforeEach(() =>
+    seed(async (s) => {
+      await setDoc(doc(s, 'itineraries/paid1'), paidDoc('zara'));
+      await setDoc(doc(s, 'itineraries/paid1/paid/full'), fullPlan);
+    }),
+  );
+
+  it('creator menerbitkan itinerary berbayar bersama jadwal lengkap (satu batch)', async () => {
+    const d = db('alice');
+    const b = writeBatch(d);
+    b.set(doc(d, 'itineraries/p2'), paidDoc('alice', 15000));
+    b.set(doc(d, 'itineraries/p2/paid/full'), fullPlan);
+    await assertSucceeds(b.commit());
+  });
+
+  it('harga di bawah Rp5.000 atau bukan bilangan bulat ditolak', async () => {
+    await assertFails(setDoc(doc(db('alice'), 'itineraries/p3'), paidDoc('alice', 1000)));
+    await assertFails(setDoc(doc(db('alice'), 'itineraries/p3'), paidDoc('alice', 12500.5)));
+  });
+
+  it('jadwal lengkap: dibaca creator dan pembeli, ditolak untuk akun lain dan tamu', async () => {
+    await seed((s) => setDoc(doc(s, 'users/budi/unlocked/paid1'), { orderId: 'o1', amount: 25000 }));
+    await assertSucceeds(getDoc(doc(db('zara'), 'itineraries/paid1/paid/full')));
+    await assertSucceeds(getDoc(doc(db('budi'), 'itineraries/paid1/paid/full')));
+    await assertFails(getDoc(doc(db('mallory'), 'itineraries/paid1/paid/full')));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'itineraries/paid1/paid/full')));
+  });
+
+  it('akun lain tidak bisa menulis jadwal lengkap atau membuka akses sendiri', async () => {
+    await assertFails(setDoc(doc(db('mallory'), 'itineraries/paid1/paid/full'), fullPlan));
+    await assertFails(setDoc(doc(db('mallory'), 'users/mallory/unlocked/paid1'), { orderId: 'palsu' }));
+    await assertSucceeds(getDoc(doc(db('budi'), 'users/budi/unlocked/paid1')));
+    await assertFails(getDoc(doc(db('mallory'), 'users/budi/unlocked/paid1')));
+  });
+
+  it('creator mengubah harga dan jadwal lengkap; menjadikannya gratis menghapus paid/full', async () => {
+    const d = db('zara');
+    const b = writeBatch(d);
+    b.update(doc(d, 'itineraries/paid1'), { price: 30000 });
+    b.set(doc(d, 'itineraries/paid1/paid/full'), fullPlan);
+    await assertSucceeds(b.commit());
+    const free = writeBatch(d);
+    free.update(doc(d, 'itineraries/paid1'), { price: 0, lockedStops: deleteField() });
+    free.delete(doc(d, 'itineraries/paid1/paid/full'));
+    await assertSucceeds(free.commit());
+    await assertFails(deleteDoc(doc(db('mallory'), 'itineraries/paid1/paid/full')));
+  });
+
+  it('pesanan itinerary: harga harus sama, lewat Midtrans, dan bukan milik sendiri', async () => {
+    await assertSucceeds(setDoc(doc(db('budi'), 'purchases/budi_1'), order()));
+    await assertFails(setDoc(doc(db('budi'), 'purchases/budi_2'), order({ amount: 5000 })));
+    await assertFails(setDoc(doc(db('budi'), 'purchases/budi_3'), order({ gateway: 'simulasi' })));
+    await assertFails(setDoc(doc(db('zara'), 'purchases/zara_1'), order({ buyerId: 'zara' })));
+    await assertFails(setDoc(doc(db('budi'), 'purchases/budi_4'), order({ itineraryId: 'tidak-ada' })));
+    await assertFails(setDoc(doc(db('budi'), 'purchases/budi_5'), order({ placeId: 'maimun' })));
+  });
+
+  it('pesanan tiket tetap seperti dulu; tiket tidak boleh menyamar jadi itinerary', async () => {
+    const ticket = { ...order(), placeId: 'maimun' };
+    delete ticket.kind;
+    delete ticket.itineraryId;
+    await assertSucceeds(setDoc(doc(db('budi'), 'purchases/budi_6'), ticket));
+    await assertFails(setDoc(doc(db('budi'), 'purchases/budi_7'), { ...ticket, kind: 'itinerary' }));
+  });
+});

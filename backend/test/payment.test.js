@@ -2,12 +2,22 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { snapRequest, appStatus, methodName, signatureMatches, authHeader, snapUrl } = require('../lib/midtrans');
+const { snapRequest, appStatus, methodName, signatureMatches, authHeader, snapUrl, finishUrlFor } = require('../lib/midtrans');
+const { finishPage } = require('../api/finish');
 const { createSnapHandler } = require('../api/snap');
 const { createNotifyHandler } = require('../api/notify');
 
 // ---------- tiruan Firebase Admin dan respons HTTP ----------
 function fakeFirebase(docs, tokens = { 'token-budi': 'budi' }) {
+  // Subkoleksi disimpan dengan kunci path, misalnya docs['users/budi/unlocked'].
+  const collection = (name) => ({
+    doc: (id) => ({
+      get: async () => ({ exists: (docs[name] || {})[id] !== undefined, data: () => docs[name][id] }),
+      update: async (u) => Object.assign(docs[name][id], u),
+      set: async (v) => ((docs[name] = docs[name] || {})[id] = { ...v }),
+      collection: (sub) => collection(`${name}/${id}/${sub}`),
+    }),
+  });
   const admin = {
     auth: () => ({
       verifyIdToken: async (t) => {
@@ -15,14 +25,7 @@ function fakeFirebase(docs, tokens = { 'token-budi': 'budi' }) {
         return { uid: tokens[t] };
       },
     }),
-    firestore: () => ({
-      collection: (name) => ({
-        doc: (id) => ({
-          get: async () => ({ exists: (docs[name] || {})[id] !== undefined, data: () => docs[name][id] }),
-          update: async (u) => Object.assign(docs[name][id], u),
-        }),
-      }),
-    }),
+    firestore: () => ({ collection }),
   };
   return () => admin;
 }
@@ -174,4 +177,85 @@ test('notify: transaksi tidak dikenal dibalas 200; API status gagal dibalas 502 
   assert.equal((await notify(docs, statusFetch({ status_code: '404', status_message: "Transaction doesn't exist." }, false))).code, 200);
   assert.equal((await notify(docs, statusFetch({ status_code: '401', status_message: 'Unauthorized' }, false))).code, 502);
   assert.equal(docs.purchases.budi_1.status, 'pending');
+});
+
+// ---------- kembali ke aplikasi setelah bayar ----------
+test('snapRequest: callbacks.finish hanya diisi kalau alamatnya ada', () => {
+  assert.equal(snapRequest('o', purchase()).callbacks, undefined);
+  assert.deepEqual(snapRequest('o', purchase(), { finishUrl: 'https://x.vercel.app/api/finish' }).callbacks, { finish: 'https://x.vercel.app/api/finish' });
+});
+
+test('finishUrlFor: dari host permintaan, PUBLIC_BASE_URL menang, host aneh ditolak', () => {
+  assert.equal(finishUrlFor({ headers: { host: 'ngikutaja.vercel.app' } }, {}), 'https://ngikutaja.vercel.app/api/finish');
+  assert.equal(finishUrlFor({ headers: { 'x-forwarded-host': 'a.vercel.app, b' } }, {}), 'https://a.vercel.app/api/finish');
+  assert.equal(finishUrlFor({ headers: { host: 'localhost:3000' } }, {}), 'http://localhost:3000/api/finish');
+  assert.equal(finishUrlFor({ headers: { host: 'x' } }, { PUBLIC_BASE_URL: 'https://pay.example/' }), 'https://pay.example/api/finish');
+  assert.equal(finishUrlFor({ headers: { host: 'evil.com/"><script>' } }, {}), null);
+  assert.equal(finishUrlFor({ headers: {} }, {}), null);
+});
+
+test('halaman finish membuka aplikasi lewat intent dan tidak memantulkan isi query mentah', () => {
+  const html = finishPage({ order_id: 'budi_1', transaction_status: 'settlement' });
+  assert.match(html, /intent:\/\/bayar-selesai\?order_id=budi_1#Intent;scheme=ngikutaja;package=com\.example\.ngikutaja;end/);
+  assert.match(html, /Pembayaran diterima/);
+  const bad = finishPage({ order_id: '<script>alert(1)</script>', transaction_status: '<b>' });
+  assert.doesNotMatch(bad, /<script>alert/);
+  assert.match(bad, /Kembali ke NgikutAja/);
+});
+
+test('snap: permintaan ke Midtrans memuat callbacks.finish dari host backend', async () => {
+  const docs = { purchases: { budi_1: purchase() } };
+  let sent;
+  const fetchFn = async (_, init) => ((sent = JSON.parse(init.body)), { ok: true, status: 201, json: async () => ({ token: 't', redirect_url: 'https://pay/t' }) });
+  await createSnapHandler({ firebase: fakeFirebase(docs), fetchFn, env })(
+    { method: 'POST', headers: { authorization: 'Bearer token-budi', host: 'ngikutaja-payment.vercel.app' }, body: { orderId: 'budi_1' } },
+    fakeRes(),
+  );
+  assert.equal(sent.callbacks.finish, 'https://ngikutaja-payment.vercel.app/api/finish');
+});
+
+// ---------- itinerary berbayar ----------
+const itOrder = (over = {}) => ({
+  buyerId: 'budi',
+  gateway: 'midtrans',
+  status: 'pending',
+  kind: 'itinerary',
+  itineraryId: 'medan3',
+  placeName: 'Medan 3 Hari',
+  amount: 25000,
+  items: [{ offerId: 'itinerary-medan3', name: 'Akses itinerary', price: 25000, qty: 1 }],
+  ...over,
+});
+
+test('snap itinerary: harga dicek ke dokumen itinerary', async () => {
+  const fetchFn = async () => ({ ok: true, status: 201, json: async () => ({ token: 't', redirect_url: 'https://pay/t' }) });
+  const call = async (docs) =>
+    createSnapHandler({ firebase: fakeFirebase(docs), fetchFn, env })(
+      { method: 'POST', headers: { authorization: 'Bearer token-budi' }, body: { orderId: 'o1' } },
+      fakeRes(),
+    );
+  const it = { creatorId: 'ani', price: 25000 };
+  assert.equal((await call({ purchases: { o1: itOrder() }, itineraries: { medan3: it } })).code, 200);
+  assert.equal((await call({ purchases: { o1: itOrder() }, itineraries: { medan3: { ...it, price: 30000 } } })).code, 409);
+  assert.equal((await call({ purchases: { o1: itOrder() }, itineraries: { medan3: { ...it, price: 0 } } })).code, 409);
+  assert.equal((await call({ purchases: { o1: itOrder() }, itineraries: { medan3: { ...it, creatorId: 'budi' } } })).code, 409);
+  assert.equal((await call({ purchases: { o1: itOrder() }, itineraries: {} })).code, 409);
+  assert.equal((await call({ purchases: { o1: itOrder({ items: [{ name: 'x', price: 12500, qty: 2 }] }) }, itineraries: { medan3: it } })).code, 409);
+});
+
+test('notify itinerary: berhasil membuka akses users/{pembeli}/unlocked/{itinerary}', async () => {
+  const docs = { purchases: { budi_1: itOrder() } };
+  await notify(docs, statusFetch({ status_code: '200', transaction_status: 'settlement', payment_type: 'qris' }));
+  assert.equal(docs.purchases.budi_1.status, 'berhasil');
+  assert.equal(docs['users/budi/unlocked'].medan3.orderId, 'budi_1');
+  assert.equal(docs['users/budi/unlocked'].medan3.amount, 25000);
+});
+
+test('notify itinerary: gagal atau tiket biasa tidak membuka akses', async () => {
+  const docs = { purchases: { budi_1: itOrder() } };
+  await notify(docs, statusFetch({ status_code: '407', transaction_status: 'expire', payment_type: 'qris' }));
+  assert.equal(docs['users/budi/unlocked'], undefined);
+  const tickets = { purchases: { budi_1: purchase() } };
+  await notify(tickets, statusFetch({ status_code: '200', transaction_status: 'settlement', payment_type: 'qris' }));
+  assert.equal(tickets['users/budi/unlocked'], undefined);
 });
