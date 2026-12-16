@@ -23,6 +23,8 @@ class TunasTools {
     'hari': it.days,
     'jumlah_tempat': it.places,
     'estimasi_biaya_per_orang': it.estimate,
+    // Berbayar: Hari 1 terbuka, hari lain terbuka setelah dibeli di aplikasi.
+    'harga_itinerary': it.isPaid ? it.price : 'gratis',
     'rating': it.rating,
     'suka': it.likes,
     'diadopsi': it.adopted,
@@ -63,6 +65,7 @@ class TunasTools {
           {
             'hari': d + 1,
             'judul_hari': it.dayTitle(d),
+            if (it.lockedOn(d) > 0) 'terkunci': '${it.lockedOn(d)} tempat, terbuka setelah itinerary dibeli',
             'tempat': [
               for (final s in it.plan[d]) {'mulai': s.start, 'selesai': s.end, 'nama': s.name, 'kategori': s.cat.label, 'biaya': s.cost},
             ],

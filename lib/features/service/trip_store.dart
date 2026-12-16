@@ -1109,6 +1109,7 @@ _Json _draftTo(Itinerary d) => _withPhotos((photos) => {
   'desc': d.desc,
   'dayTitles': d.dayTitles,
   'lodging': d.lodging,
+  if (d.isPaid) 'price': d.price,
   'plan': _planTo(d.plan, photos),
   // Draft dari trip hasil adopt: kredit, patokan pembanding (array dalam array dibungkus map), trip sumber.
   if (d.basedOn != null) 'basedOn': d.basedOn!.toMap(),
@@ -1141,6 +1142,7 @@ Itinerary _draftFrom(String id, _Json m, Creator me) => Itinerary(
   desc: m['desc'] as String,
   dayTitles: _strings(m['dayTitles']),
   lodging: (m['lodging'] as num).toInt(),
+  price: (m['price'] as num?)?.toInt() ?? 0,
   plan: _planFrom(m['plan']),
   isDraft: true,
   basedOn: ItineraryCredit.fromMap(m['basedOn']),

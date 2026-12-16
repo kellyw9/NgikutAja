@@ -270,7 +270,7 @@ class AccountDeletion {
 
   /// Data privat. users/{uid}/likes TIDAK dihapus: rules mewajibkan angka suka itinerary ikut turun bersamanya.
   Future<void> _private() async {
-    for (final sub in ['drafts', 'wishlist', 'notifications']) {
+    for (final sub in ['drafts', 'wishlist', 'notifications', 'unlocked']) {
       await _deleteAll((await _docs(_user.collection(sub))).map((d) => d.reference));
     }
     await _user.delete();

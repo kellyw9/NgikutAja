@@ -58,7 +58,7 @@ class _Row extends StatelessWidget {
                 children: [
                   Text(it.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 4),
-                  MetaRow([('location_on', it.city), ('schedule', '${it.days} hari')]),
+                  MetaRow([('location_on', it.city), ('schedule', '${it.days} hari'), if (it.isPaid) ('sell', rp(it.price))]),
                   const SizedBox(height: 4),
                   Proof(it, compact: true),
                 ],

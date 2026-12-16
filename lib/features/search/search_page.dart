@@ -31,6 +31,7 @@ final searchRequest = ValueNotifier<SearchRequest?>(null);
 const _maxBudget = 5000000.0;
 const _durations = ['1 hari', '2–3 hari', '4–5 hari', '> 5 hari'];
 const _ratings = ['3+', '4+', '4,5+'];
+const _prices = ['Gratis', 'Berbayar'];
 const _sorts = ['Relevan', 'Rating tertinggi', 'Paling banyak diadopsi', 'Estimasi termurah'];
 
 class SearchFilter {
@@ -38,15 +39,21 @@ class SearchFilter {
   RangeValues budget = const RangeValues(0, _maxBudget);
   String? rating;
 
+  /// 'Gratis', 'Berbayar', atau null (semua).
+  String? price;
+
   bool get budgetOn => budget.start > 0 || budget.end < _maxBudget;
-  int get count => [duration != null, budgetOn, rating != null].where((x) => x).length;
+  int get count => [duration != null, budgetOn, rating != null, price != null].where((x) => x).length;
 
   SearchFilter copy() => SearchFilter()
     ..duration = duration
     ..budget = budget
-    ..rating = rating;
+    ..rating = rating
+    ..price = price;
 
   bool match(Itinerary it) {
+    if (price == 'Gratis' && it.isPaid) return false;
+    if (price == 'Berbayar' && !it.isPaid) return false;
     final d = it.days;
     if (duration == '1 hari' && d != 1) return false;
     if (duration == '2–3 hari' && (d < 2 || d > 3)) return false;
@@ -432,6 +439,7 @@ class _SearchPageState extends State<SearchPage> {
           onTap: () => setState(() => filter.budget = const RangeValues(0, _maxBudget)),
         ),
       if (filter.rating != null) NgChip('Rating ${filter.rating}', selected: true, close: true, onTap: () => setState(() => filter.rating = null)),
+      if (filter.price != null) NgChip(filter.price!, selected: true, close: true, onTap: () => setState(() => filter.price = null)),
     ];
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
@@ -448,7 +456,7 @@ class _SearchPageState extends State<SearchPage> {
               icon: 'travel_explore',
               title: 'Itinerary tidak ditemukan',
               text: filter.count > 0
-                  ? 'Belum ada itinerary $q yang cocok dengan filter ini. Coba hapus filter durasi, budget, atau rating.'
+                  ? 'Belum ada itinerary $q yang cocok dengan filter ini. Coba hapus filter durasi, budget, rating, atau harga.'
                   : 'Belum ada itinerary untuk "$q". Coba nama kota lain.',
               action: filter.count > 0
                   ? NgButton('Reset filter', kind: BtnKind.secondary, size: BtnSize.md, onPressed: () => setState(() => filter = SearchFilter()))
@@ -570,6 +578,16 @@ class _SearchPageState extends State<SearchPage> {
                   ],
                 ),
               ),
+              group(
+                'Harga itinerary',
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    NgChip('Semua', selected: draft.price == null, onTap: () => set(() => draft.price = null)),
+                    for (final p in _prices) NgChip(p, selected: draft.price == p, onTap: () => set(() => draft.price = p)),
+                  ],
+                ),
+              ),
               group('Budget per orang', _BudgetSlider(value: draft.budget, onChanged: (v) => set(() => draft.budget = v))),
               group(
                 'Rating',
@@ -592,7 +610,8 @@ class _SearchPageState extends State<SearchPage> {
                         draft
                           ..duration = null
                           ..budget = const RangeValues(0, _maxBudget)
-                          ..rating = null;
+                          ..rating = null
+                          ..price = null;
                       }),
                     ),
                     const SizedBox(width: 12),

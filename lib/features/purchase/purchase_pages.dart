@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/places.dart';
 import '../../widgets/ui.dart';
+import '../explore/itinerary_detail_page.dart';
 import '../places/place_page.dart';
 import '../service/data_service.dart' show serverReason;
 import '../service/payment_api.dart';
@@ -49,6 +50,13 @@ class OrderDraft {
 /// Bayar ulang pesanan gagal. Tanggal kunjungan yang sudah lewat harus dipilih lagi di halaman tempat.
 void _retry(BuildContext context, Transaction tx, {bool replace = false}) {
   final app = AppScope.read(context);
+  if (tx.itineraryId case final id?) {
+    _openBought(context, id, then: (it) {
+      final route = MaterialPageRoute<void>(builder: (_) => ItineraryCheckoutPage(it: it));
+      replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route);
+    });
+    return;
+  }
   final draft = OrderDraft.of(tx, app);
   final past = tx.visitDate != null && tx.visitDate!.isBefore(app.today);
   if (draft == null || past) {
@@ -64,9 +72,126 @@ void _retry(BuildContext context, Transaction tx, {bool replace = false}) {
   replace ? Navigator.pushReplacement(context, route) : Navigator.push(context, route);
 }
 
+/// Cari itinerary pesanan [id] (memori, lalu server) lalu jalankan [then].
+Future<void> _openBought(BuildContext context, String id, {required void Function(Itinerary it) then}) async {
+  final Itinerary? it;
+  try {
+    it = await AppScope.read(context).itineraryById(id);
+  } catch (_) {
+    if (context.mounted) showNgSnack(context, 'Itinerary belum bisa dibuka. Periksa koneksi lalu coba lagi.', kind: SnackKind.error);
+    return;
+  }
+  if (!context.mounted) return;
+  if (it == null) return showNgSnack(context, 'Itinerary ini sudah dihapus pembuatnya.');
+  then(it);
+}
+
+/// 8.1 Beli itinerary berbayar: ringkasan, harga, lalu bayar lewat Midtrans.
+class ItineraryCheckoutPage extends StatefulWidget {
+  const ItineraryCheckoutPage({super.key, required this.it});
+  final Itinerary it;
+
+  @override
+  State<ItineraryCheckoutPage> createState() => _ItineraryCheckoutPageState();
+}
+
+class _ItineraryCheckoutPageState extends State<ItineraryCheckoutPage> {
+  bool processing = false;
+
+  Future<void> _pay(AppState app) async {
+    setState(() => processing = true);
+    final tx = app.startItineraryPayment(widget.it);
+    String? error;
+    try {
+      final url = await app.onStartGateway!(tx);
+      await launchPayPage(Uri.parse(url));
+    } catch (e) {
+      debugPrint('Midtrans belum bisa dimulai: $e');
+      error = _startError(e);
+    }
+    if (!mounted) return;
+    setState(() => processing = false);
+    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => PaymentStatusPage(tx: tx, fromFlow: true, startError: error)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final it = widget.it;
+    final ready = app.gatewayReady;
+    return PopScope(
+      canPop: !processing,
+      child: Scaffold(
+        backgroundColor: AppColors.ground,
+        appBar: const NgAppBar(title: 'Beli itinerary'),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 16),
+          children: [
+            Gap(
+              14,
+              children: [
+                NgCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Photo(it.cover, width: 64, height: 64, radius: AppRadius.inner, placeholderIcon: 'map'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(it.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            const SizedBox(height: 4),
+                            Meta('person', handleOrName(it.creator.id, it.creator.handle, it.creator.name)),
+                            const SizedBox(height: 2),
+                            MetaRow([('schedule', '${it.days} hari'), ('pin_drop', '${it.places} tempat')]),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                KeyValueBox(
+                  [('Akses itinerary ${it.days} hari', rp(it.price)), ('Biaya layanan', rp(0))],
+                  total: ('Total pembayaran', rp(it.price)),
+                  fill: AppColors.surface,
+                ),
+                Text(
+                  'Sekali bayar, akses selamanya. Semua hari, peta rute, dan catatan creator terbuka di akun ini, lalu bisa diadopsi menjadi trip.',
+                  style: AppText.body.muted,
+                ),
+                if (ready)
+                  _payNote(app)
+                else
+                  const NgBanner(
+                    kind: BannerKind.warning,
+                    icon: 'info',
+                    text: 'Pembelian itinerary butuh pembayaran Midtrans, dan belum tersedia di versi aplikasi ini.',
+                  ),
+              ],
+            ),
+          ],
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
+            child: NgButton(
+              processing ? 'Menyiapkan pembayaran...' : 'Bayar ${rp(it.price)}',
+              expand: true,
+              loading: processing,
+              onPressed: ready && !processing ? () => _pay(app) : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Tempat, kota, dan tanggal kunjungan di bagian atas halaman pesanan.
 class _PlaceHead extends StatelessWidget {
-  const _PlaceHead({required this.name, required this.city, this.photo, this.visit});
+  const _PlaceHead({required this.name, required this.city, this.photo, this.visit, this.icon = 'storefront'});
+  final String icon;
   final String name;
   final String city;
   final String? photo;
@@ -77,7 +202,7 @@ class _PlaceHead extends StatelessWidget {
     padding: const EdgeInsets.all(12),
     child: Row(
       children: [
-        Photo(photo, width: 64, height: 64, radius: AppRadius.inner, placeholderIcon: 'storefront'),
+        Photo(photo, width: 64, height: 64, radius: AppRadius.inner, placeholderIcon: icon),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -419,7 +544,7 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
             ? 'Selesaikan pembayaran di halaman Midtrans. Status di sini berubah sendiri setelah pembayaran diterima.'
             : _error ?? 'Halaman pembayaran Midtrans belum dibuat untuk pesanan ini.',
         middle: KeyValueBox([
-          ('Tempat', tx.placeName),
+          (tx.isItinerary ? 'Itinerary' : 'Tempat', tx.placeName),
           ('Pesanan', tx.summary),
           ('Metode pembayaran', tx.method == 'Midtrans' ? 'Dipilih di halaman Midtrans' : tx.method),
           ('Total', rp(tx.amount)),
@@ -481,6 +606,33 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
             ],
           ),
         );
+      case TxStatus.berhasil when tx.isItinerary:
+        return _frame(
+          StatusView(
+            top: true,
+            celebrate: true,
+            icon: 'check',
+            tone: AppColors.positivePale,
+            iconColor: AppColors.positiveInk,
+            title: 'Pembayaran berhasil! Itinerary sudah terbuka',
+            text: 'Semua hari di "${tx.placeName}" sekarang bisa dilihat dan diadopsi dari akun ini.',
+            middle: KeyValueBox([
+              ('Kode pesanan', tx.id),
+              ('Waktu transaksi', txDate(tx.date)),
+              ('Metode pembayaran', tx.method),
+              ('Total bayar', rp(tx.amount)),
+            ], fill: AppColors.surface),
+            actions: [
+              NgButton(
+                'Adopt sekarang',
+                icon: 'luggage',
+                expand: true,
+                onPressed: () => _openBought(context, tx.itineraryId!, then: (it) => startAdopt(context, it)),
+              ),
+              NgButton('Lihat itinerary', kind: BtnKind.secondary, expand: true, onPressed: () => _viewItinerary(tx)),
+            ],
+          ),
+        );
       case TxStatus.berhasil:
         return _frame(
           StatusView(
@@ -523,7 +675,7 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
                 ? 'Koneksi terputus sebelum transaksi selesai. Tidak ada saldo yang ditarik.'
                 : 'Waktu pembayaran telah habis sebelum transaksi selesai. Tidak ada saldo yang ditarik.',
             middle: KeyValueBox([
-              ('Tempat', tx.placeName),
+              (tx.isItinerary ? 'Itinerary' : 'Tempat', tx.placeName),
               ('Pesanan', tx.summary),
               ('Metode pembayaran', tx.method),
               ('Total tagihan', rp(tx.amount)),
@@ -539,6 +691,19 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
 
   void _close() => widget.fromFlow ? _closeFlow(Navigator.of(context)) : Navigator.pop(context);
 
+  /// Kembali ke halaman itinerary yang dibeli; kalau alur beli tidak dimulai dari sana, buka halamannya.
+  Future<void> _viewItinerary(Transaction tx) async {
+    final nav = Navigator.of(context);
+    final app = AppScope.read(context);
+    Itinerary? it;
+    try {
+      it = await app.itineraryById(tx.itineraryId!);
+    } catch (_) {}
+    var atItinerary = false;
+    nav.popUntil((r) => (atItinerary = r.settings.name == 'itinerary') || r.isFirst);
+    if (!atItinerary && it != null) pushItinerary(nav, app, it);
+  }
+
   Widget _frame(Widget child) => Scaffold(
     backgroundColor: AppColors.ground,
     appBar: NgAppBar(back: 'close', onBack: _close),
@@ -546,8 +711,8 @@ class _PaymentStatusPageState extends State<PaymentStatusPage> {
   );
 }
 
-/// Tutup alur pembayaran sampai halaman tempat. Kalau tidak ada, sampai halaman pertama.
-void _closeFlow(NavigatorState nav) => nav.popUntil((r) => r.settings.name == 'place' || r.isFirst);
+/// Tutup alur pembayaran sampai halaman tempat atau itinerary. Kalau tidak ada, sampai halaman pertama.
+void _closeFlow(NavigatorState nav) => nav.popUntil((r) => r.settings.name == 'place' || r.settings.name == 'itinerary' || r.isFirst);
 
 PillKind _pill(TxStatus s) => switch (s) {
   TxStatus.berhasil => PillKind.positive,
@@ -577,7 +742,7 @@ class PurchaseHistoryPage extends StatelessWidget {
           ? EmptyState(
               icon: 'local_activity',
               title: 'Belum ada pesanan',
-              text: 'Tiket masuk yang kamu beli dari halaman tempat wisata tercatat di sini.',
+              text: 'Tiket masuk dan itinerary berbayar yang kamu beli tercatat di sini.',
               action: NgButton('Lihat tempat wisata', kind: BtnKind.secondary, onPressed: () => push(context, const PlacesPage())),
             )
           : ListView.separated(
@@ -592,7 +757,7 @@ class PurchaseHistoryPage extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Photo(t.photo, width: 52, height: 52, radius: AppRadius.inner, placeholderIcon: 'storefront'),
+                      Photo(t.photo, width: 52, height: 52, radius: AppRadius.inner, placeholderIcon: t.isItinerary ? 'map' : 'storefront'),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -602,7 +767,10 @@ class PurchaseHistoryPage extends StatelessWidget {
                             const SizedBox(height: 2),
                             Text(t.summary, style: AppText.small, maxLines: 2, overflow: TextOverflow.ellipsis),
                             const SizedBox(height: 2),
-                            Text(t.visitDate != null ? 'Berlaku ${dateShort(t.visitDate!)}' : txDate(t.date), style: AppText.small.muted),
+                            Text(
+                              t.isItinerary ? 'Itinerary, ${txDate(t.date)}' : t.visitDate != null ? 'Berlaku ${dateShort(t.visitDate!)}' : txDate(t.date),
+                              style: AppText.small.muted,
+                            ),
                             const SizedBox(height: 6),
                             Pill(t.status.label, kind: _pill(t.status)),
                           ],
@@ -637,7 +805,7 @@ class TransactionDetailPage extends StatelessWidget {
           Gap(
             14,
             children: [
-              if (tx.status == TxStatus.berhasil) TicketCard(tx) else _PlaceHead(name: tx.placeName, city: tx.city, photo: tx.photo, visit: tx.visitDate),
+              if (tx.status == TxStatus.berhasil && !tx.isItinerary) TicketCard(tx) else _PlaceHead(name: tx.placeName, city: tx.city, photo: tx.photo, visit: tx.visitDate, icon: tx.isItinerary ? 'map' : 'storefront'),
               KeyValueBox(_lineRows(tx.lines), total: ('Total pembayaran', rp(tx.amount)), fill: AppColors.surface),
               KeyValueBox([
                 ('ID transaksi', tx.id),
@@ -653,6 +821,12 @@ class TransactionDetailPage extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
           child: switch (tx.status) {
+            TxStatus.berhasil when tx.isItinerary => NgButton(
+              'Buka itinerary',
+              kind: BtnKind.secondary,
+              expand: true,
+              onPressed: () => _openBought(context, tx.itineraryId!, then: (it) => openItinerary(context, it)),
+            ),
             TxStatus.berhasil => NgButton(
               'Lihat tempat',
               kind: BtnKind.secondary,

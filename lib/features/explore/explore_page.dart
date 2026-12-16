@@ -394,7 +394,12 @@ class PostCard extends StatelessWidget {
                 children: [
                   Text(it.title, style: AppText.title, maxLines: 2, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 4),
-                  MetaRow([('schedule', '${it.days} hari'), ('pin_drop', '${it.places} tempat'), if (it.estimate != null) ('payments', rp(it.estimate!))]),
+                  MetaRow([
+                    if (it.isPaid) ('sell', rp(it.price)),
+                    ('schedule', '${it.days} hari'),
+                    ('pin_drop', '${it.places} tempat'),
+                    if (it.estimate != null) ('payments', rp(it.estimate!)),
+                  ]),
                   if (it.desc.isNotEmpty) ...[const SizedBox(height: 6), Text(it.desc, style: AppText.body, maxLines: 2, overflow: TextOverflow.ellipsis)],
                 ],
               ),

@@ -1,13 +1,29 @@
 // POST /api/snap  { "orderId": "<id dokumen purchases>" }
 // Header: Authorization: Bearer <Firebase ID token pembeli>
 // Balasan: { "token": "...", "redirect_url": "https://app.sandbox.midtrans.com/snap/v4/redirection/..." }
-const { snapUrl, authHeader, snapRequest } = require('../lib/midtrans');
+const { snapUrl, authHeader, snapRequest, finishUrlFor } = require('../lib/midtrans');
 
 function cors(res) {
   // Aplikasi HP tidak butuh CORS; ini untuk versi web NgikutAja.
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+}
+
+/** Alasan pesanan itinerary tidak boleh dibayar, atau null kalau sah. */
+async function itineraryProblem(admin, p, uid) {
+  if (typeof p.itineraryId !== 'string' || p.itineraryId.length === 0) return 'Itinerary pesanan ini tidak dikenal.';
+  const it = await admin.firestore().collection('itineraries').doc(p.itineraryId).get();
+  if (!it.exists) return 'Itinerary ini sudah dihapus pembuatnya.';
+  const d = it.data();
+  const price = Number(d.price || 0);
+  if (!(price > 0)) return 'Itinerary ini sekarang gratis. Buka lagi untuk mengadopsinya.';
+  if (d.creatorId === uid) return 'Ini itinerary milikmu sendiri.';
+  const items = Array.isArray(p.items) ? p.items : [];
+  if (Number(p.amount) !== price || items.length !== 1 || Number(items[0].price) !== price || Number(items[0].qty) !== 1) {
+    return 'Harga itinerary sudah berubah. Buka lagi itinerary-nya lalu beli ulang.';
+  }
+  return null;
 }
 
 function createSnapHandler({ firebase, fetchFn = fetch, env = process.env }) {
@@ -43,9 +59,15 @@ function createSnapHandler({ firebase, fetchFn = fetch, env = process.env }) {
     // Order ID Midtrans hanya boleh dipakai sekali: kalau Snap sudah dibuat, kembalikan yang lama.
     if (p.snapToken && p.payUrl) return res.status(200).json({ token: p.snapToken, redirect_url: p.payUrl });
 
+    // Itinerary berbayar: harga dicek lagi ke dokumen itinerary, karena creator bisa mengubahnya.
+    if (p.kind === 'itinerary') {
+      const problem = await itineraryProblem(admin, p, uid);
+      if (problem) return res.status(409).json({ error: problem });
+    }
+
     let body;
     try {
-      body = snapRequest(orderId, p);
+      body = snapRequest(orderId, p, { finishUrl: finishUrlFor(req, env) });
     } catch (e) {
       return res.status(400).json({ error: e.message });
     }

@@ -95,6 +95,11 @@ service cloud.firestore {
       match /wishlist/{id} {
         allow read, write: if isUser(uid);
       }
+      // Itinerary berbayar yang sudah dibeli. Hanya backend pembayaran (Admin SDK) yang menulis,
+      // setelah Midtrans mengonfirmasi pembayaran. Pemilik membaca dan boleh menghapus (hapus akun).
+      match /unlocked/{id} {
+        allow read, delete: if isUser(uid);
+      }
 
       // Follow: jumlahnya dibaca akun lain (profil creator).
       // users/{A}/following/{B} ditulis A; users/{B}/followers/{A} juga ditulis A, dalam satu batch.
@@ -144,6 +149,16 @@ service cloud.firestore {
         && (!('tripId' in b) || (b.tripId is string && basedOnTripOk(b)));
     }
 
+    // Harga itinerary: 0 = gratis, berbayar Rp5.000 sampai Rp1.000.000.
+    function priceOk(d) {
+      let price = d.get('price', 0);
+      return price is int && (price == 0 || (price >= 5000 && price <= 1000000));
+    }
+
+    function itineraryAt(id) {
+      return /databases/$(database)/documents/itineraries/$(id);
+    }
+
     match /itineraries/{id} {
       allow read: if true;
       // Itinerary baru mulai dari angka gabungan 0.
@@ -154,6 +169,7 @@ service cloud.firestore {
         && request.resource.data.get('views', 0) == 0
         && request.resource.data.get('ratingSum', 0) == 0
         && request.resource.data.get('ratingCount', 0) == 0
+        && priceOk(request.resource.data)
         && (!('basedOn' in request.resource.data) || basedOnValid(id, request.resource.data.basedOn));
       // Creator boleh mengubah isinya, kecuali creatorId dan kredit basedOn; akun lain hanya angka
       // gabungan. Angka gabungan selalu dicek.
@@ -161,13 +177,29 @@ service cloud.firestore {
         && countersValid(id)
         && ((resource.data.creatorId == request.auth.uid
             && request.resource.data.creatorId == resource.data.creatorId
-            && request.resource.data.get('basedOn', null) == resource.data.get('basedOn', null))
+            && request.resource.data.get('basedOn', null) == resource.data.get('basedOn', null)
+            && priceOk(request.resource.data))
           || onlyCountersChanged());
       allow delete: if signedIn() && resource.data.creatorId == request.auth.uid;
 
       // Format lama: jadwal di subkoleksi. Sekarang hanya dibaca.
       match /stops/{stop} {
         allow read: if true;
+      }
+
+      // Itinerary berbayar: dokumen utama hanya memuat Hari 1, jadwal lengkap di paid/full.
+      // Dibaca creator dan akun yang sudah membeli (users/{uid}/unlocked/{id}, ditulis backend).
+      match /paid/{doc} {
+        allow read: if signedIn()
+          && (get(itineraryAt(id)).data.creatorId == request.auth.uid
+            || exists(/databases/$(database)/documents/users/$(request.auth.uid)/unlocked/$(id)));
+        // Ditulis bersama dokumen itinerary (satu batch), jadi dicek dengan getAfter.
+        allow create, update: if signedIn()
+          && doc == 'full'
+          && getAfter(itineraryAt(id)).data.creatorId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['plan'])
+          && request.resource.data.plan is list;
+        allow delete: if signedIn() && get(itineraryAt(id)).data.creatorId == request.auth.uid;
       }
     }
 
@@ -505,6 +537,24 @@ service cloud.firestore {
     // gateway 'simulasi': pembeli sendiri yang menandai berhasil atau gagal (tombol bayar simulasi).
     // gateway 'midtrans': status, metode, dan alamat halaman bayar hanya diubah backend pembayaran
     // (Firebase Admin SDK, tidak terikat rules ini) setelah status dicek ke Midtrans.
+    // Tiket dan souvenir tempat wisata.
+    function ticketOrder(d) {
+      return d.placeId is string && !('kind' in d) && !('itineraryId' in d);
+    }
+
+    // Itinerary berbayar: hanya lewat Midtrans (akses dibuka backend), harga sama dengan harga
+    // itinerary sekarang, dan bukan itinerary milik sendiri.
+    function itineraryOrder(d) {
+      return d.get('kind', '') == 'itinerary'
+        && d.itineraryId is string
+        && !('placeId' in d)
+        && d.get('gateway', 'simulasi') == 'midtrans'
+        && exists(itineraryAt(d.itineraryId))
+        && get(itineraryAt(d.itineraryId)).data.get('price', 0) > 0
+        && d.amount == get(itineraryAt(d.itineraryId)).data.price
+        && get(itineraryAt(d.itineraryId)).data.creatorId != request.auth.uid;
+    }
+
     match /purchases/{id} {
       // resource == null: dokumen belum ada (aplikasi memantau pesanan yang baru akan dibuat).
       allow read: if signedIn() && (resource == null || resource.data.buyerId == request.auth.uid);
@@ -513,11 +563,11 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.get('gateway', 'simulasi') in ['simulasi', 'midtrans']
         && !request.resource.data.keys().hasAny(['payUrl', 'snapToken', 'paidAt', 'midtransStatus', 'paymentType'])
-        && request.resource.data.placeId is string
         && request.resource.data.items is list
         && request.resource.data.items.size() > 0
         && request.resource.data.amount is int
-        && request.resource.data.amount >= 0;
+        && request.resource.data.amount >= 0
+        && (ticketOrder(request.resource.data) || itineraryOrder(request.resource.data));
       allow update: if signedIn()
         && resource.data.buyerId == request.auth.uid
         && resource.data.get('gateway', 'simulasi') == 'simulasi'
