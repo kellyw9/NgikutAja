@@ -121,6 +121,8 @@ class TripCard extends StatelessWidget {
     this.cover,
     this.extra,
     this.onTap,
+    this.onMenu,
+    this.menuLabel = 'Menu trip',
   });
   final TripStatus status;
   final String title;
@@ -130,6 +132,10 @@ class TripCard extends StatelessWidget {
   final String? cover;
   final Widget? extra;
   final VoidCallback? onTap;
+
+  /// Tombol menu (titik tiga) di kartu, mis. hapus draft atau hapus trip. Null = tanpa tombol.
+  final VoidCallback? onMenu;
+  final String menuLabel;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -158,6 +164,10 @@ class TripCard extends StatelessWidget {
                           Pill(status.label, kind: tripPill(status)),
                           const SizedBox(width: 8),
                           Text('$days hari', style: AppText.small.muted),
+                          if (onMenu != null) ...[
+                            const Spacer(),
+                            IconBtn('more_vert', label: menuLabel, size: 32, iconSize: 20, color: AppColors.muted, onTap: onMenu),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 6),

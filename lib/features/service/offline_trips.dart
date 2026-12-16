@@ -33,12 +33,14 @@ class OfflineTrips {
     }
   }
 
-  /// Hapus salinan milik [uid] dari HP (dipakai saat akun dihapus).
+  /// Hapus salinan milik [uid] dari HP (dipakai saat akun dihapus), juga daftar trip orang lain yang terakhir
+  /// terlihat (TripStore, untuk pemberitahuan trip dihapus pemiliknya).
   static Future<void> forget(String uid) async {
     bytes.clear();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_key(uid));
+      await prefs.remove('tripSeen_$uid');
     } catch (e) {
       debugPrint('Gagal menghapus salinan offline: $e');
     }

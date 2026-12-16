@@ -15,6 +15,7 @@ import '../travel/travel_mode_page.dart';
 import 'customize_page.dart';
 import 'members_page.dart';
 import 'schedule_logic.dart';
+import 'trip_delete.dart';
 import 'trip_weather.dart';
 
 /// 5.3 Detail Trip.
@@ -152,6 +153,32 @@ class _TripDetailPageState extends State<TripDetailPage> {
             shareText('Trip "${widget.trip.title}" ${widget.trip.dates ?? ''} di ${widget.trip.city}. Dibuat dengan NgikutAja.');
           },
         ),
+        const NgDivider(inset: 36, color: AppColors.line),
+        // Pemilik menghapus trip; editor dan viewer hanya bisa keluar.
+        if (AppScope.read(context).isOwner(widget.trip))
+          ListRow(
+            icon: 'delete',
+            title: 'Hapus trip',
+            danger: true,
+            trailing: null,
+            padH: 0,
+            onTap: () {
+              Navigator.pop(ctx);
+              deleteTripFlow(context, widget.trip);
+            },
+          )
+        else
+          ListRow(
+            icon: 'logout',
+            title: 'Keluar dari trip',
+            danger: true,
+            trailing: null,
+            padH: 0,
+            onTap: () {
+              Navigator.pop(ctx);
+              leaveTripFlow(context, widget.trip);
+            },
+          ),
       ],
     ),
   );

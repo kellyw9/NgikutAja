@@ -6,6 +6,7 @@ import '../extras/memory_pages.dart';
 import '../extras/recap_page.dart';
 import '../shell/home_shell.dart';
 import '../travel/travel_mode_page.dart';
+import 'trip_delete.dart';
 import 'trip_detail_page.dart';
 
 /// 5.1 Daftar Trip: Draft, Diadopsi, Berjalan, Selesai.
@@ -65,6 +66,8 @@ class TripsPage extends StatelessWidget {
           days: d.days,
           cover: d.cover,
           onTap: () => push(context, CreateItineraryPage(draft: d), fullscreen: true),
+          menuLabel: 'Menu draft',
+          onMenu: () => showDraftMenu(context, d, onOpen: () => push(context, CreateItineraryPage(draft: d), fullscreen: true)),
         ),
         const SizedBox(height: 12),
       ],
@@ -98,6 +101,7 @@ class TripsPage extends StatelessWidget {
           dates: t.dates,
           cover: t.cover,
           onTap: () => push(context, TripDetailPage(trip: t)),
+          onMenu: () => showTripMenu(context, t),
           extra: switch (tab) {
             TripStatus.berjalan => _running(context, app, t),
             TripStatus.diadopsi => Container(
