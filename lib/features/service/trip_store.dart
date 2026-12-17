@@ -88,6 +88,7 @@ class TripStore {
     // Pemberitahuan trip yang tersimpan di HP (dikeluarkan / trip dihapus), sebelum ada yang baru.
     if (store._prefs != null) app.applyTripNotices(uid, TripNotices.read(store._prefs!, uid));
     store._owners = store._readOwners();
+    store._seen = store._readSeen();
     app.onTripNoticesChanged = store._writeNotices;
     final failed = <Object>[];
     final drafts = await store._readDrafts(failed);
@@ -103,25 +104,35 @@ class TripStore {
     // Trip yang disimpan offline tetap muncul walau Firestore tidak bisa dihubungi dan cache-nya kosong.
     // Kalau server (atau cache Firestore) punya versinya, versi itu yang dipakai.
     final known = trips.map((t) => t.id).toSet();
+    // Trip milik orang lain yang terakhir terlihat di HP ini tapi tidak lagi dikembalikan server: diperiksa
+    // satu per satu (dihapus pemiliknya, atau tidak lagi punya akses). Hasil dari cache: belum bisa dipastikan,
+    // jadi tetap diingat untuk start berikutnya.
+    final vanished = <String, _Json>{
+      for (final e in store._seen.entries)
+        if (!known.contains(e.key) && e.value['ownerId'] != uid) e.key: e.value,
+    };
+    if (!store._listFromServer) {
+      store._seenUnverified = {...vanished};
+      vanished.clear();
+    }
     for (final e in local.entries.where((e) => !known.contains(e.key))) {
       try {
         // Format sekarang sama dengan dokumen trips/{id} (ada memberIds), jadi peran ikut pulih.
         // Salinan format lama (field 'members' tanpa UID) hanya berisi trip milik akun ini.
         final m = e.value;
         // Server (bukan cache) tidak lagi mengembalikan trip milik orang lain ini: akun ini sudah dikeluarkan
-        // atau tripnya dihapus. Tidak dipulihkan; salinan offline ikut hilang saat salinan ditulis ulang.
-        // Hasil dari cache atau query gagal: salinan tetap dipakai. Trip milik sendiri tidak pernah dibuang.
+        // atau tripnya dihapus (diperiksa di [_vanished]). Tidak dipulihkan; salinan offline ikut hilang saat
+        // salinan ditulis ulang. Hasil dari cache atau query gagal: salinan tetap dipakai. Trip milik sendiri
+        // tidak pernah dibuang.
         final ownerId = m['ownerId'];
         if (store._listFromServer && m.containsKey('memberIds') && ownerId is String && ownerId != uid) {
           final owner = (m['memberInfo'] as Map?)?[ownerId];
-          store._gone(
-            e.key,
-            m['title'] as String? ?? '',
-            deleted: false,
-            ownerId: ownerId,
-            ownerName: owner is Map ? owner['name'] as String? ?? '' : '',
-            version: (m['version'] as num?)?.toInt() ?? 0,
-          );
+          vanished[e.key] = {
+            'title': m['title'] as String? ?? '',
+            'ownerId': ownerId,
+            'ownerName': owner is Map ? owner['name'] as String? ?? '' : '',
+            'version': (m['version'] as num?)?.toInt() ?? 0,
+          };
           continue;
         }
         final t = m.containsKey('memberIds') ? _tripFromDoc(e.key, m, app) : _tripFrom(e.key, m, app);
@@ -133,6 +144,8 @@ class TripStore {
         debugPrint('Salinan offline ${e.key} tidak bisa dibaca: $err');
       }
     }
+    await Future.wait([for (final e in vanished.entries) store._vanished(e.key, e.value)]);
+    if (!store._current) return;
     for (final t in trips) {
       store._checkOwner(t);
     }
@@ -147,6 +160,7 @@ class TripStore {
       ..onReloadTrip = store.reload
       ..onFetchTrip = store.fetch
       ..onLeaveTrip = store.leave
+      ..onDeleteTrip = store.deleteTrip
       ..onTransferOwner = store.transferOwner
       ..onTripTooLarge = store.tooLarge
       ..onSplitWrite = store._split.write
@@ -421,6 +435,92 @@ class TripStore {
     app.touch();
   }
 
+  // ---------------------------------------------------------------- HAPUS TRIP
+
+  /// Trip yang sedang atau sudah dihapus akun ini: tidak ditulis lagi (tulisan yang masih antre dibatalkan,
+  /// dan transaksi tidak membuat ulang dokumennya), supaya trip tidak muncul lagi di server.
+  final Set<String> _deleted = {};
+
+  /// Pemilik menghapus [t] beserta catatan split (expenses, settlements, guests, splitMeta) dan centang packing
+  /// akun ini, dalam batch dengan dokumen trip di batch terakhir. Rules membaca keanggotaan dari dokumen trip
+  /// SEBELUM batch, jadi subkoleksi masih boleh dihapus di batch yang sama. Lalu undangan trip ini yang dikirim
+  /// akun ini dihapus satu per satu (undangan yang sudah tidak ada ditolak rules, jadi tidak ikut batch).
+  ///
+  /// Trip bersama: tulisan yang masih antre ditunggu, isi subkoleksi dan undangan dibaca dari server, dan
+  /// hasilnya ditunggu. Gagal = melempar ([FeatureNotActiveException] kalau ditolak), trip tetap ada.
+  /// Trip pribadi: dibaca dari cache dan tidak ditunggu, jadi bisa offline (diantre SDK sesuai urutan).
+  ///
+  /// Tidak bisa dihapus dari HP ini (rules): centang packing anggota lain, dan undangan yang dikirim pemilik
+  /// sebelumnya. Angka "diadopsi" di itinerary asal tidak disentuh.
+  Future<void> deleteTrip(Trip t) async {
+    if (!_current) throw StateError('Akun ini sudah tidak masuk.');
+    if (app.roleOf(t) != MemberRole.owner) throw StateError('Hanya pemilik yang bisa menghapus trip.');
+    final id = t.id;
+    final shared = app.isShared(t);
+    final ref = _trips.doc(id);
+    _deleted.add(id);
+    try {
+      if (shared) {
+        await (_writing[id] ?? Future<void>.value()).timeout(const Duration(seconds: 15)).catchError((_) {});
+      }
+      final options = fs.GetOptions(source: shared ? fs.Source.server : fs.Source.cache);
+      final refs = <String, fs.DocumentReference<_Json>>{};
+      final invites = <String, fs.DocumentReference<_Json>>{};
+      for (final r in [..._split.knownRefs(id), _checks(id)]) {
+        refs[r.path] = r;
+      }
+      final inv = _db.collection('invites');
+      for (final i in app.tripInvites[id] ?? const <TripInvite>[]) {
+        invites[i.id] = inv.doc(i.id);
+      }
+      Future<void> read(fs.Query<_Json> q, Map<String, fs.DocumentReference<_Json>> into) async {
+        try {
+          final snap = await q.get(options).timeout(const Duration(seconds: 15));
+          for (final d in snap.docs) {
+            into[d.reference.path] = d.reference;
+          }
+        } catch (e) {
+          if (shared) rethrow;
+          debugPrint('Isi trip $id di cache tidak terbaca: $e'); // dipakai yang diketahui di HP
+        }
+      }
+
+      await Future.wait([
+        for (final c in ['expenses', 'settlements', 'guests', 'splitMeta']) read(ref.collection(c), refs),
+        read(inv.where('tripId', isEqualTo: id).where('fromUid', isEqualTo: uid), invites),
+      ]);
+      final list = refs.values.toList();
+      for (var i = 0; i == 0 || i < list.length; i += 400) {
+        final batch = _db.batch();
+        for (final r in list.skip(i).take(400)) {
+          batch.delete(r);
+        }
+        if (i + 400 >= list.length) batch.delete(ref);
+        final done = batch.commit();
+        if (shared) {
+          await done.timeout(const Duration(seconds: 15));
+        } else {
+          done.catchError((Object e) => debugPrint('Trip $id belum terhapus di server: $e'));
+        }
+      }
+      final gone = [
+        for (final r in invites.values) r.delete().catchError((Object e) => debugPrint('Undangan ${r.id} tidak dihapus: $e')),
+      ];
+      if (shared) await Future.wait(gone).timeout(const Duration(seconds: 15), onTimeout: () => const <void>[]);
+    } on fs.FirebaseException catch (e) {
+      _deleted.remove(id);
+      if (isPermissionDenied(e)) throw const FeatureNotActiveException();
+      rethrow;
+    } catch (_) {
+      _deleted.remove(id);
+      rethrow;
+    }
+    _forget(id);
+    _split.forget(id);
+    _owners.remove(id);
+    _writeOwners();
+  }
+
   /// Pemilik terakhir yang diketahui per trip (disimpan di HP per akun), untuk pemberitahuan pergantian pemilik.
   Map<String, String> _owners = {};
 
@@ -443,6 +543,73 @@ class TripStore {
       debugPrint('Pemilik trip belum tersimpan di HP: $e');
       return false;
     });
+  }
+
+  /// Trip milik orang lain yang terakhir terlihat di HP ini (judul, pemilik, nama pemilik, version), disimpan
+  /// per akun. Dipakai saat start untuk mengenali trip yang dihapus pemiliknya walau tidak disimpan offline.
+  Map<String, _Json> _seen = {};
+
+  /// Bagian [_seen] yang belum bisa diperiksa (daftar trip dari cache atau gagal dimuat): tetap diingat.
+  Map<String, _Json> _seenUnverified = {};
+  String? _seenSaved;
+
+  String get _seenKey => 'tripSeen_$uid';
+
+  Map<String, _Json> _readSeen() {
+    final raw = _prefs?.getString(_seenKey);
+    if (raw == null) return {};
+    try {
+      return {for (final e in (jsonDecode(raw) as Map).entries) e.key as String: Map<String, dynamic>.from(e.value as Map)};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Tulis ulang [_seen] dari Trip Saya (trip yang hilang karena keluar sendiri atau sudah diberi tahu ikut hilang).
+  void _writeSeen() {
+    final prefs = _prefs;
+    if (prefs == null || !_current) return;
+    _seen = {
+      ..._seenUnverified,
+      for (final t in app.trips)
+        if (t.ownerId != null && t.ownerId != uid && !_deleted.contains(t.id))
+          t.id: {
+            'title': t.title,
+            'ownerId': t.ownerId,
+            'ownerName': t.members.where((m) => m.uid != null && m.uid == t.ownerId).firstOrNull?.name ?? '',
+            'version': t.version,
+          },
+    };
+    final text = jsonEncode(_sorted(_seen));
+    if (text == _seenSaved) return;
+    _seenSaved = text;
+    prefs.setString(_seenKey, text).catchError((Object e) {
+      _seenSaved = null;
+      debugPrint('Daftar trip belum tersimpan di HP: $e');
+      return false;
+    });
+  }
+
+  /// Trip [id] (milik orang lain) tidak lagi dikembalikan server. Dokumennya dibaca langsung: tidak ada
+  /// (dari server, bukan cache) = dihapus pemiliknya; ditolak atau masih ada = tidak lagi punya akses
+  /// (kalimat netral). [info]: judul, pemilik, dan version terakhir yang diketahui.
+  Future<void> _vanished(String id, _Json info) async {
+    var deleted = false;
+    try {
+      final snap = await _trips.doc(id).get().timeout(const Duration(seconds: 10));
+      deleted = !snap.exists && !snap.metadata.isFromCache;
+    } catch (e) {
+      debugPrint('Trip $id tidak bisa diperiksa: $e');
+    }
+    if (!_current) return;
+    _gone(
+      id,
+      info['title'] as String? ?? '',
+      deleted: deleted,
+      ownerId: info['ownerId'] as String? ?? '',
+      ownerName: info['ownerName'] as String? ?? '',
+      version: (info['version'] as num?)?.toInt() ?? 0,
+    );
   }
 
   /// Pemilik [t] berbeda dari yang terakhir diketahui di HP ini: catat pemberitahuan di halaman Notifikasi
@@ -664,7 +831,7 @@ class TripStore {
   /// tulisan pertamanya, karena rules memeriksa keanggotaan dari dokumen trip. Offline: diantre SDK Firestore,
   /// dan centangnya tetap ada di HP serta salinan offline. Ditolak (mis. rules belum aktif): hanya dicatat.
   void savePackChecks(Trip t) {
-    if (!_current) return;
+    if (!_current || _deleted.contains(t.id)) return;
     final doc = _checksDoc(t);
     Future<void> write() => _checks(t.id).set(doc);
     final first = _existing.contains(t.id) ? null : _writing[t.id];
@@ -707,6 +874,7 @@ class TripStore {
     for (final t in app.trips) {
       final key = 'trips/${t.id}';
       seen.add(key);
+      if (_deleted.contains(t.id)) continue; // sedang dihapus lewat deleteTrip: tidak ditulis, tidak dihapus dua kali
       final role = app.roleOf(t);
       if (role == MemberRole.owner) {
         t.ownerId ??= uid;
@@ -730,6 +898,7 @@ class TripStore {
       });
     }
     _saveOffline();
+    _writeSeen();
 
     // Yang hilang dari memori. Trip hanya dihapus dari server kalau milik akun ini.
     for (final key in _saved.keys.where((k) => !drafts.containsKey(k) && !seen.contains(k)).toList()) {
@@ -806,6 +975,7 @@ class TripStore {
   /// Tulis [t]. Melempar [TripConflictException] kalau version di server berbeda, trip sudah tidak ada,
   /// atau server menolak (permission-denied, mis. peran berubah atau dikeluarkan dari trip).
   Future<void> _write(Trip t, MemberRole role) async {
+    if (_deleted.contains(t.id)) return; // dihapus pemiliknya (akun ini) selagi tulisan ini antre
     final ref = _trips.doc(t.id);
     final content = _tripContent(t);
     final members = role == MemberRole.owner ? _membership(t) : null;
@@ -852,6 +1022,7 @@ class TripStore {
     try {
       await _db.runTransaction((tx) async {
         final snap = await tx.get(ref);
+        if (!snap.exists && _deleted.contains(t.id)) return; // baru saja dihapus akun ini: jangan dibuat ulang
         if (!snap.exists && members != null) {
           // Pemilik, dokumen tidak ada di server (mis. trip dari salinan offline): dibuat ulang seperti trip baru
           // (sesuai rules create): version 1, anggota hanya pemilik. Anggota lama harus diundang lagi.

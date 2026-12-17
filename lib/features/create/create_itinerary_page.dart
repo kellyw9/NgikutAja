@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
 import '../shell/home_shell.dart';
+import '../trips/trip_delete.dart' show confirmDeleteDraft;
 import '../trips/trip_forms.dart' show LeaveChoice, confirmLeave;
 import 'day_editor_page.dart';
 import 'post_music_picker.dart';
@@ -241,7 +242,18 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
     }
   }
 
+  /// Draft sudah dihapus lewat [_deleteDraft]: halaman ditutup tanpa dialog simpan.
+  bool _deleted = false;
+
+  /// "Hapus draft" di app bar (draft yang sudah ada di Trip Saya), dengan konfirmasi.
+  Future<void> _deleteDraft() async {
+    if (!await confirmDeleteDraft(context, d) || !mounted) return;
+    _deleted = true;
+    Navigator.pop(context);
+  }
+
   Future<bool> _confirmClose() async {
+    if (_deleted) return true;
     if (widget.editOf case final original?) return _confirmDiscardEdit(original);
     if (_draft0 case final before?) return _confirmLeaveDraft(before);
     // Sampul, video, atau musik yang sudah dipilih juga dihitung, supaya tidak hilang diam-diam.
@@ -301,6 +313,10 @@ class _CreateItineraryPageState extends State<CreateItineraryPage> {
           title: widget.editOf != null ? 'Ubah itinerary' : 'Buat itinerary',
           onBack: () => Navigator.maybePop(context),
           trailingTitle: widget.editOf != null ? null : draftPill,
+          actions: [
+            if (widget.editOf == null && AppScope.of(context).drafts.contains(d))
+              IconBtn('delete', label: 'Hapus draft', onTap: _deleteDraft),
+          ],
         ),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(kMargin, 8, kMargin, 24),

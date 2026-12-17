@@ -17,11 +17,13 @@ import {
   getDoc,
   getDocs,
   increment,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   setLogLevel,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 
@@ -1092,6 +1094,67 @@ describe('Pindah pemilik trip', () => {
 
   it('DITOLAK: pemilik biasa tidak bisa mengganti ownerId lewat update isi', async () => {
     await assertFails(updateDoc(doc(db('alice'), 'trips/t1'), { ...changes('Baru'), ownerId: 'bob', version: increment(1), updatedAt: serverTimestamp() }));
+  });
+});
+
+// ------------------------------------------------------------------ hapus trip
+// TripStore.deleteTrip (trip_store.dart): subkoleksi split, centang sendiri, dan dokumen trip dalam satu batch
+// (rules membaca keanggotaan dari dokumen trip SEBELUM batch), lalu undangan satu per satu. Rules tidak diubah.
+describe('Hapus trip (pemilik)', () => {
+  const split = ['expenses/e1', 'settlements/s1', 'guests/g1', 'splitMeta/legacy'];
+  beforeEach(() =>
+    seed(async (s) => {
+      await setDoc(doc(s, 'trips/t1'), tripDoc({ alice: 'owner', bob: 'editor', vera: 'viewer' }));
+      for (const p of split) await setDoc(doc(s, `trips/t1/${p}`), { x: 1 });
+      await setDoc(doc(s, 'trips/t1/packChecks/alice'), { ids: ['p1'], updatedAt: Timestamp.now() });
+      await setDoc(doc(s, 'trips/t1/packChecks/vera'), { ids: ['p2'], updatedAt: Timestamp.now() });
+      await setDoc(doc(s, 'invites/t1_carol'), seededInvite('t1', 'carol', 'editor', 'pending'));
+      // Dikirim pemilik sebelumnya (trip pernah dipindahkan).
+      await setDoc(doc(s, 'invites/t1_dave'), { ...seededInvite('t1', 'dave', 'viewer', 'pending'), fromUid: 'mantan' });
+    }),
+  );
+
+  it('BOLEH: subkoleksi split, centang sendiri, dan dokumen trip dalam satu batch, lalu undangannya', async () => {
+    const d = db('alice');
+    const b = writeBatch(d);
+    for (const p of split) b.delete(doc(d, `trips/t1/${p}`));
+    b.delete(doc(d, 'trips/t1/packChecks/alice'));
+    b.delete(doc(d, 'trips/t1'));
+    await assertSucceeds(b.commit());
+    await assertSucceeds(deleteDoc(doc(d, 'invites/t1_carol')));
+  });
+
+  it('BOLEH: pemilik membaca undangan trip yang dikirimnya (query tripId + fromUid)', async () => {
+    const d = db('alice');
+    await assertSucceeds(getDocs(query(collection(d, 'invites'), where('tripId', '==', 't1'), where('fromUid', '==', 'alice'))));
+  });
+
+  it('BOLEH: setelah trip dihapus, anggota membaca dokumennya dan mendapat "tidak ada" (bukan ditolak)', async () => {
+    await seed((s) => deleteDoc(doc(s, 'trips/t1')));
+    const snap = await assertSucceeds(getDoc(doc(db('bob'), 'trips/t1')));
+    assert.equal(snap.exists(), false);
+  });
+
+  it('DITOLAK (tertinggal): centang anggota lain dan undangan dari pemilik sebelumnya', async () => {
+    const d = db('alice');
+    await assertFails(deleteDoc(doc(d, 'trips/t1/packChecks/vera')));
+    await assertFails(deleteDoc(doc(d, 'invites/t1_dave')));
+  });
+
+  it('DITOLAK: batch trip berisi undangan yang sudah tidak ada (karena itu undangan tidak ikut batch)', async () => {
+    const d = db('alice');
+    const b = writeBatch(d);
+    b.delete(doc(d, 'invites/t1_tidakada'));
+    b.delete(doc(d, 'trips/t1'));
+    await assertFails(b.commit());
+  });
+
+  it('DITOLAK: editor menghapus trip beserta subkoleksinya', async () => {
+    const d = db('bob');
+    const b = writeBatch(d);
+    b.delete(doc(d, 'trips/t1/expenses/e1'));
+    b.delete(doc(d, 'trips/t1'));
+    await assertFails(b.commit());
   });
 });
 

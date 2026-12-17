@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/ui.dart';
+import 'trip_delete.dart';
 
 /// 5.11 Shared Trip: anggota, undang, detail anggota, cabut akses.
 class MembersPage extends StatelessWidget {
@@ -127,40 +128,6 @@ class MembersPage extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  /// Anggota non-pemilik keluar dari trip. Berhasil: kembali ke halaman awal, trip hilang dari Trip Saya.
-  Future<void> _leave(BuildContext context) async {
-    final app = AppScope.read(context);
-    final r = await showNgDialog(
-      context,
-      icon: 'logout',
-      title: 'Keluar dari trip?',
-      body: 'Kamu tidak bisa lagi membuka "${trip.title}" sampai diundang lagi oleh pemiliknya. Pengeluaran yang kamu catat tetap tersimpan di trip.',
-      actions: const [
-        DialogAction('Keluar dari trip', kind: BtnKind.danger, value: true),
-        DialogAction('Batal'),
-      ],
-    );
-    if (r != true || !context.mounted) return;
-    try {
-      await app.leaveTrip(trip);
-    } catch (e) {
-      if (!context.mounted) return;
-      showNgSnack(
-        context,
-        switch (e) {
-          FeatureNotActiveException() => FeatureNotActiveException.message,
-          OfflineException() => 'Tidak ada koneksi. Kamu masih anggota trip ini.',
-          _ => 'Belum bisa keluar dari trip. Coba lagi.',
-        },
-        kind: SnackKind.error,
-      );
-      return;
-    }
-    if (!context.mounted) return;
-    showNgSnack(context, 'Kamu keluar dari trip "${trip.title}".');
-    Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   Future<void> _cancelInvite(BuildContext context, TripInvite i) async {
@@ -378,7 +345,7 @@ class MembersPage extends StatelessWidget {
           : SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(kMargin, 0, kMargin, 16),
-                child: NgButton('Keluar dari trip', kind: BtnKind.dangerText, icon: 'logout', expand: true, onPressed: () => _leave(context)),
+                child: NgButton('Keluar dari trip', kind: BtnKind.dangerText, icon: 'logout', expand: true, onPressed: () => leaveTripFlow(context, trip)),
               ),
             ),
     );

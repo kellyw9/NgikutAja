@@ -65,6 +65,14 @@ class FeatureNotActiveException implements Exception {
   String toString() => message;
 }
 
+/// "Serahkan ke anggota lalu keluar": kepemilikan sudah pindah, tapi keluar dari trip gagal ([cause]).
+class HandOverLeaveException implements Exception {
+  const HandOverLeaveException(this.cause);
+  final Object cause;
+  @override
+  String toString() => 'Kepemilikan sudah dipindahkan, tapi belum bisa keluar dari trip.';
+}
+
 class TripConflictException implements Exception {
   const TripConflictException();
 
@@ -1637,6 +1645,40 @@ class AppState extends ChangeNotifier {
     trips.remove(t);
     tripInvites.remove(t.id);
     notifyListeners();
+  }
+
+  /// Diisi TripStore: hapus trip milik akun ini di server (lihat TripStore.deleteTrip).
+  Future<void> Function(Trip t)? onDeleteTrip;
+
+  /// Pemilik menghapus [t] (trip bersama: untuk semua anggota). Trip bersama butuh koneksi dan menunggu
+  /// server; trip pribadi langsung hilang (offline: penghapusannya diantre). Salinan offline dan pengingat
+  /// ikut hilang karena keduanya dibuat dari daftar trip. Angka "diadopsi" di itinerary asal TIDAK berubah.
+  /// Bukan pemilik: [StateError]. Offline (trip bersama) atau ditolak: melempar error, trip tetap ada.
+  Future<void> deleteTrip(Trip t) async {
+    if (!isOwner(t)) throw StateError('Hanya pemilik yang bisa menghapus trip.');
+    final delete = onDeleteTrip;
+    if (delete != null) {
+      if (isShared(t) && !online) throw const OfflineException();
+      await delete(t);
+    }
+    trips.remove(t);
+    tripInvites.remove(t.id);
+    notifyListeners();
+  }
+
+  /// Anggota lain (sudah bergabung) yang bisa menerima kepemilikan [t].
+  List<Member> heirsOf(Trip t) => [for (final m in t.members) if (m.uid != null && m.uid != t.ownerId && m.uid != _uid) m];
+
+  /// "Serahkan ke anggota lalu keluar": [m] jadi pemilik ([transferOwner]), lalu akun ini keluar ([leaveTrip]).
+  /// Pindah pemilik gagal: tidak ada yang berubah. Keluar gagal setelah pindah berhasil: akun ini tetap
+  /// anggota dengan akses "Bisa edit" dan error-nya dilempar sebagai [HandOverLeaveException].
+  Future<void> handOverAndLeave(Trip t, Member m) async {
+    await transferOwner(t, m);
+    try {
+      await leaveTrip(t);
+    } catch (e) {
+      throw HandOverLeaveException(e);
+    }
   }
 
   /// Diisi TripStore: pindahkan kepemilikan [t] ke anggota [to] (uid) di server; pemilik lama jadi editor.

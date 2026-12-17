@@ -54,3 +54,5 @@ serviceAccountKey*.json
 
 # Dependensi tes rules emulator. Jangan di-commit.
 rules-test/node_modules/
+# Widget Preview related
+.widget_preview/

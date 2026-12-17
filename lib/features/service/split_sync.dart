@@ -167,6 +167,23 @@ class SplitSync {
     });
   }
 
+  /// Dokumen catatan split [tripId] yang diketahui di HP (termasuk tanda pindah data lama), untuk dihapus
+  /// bersama trip (TripStore.deleteTrip).
+  List<fs.DocumentReference<Map<String, dynamic>>> knownRefs(String tripId) {
+    final d = _known[tripId];
+    return [
+      if (d != null) ...[
+        for (final id in d.expenses.keys) _col(tripId, 'expenses').doc(id),
+        for (final id in d.settlements.keys) _col(tripId, 'settlements').doc(id),
+        for (final id in d.guests.keys) _col(tripId, 'guests').doc(id),
+      ],
+      _mark(tripId),
+    ];
+  }
+
+  /// Lupakan split [tripId] (trip sudah dihapus).
+  void forget(String tripId) => _known.remove(tripId);
+
   /// Pemilik menghapus trip: catatan split yang diketahui ikut dihapus (sebelum dokumen trip, karena rules
   /// memeriksa keanggotaan dari dokumen trip). Gagal: hanya dicatat.
   void deleteAll(String tripId) {
