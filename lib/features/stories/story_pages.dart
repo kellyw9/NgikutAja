@@ -77,6 +77,7 @@ class StoryRow extends StatelessWidget {
               story: mine?.last,
               name: app.me.name,
               tint: app.me.tint,
+              uid: app.me.id,
               ring: mine == null ? null : ring(mine),
               onTap: () => mine == null ? addStory(context) : open(groups.indexOf(mine)),
               onAdd: () => addStory(context),
@@ -88,6 +89,7 @@ class StoryRow extends StatelessWidget {
               story: g.last,
               name: g.first.name,
               tint: g.first.tint,
+              uid: g.first.id,
               ring: ring(g),
               onTap: () => open(groups.indexOf(g)),
             ),
@@ -98,11 +100,12 @@ class StoryRow extends StatelessWidget {
 }
 
 class _StoryBubble extends StatelessWidget {
-  const _StoryBubble({required this.label, required this.semantic, required this.name, required this.tint, required this.onTap, this.story, this.ring, this.onAdd});
+  const _StoryBubble({required this.label, required this.semantic, required this.name, required this.tint, required this.uid, required this.onTap, this.story, this.ring, this.onAdd});
   final String label;
   final String semantic;
   final String name;
   final int tint;
+  final String uid;
   final Story? story;
   final Color? ring;
   final VoidCallback onTap;
@@ -112,8 +115,8 @@ class _StoryBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = story;
     final Widget inner = s == null
-        ? Avatar(name, size: 60, tint: tint)
-        : (s.photo.isNotEmpty ? Photo(s.photo, width: 60, height: 60) : Container(color: Color(s.background ?? storyBackgrounds.first)));
+    ? Avatar(name, size: 60, tint: tint, uid: uid)
+    : (s.photo.isNotEmpty ? Photo(s.photo, width: 60, height: 60) : Container(color: Color(s.background ?? storyBackgrounds.first)));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Tap(

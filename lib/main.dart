@@ -7,10 +7,14 @@ import 'app.dart';
 import 'data/app_state.dart';
 import 'features/service/reminder_service.dart';
 import 'firebase_options.dart';
+import 'features/service/firebase_messaging_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  final messagingService = FirebaseMessagingService();
+  messagingService.listenTokenRefresh();
+
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SharedPreferences? prefs;
   try {

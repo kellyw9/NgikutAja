@@ -1,7 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:google_sign_in/google_sign_in.dart';
-
+import 'firebase_messaging_service.dart';
 import 'account_deletion.dart';
 
 /// Hasil login Google. Berhasil: [user] terisi. Ditutup pengguna: [canceled]. Gagal: [code] berisi
@@ -19,9 +19,19 @@ class GoogleLoginResult {
 class AuthService {
   // Instance Firebase Authentication untuk proses login/logout
   final FirebaseAuth _auth = FirebaseAuth.instance;
-
-  // Instance Google Sign-In untuk autentikasi akun Google
   final GoogleSignIn _googleSignIn = GoogleSignIn.instance;
+
+  final FirebaseMessagingService _messagingService =
+    FirebaseMessagingService();
+  
+  Future<void> _registerFCMToken() async {
+  try {
+    await _messagingService.saveFCMToken();
+  } catch (e) {
+    debugPrint('Gagal menyimpan FCM Token: $e');
+  }
+}
+  // Instance Google Sign-In untuk autentikasi akun Google
 
   /// GoogleSignIn.initialize() hanya boleh sekali per aplikasi: Future-nya disimpan dan dipakai ulang
   /// oleh setiap tombol. Kalau gagal, dikosongkan lagi supaya percobaan berikutnya bisa mengulang.
@@ -49,7 +59,13 @@ class AuthService {
 
       final userCredential = await _auth.signInWithCredential(GoogleAuthProvider.credential(idToken: idToken));
       final user = userCredential.user;
-      return user == null ? const GoogleLoginResult.failed('no-user') : GoogleLoginResult.success(user);
+
+      if (user == null) {
+        return const GoogleLoginResult.failed('no-user');
+      }
+      await _registerFCMToken();
+      return GoogleLoginResult.success(user);
+
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) return const GoogleLoginResult.canceled();
       debugPrint('Login Google gagal: ${e.code.name} ${e.description ?? ''}');
@@ -66,11 +82,24 @@ class AuthService {
   Future<User?> registerWithEmail(String name, String email, String password) async {
     final cred = await _auth.createUserWithEmailAndPassword(email: email.trim(), password: password);
     await cred.user?.updateDisplayName(name.trim());
+
+    if (cred.user != null) {
+      await _registerFCMToken();
+    }
+
     return cred.user;
-  }
+    }
 
   Future<User?> loginWithEmail(String email, String password) async {
-    final cred = await _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
+    final cred = await _auth.signInWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
+
+    if (cred.user != null) {
+      await _registerFCMToken();
+    }
+
     return cred.user;
   }
 
